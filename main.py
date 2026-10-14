@@ -196,11 +196,147 @@ def process_batch(
     print(f"\n✓ Сводный пакетный отчет сохранен в: {summary_path}\n")
 
 
+def interactive_mode():
+    """
+    Интерактивный пошаговый мастер (запускается при старте без аргументов или двойном клике).
+    """
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+
+    print("=" * 75)
+    print("   СТО 7.5.04–2019: АВТОМАТИЧЕСКИЙ НОРМОКОНТРОЛЬ И ОФОРМЛЕНИЕ DOCX")
+    print("   Сибирский государственный университет науки и технологий (СибГУ)")
+    print("=" * 75)
+    print("\n[ИНТЕРАКТИВНЫЙ РЕЖИМ]")
+    print("Подсказка: вы можете просто перетащить файл или папку мышью в это окно.\n")
+
+    while True:
+        try:
+            raw_input = input("1. Введите путь к .docx файлу или папке (или 'q' для выхода): ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\nВыход.")
+            return
+
+        cleaned = raw_input.strip('"').strip("'")
+        if not cleaned:
+            print("   [!] Путь не может быть пустым. Попробуйте еще раз.\n")
+            continue
+        if cleaned.lower() in ('q', 'quit', 'exit', 'выход'):
+            return
+
+        target_input = os.path.abspath(cleaned)
+        if not os.path.exists(target_input):
+            print(f"   [!] Путь '{target_input}' не найден. Проверьте правильность.\n")
+            continue
+        break
+
+    is_dir = os.path.isdir(target_input)
+
+    # 2. Меню типа работы
+    print("\n2. Выберите тип работы для проверки структуры по Таблице 5.1 СТО:")
+    print("   [1] ВКР бакалавра (bachelor)")
+    print("   [2] Магистерская диссертация (master)")
+    print("   [3] Курсовой проект (kp)")
+    print("   [4] Курсовая работа (kr)")
+    print("   [5] Отчет по практике / НИР (report)")
+    print("   [6] Реферат (referat)")
+    print("   [7] Эссе (esse)")
+    print("   [0] Без валидации структуры по типам / общее оформление")
+
+    type_mapping = {
+        '1': 'bachelor',
+        '2': 'master',
+        '3': 'kp',
+        '4': 'kr',
+        '5': 'report',
+        '6': 'referat',
+        '7': 'esse',
+        '0': None,
+        '': None
+    }
+
+    try:
+        t_choice = input("   Ваш выбор [0-7, по умолчанию 0]: ").strip()
+    except (KeyboardInterrupt, EOFError):
+        return
+    work_type = type_mapping.get(t_choice, None)
+
+    # 3. Обновление полей через Word
+    try:
+        up_choice = input("\n3. Обновить поля и оглавление через MS Word в фоне? [Y/n, по умолчанию Y]: ").strip().lower()
+    except (KeyboardInterrupt, EOFError):
+        return
+    update_word = up_choice not in ('n', 'no', 'нет', 'н', 'false')
+
+    # 4. Выходной путь
+    output_path = None
+    if not is_dir:
+        base, ext = os.path.splitext(target_input)
+        default_out = f"{base}_СТО{ext}"
+        try:
+            custom_out = input(f"\n4. Путь для сохранения результата [Enter для '{os.path.basename(default_out)}']: ").strip().strip('"').strip("'")
+        except (KeyboardInterrupt, EOFError):
+            return
+        output_path = os.path.abspath(custom_out) if custom_out else default_out
+    else:
+        try:
+            custom_out = input(f"\n4. Папка для сохранения результатов [Enter для сохранения рядом с исходными]: ").strip().strip('"').strip("'")
+        except (KeyboardInterrupt, EOFError):
+            return
+        output_path = os.path.abspath(custom_out) if custom_out else None
+
+    print("\n" + "=" * 75)
+    print("Запуск обработки...")
+    print("=" * 75)
+
+    try:
+        if is_dir:
+            process_batch(target_input, output_dir=output_path, work_type=work_type, update_word=update_word)
+        else:
+            base, ext = os.path.splitext(output_path)
+            rep_path = f"{base}_report.txt"
+            res = process_single_file(target_input, output_path, rep_path, work_type=work_type, update_word=update_word)
+            if res['success']:
+                print(f"✓ Документ успешно оформлен: {res['output_path']}")
+                print(f"✓ Отчет нормоконтроля сохранен в: {res['report_path']}")
+                res['report_obj'].print_summary()
+            else:
+                print(f"\n❌ Ошибка при обработке: {res['exception']}")
+    except Exception as e:
+        print(f"\n❌ Произошла ошибка: {e}")
+        import traceback
+        traceback.print_exc()
+
+    print("\n" + "=" * 75)
+    try:
+        input("Обработка завершена. Нажмите Enter для выхода...")
+    except Exception:
+        pass
+
+
 def main():
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+    if hasattr(sys.stderr, 'reconfigure'):
+        try:
+            sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+
+    if len(sys.argv) == 1:
+        interactive_mode()
+        return
+
     parser = argparse.ArgumentParser(
         description="Автоматическое форматирование DOCX документов по стандарту СТО 7.5.04–2019 (СибГУ им. М.Ф. Решетнева)"
     )
-    parser.add_argument("input_path", help="Путь к исходному DOCX файлу или папке для пакетной обработки")
+    parser.add_argument("input_path", nargs="?", default=None, help="Путь к исходному DOCX файлу или папке для пакетной обработки")
     parser.add_argument("output_path", nargs="?", default=None, help="Путь для сохранения результата (или выходная папка при пакетном режиме)")
     parser.add_argument(
         "--type", "-t",
@@ -226,6 +362,10 @@ def main():
     )
 
     args = parser.parse_args()
+
+    if not args.input_path:
+        interactive_mode()
+        return
 
     target_input = os.path.abspath(args.input_path)
     if not os.path.exists(target_input):
@@ -279,3 +419,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
