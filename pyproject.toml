@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sto-validator"
+version = "1.0.0"
+description = "Автоматический нормоконтроль и форматирование DOCX документов по стандарту СТО 7.5.04–2019 (СибГУ им. М.Ф. Решетнева)"
+authors = [
+    { name = "Baillora" }
+]
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+dependencies = [
+    "python-docx>=1.1.0",
+    "lxml>=5.0.0",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.scripts]
+sto = "main:main"
+cto = "main:main"
+sto-format = "main:main"

@@ -7,8 +7,12 @@ import sys
 import argparse
 import os
 import glob
-from typing import List, Dict, Any
-from formatter import process_docx_document
+# Гарантируем корректный импорт пакета sto при запуске из любого каталога
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from sto.formatter import process_docx_document
 
 
 def discover_docx_files(dir_path: str) -> List[str]:

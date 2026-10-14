@@ -17,21 +17,38 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.shared import Mm, Pt, RGBColor
 
-import sto_config as cfg
-from xml_helpers import (
-    set_run_fonts,
-    add_page_number_to_footer,
-    suppress_hyphens,
-    add_right_tab_stop,
-    set_table_borders_and_styling,
-    set_table_width,
-    remove_paragraph,
-    has_drawing,
-    has_omath
-)
-from classifier import analyze_document_zones, DocumentZone, ParagraphType
-from typography import process_paragraph_typography, apply_latin_italics
-from validator import validate_document
+try:
+    from . import config as cfg
+    from .xml_helpers import (
+        set_run_fonts,
+        add_page_number_to_footer,
+        suppress_hyphens,
+        add_right_tab_stop,
+        set_table_borders_and_styling,
+        set_table_width,
+        remove_paragraph,
+        has_drawing,
+        has_omath
+    )
+    from .classifier import analyze_document_zones, DocumentZone, ParagraphType
+    from .typography import process_paragraph_typography, apply_latin_italics
+    from .validator import validate_document
+except ImportError:
+    from sto import config as cfg
+    from sto.xml_helpers import (
+        set_run_fonts,
+        add_page_number_to_footer,
+        suppress_hyphens,
+        add_right_tab_stop,
+        set_table_borders_and_styling,
+        set_table_width,
+        remove_paragraph,
+        has_drawing,
+        has_omath
+    )
+    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
+    from sto.typography import process_paragraph_typography, apply_latin_italics
+    from sto.validator import validate_document
 
 
 def configure_document_styles(doc: Document):
@@ -515,4 +532,3 @@ def process_docx_document(
             print("[+] Поля и оглавление успешно обновлены через движок MS Word.")
 
     return report
-

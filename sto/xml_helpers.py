@@ -12,7 +12,11 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Mm, Pt, RGBColor
-import sto_config as cfg
+
+try:
+    from . import config as cfg
+except ImportError:
+    from sto import config as cfg
 
 
 def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_MAIN,
@@ -226,8 +230,6 @@ def set_table_borders_and_styling(table):
             trPr.append(OxmlElement('w:tblHeader'))
 
     # 4. Двойная линия строго под первой строкой (шапкой) таблицы
-    # В Word double (sz="6") естественным образом выигрывает конфликт у insideH (single, sz="4").
-    # Шаг 5 с nil удален, чтобы не стирать линию и не создавать дыр в сетке!
     if len(table.rows) > 0:
         header_row = table.rows[0]
         for cell in header_row.cells:

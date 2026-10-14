@@ -15,16 +15,28 @@ import re
 from typing import List, Dict, Any, Optional
 from docx.oxml.ns import qn
 
-from sto_config import (
-    BANNED_PRONOUNS_PATTERN,
-    FORBIDDEN_TITLE_ABBREVIATIONS,
-    VALID_APPENDIX_LETTERS,
-    REQUIRED_STRUCTURE_BY_WORK_TYPE,
-    LEGITIMATE_MIXED_TOKENS,
-    RE_TABLE_CAPTION,
-    RE_FIGURE_CAPTION,
-    RE_APPENDIX
-)
+try:
+    from .config import (
+        BANNED_PRONOUNS_PATTERN,
+        FORBIDDEN_TITLE_ABBREVIATIONS,
+        VALID_APPENDIX_LETTERS,
+        REQUIRED_STRUCTURE_BY_WORK_TYPE,
+        LEGITIMATE_MIXED_TOKENS,
+        RE_TABLE_CAPTION,
+        RE_FIGURE_CAPTION,
+        RE_APPENDIX
+    )
+except ImportError:
+    from sto.config import (
+        BANNED_PRONOUNS_PATTERN,
+        FORBIDDEN_TITLE_ABBREVIATIONS,
+        VALID_APPENDIX_LETTERS,
+        REQUIRED_STRUCTURE_BY_WORK_TYPE,
+        LEGITIMATE_MIXED_TOKENS,
+        RE_TABLE_CAPTION,
+        RE_FIGURE_CAPTION,
+        RE_APPENDIX
+    )
 
 
 class NormocontrolReport:

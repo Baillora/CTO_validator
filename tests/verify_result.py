@@ -1,0 +1,153 @@
+import sys
+import os
+import tempfile
+from docx import Document
+from docx.shared import Mm, Pt
+from docx.oxml.ns import qn
+
+# Добавляем корневую директорию проекта в sys.path
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_DIR = os.path.dirname(TESTS_DIR)
+if PROJECT_DIR not in sys.path:
+    sys.path.insert(0, PROJECT_DIR)
+
+from sto.formatter import process_docx_document
+from tests.test_generator import create_dirty_document
+
+if hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
+
+def run_tests():
+    temp_dir = tempfile.mkdtemp(prefix="sto_test_")
+    unformatted_path = os.path.join(temp_dir, "test_dirty.docx")
+    formatted_path = os.path.join(temp_dir, "test_formatted.docx")
+    report_path = os.path.join(temp_dir, "test_report.txt")
+
+    # 1. Генерация тестового документа
+    create_dirty_document(unformatted_path)
+
+    # 2. Форматирование через библиотеку sto
+    report_obj = process_docx_document(
+        unformatted_path,
+        formatted_path,
+        work_type="kp",
+        update_word=False
+    )
+    report_obj.save_to_file(report_path)
+
+    doc = Document(formatted_path)
+    sec = doc.sections[0]
+
+    print("=== 1. ПРОВЕРКА ГЕОМЕТРИИ ЛИСТА ===")
+    assert abs(sec.page_width.mm - 210.0) < 0.5, f"Неверная ширина: {sec.page_width.mm}"
+    assert abs(sec.page_height.mm - 297.0) < 0.5, f"Неверная высота: {sec.page_height.mm}"
+    assert abs(sec.left_margin.mm - 25.0) < 0.5, f"Неверное левое поле: {sec.left_margin.mm}"
+    assert abs(sec.right_margin.mm - 15.0) < 0.5, f"Неверное правое поле: {sec.right_margin.mm}"
+    assert abs(sec.top_margin.mm - 20.0) < 0.5, f"Неверное верхнее поле: {sec.top_margin.mm}"
+    assert abs(sec.bottom_margin.mm - 20.0) < 0.5, f"Неверное нижнее поле: {sec.bottom_margin.mm}"
+    assert sec.different_first_page_header_footer is True
+    print("✓ Геометрия листа и колонтитулов: OK")
+
+    print("\n=== 2. ПРОВЕРКА КОЛОНТИТУЛА И РАЗМЕРА ШРИФТА (СТРОГО 12 pt) ===")
+    footer = sec.footer
+    fld = footer._element.xpath('.//w:fldSimple')
+    assert len(fld) > 0, "Поле fldSimple не найдено в футере"
+    rf = fld[0].find('.//' + qn('w:rFonts'))
+    assert rf is not None and rf.get(qn('w:ascii')) == 'Liberation Serif', "Шрифт не Liberation Serif"
+    sz = fld[0].find('.//' + qn('w:sz'))
+    assert sz is not None and int(sz.get(qn('w:val'))) == 24, "Кегль в fldSimple не 12 pt (24 half-points)"
+    print("✓ Номер страницы 12 pt Liberation Serif: OK")
+
+    print("\n=== 3. ПРОВЕРКА ДЕДУПЛИКАЦИИ ПОДПИСЕЙ ТАБЛИЦ И РИСУНКОВ ===")
+    found_table = False
+    found_figure = False
+    for p in doc.paragraphs:
+        t = p.text.strip()
+        if t.startswith("Таблица 1"):
+            assert "Таблица 1 – Таблица 1" not in t, f"Задвоение в таблице: {t}"
+            found_table = True
+        elif t.startswith("Рисунок 1"):
+            assert "Рисунок 1 – Рисунок 1" not in t, f"Задвоение в рисунке: {t}"
+            found_figure = True
+    assert found_table and found_figure, "Подписи таблицы или рисунка не найдены"
+    print("✓ Дедупликация подписей: OK")
+
+    print("\n=== 4. ПРОВЕРКА НУМЕРАЦИИ РИСУНКОВ В ПРИЛОЖЕНИЯХ (Рисунок А.1) ===")
+    app_fig = any("Рисунок А.1" in p.text for p in doc.paragraphs)
+    assert app_fig, "Рисунок А.1 не найден в приложении"
+    print("✓ Нумерация рисунков приложений: OK")
+
+    print("\n=== 5. ПРОВЕРКА БИБЛИОГРАФИИ ГОСТ (С. 15–20, ISBN) ===")
+    bib_ok = False
+    for p in doc.paragraphs:
+        t = p.text.strip()
+        if "Вестник СибГАУ" in t:
+            assert 'С.\u00A015–20' in t or 'С. 15–20' in t, f"Диапазон страниц не приведен к тире: {t}"
+            assert '978-5-86438-123-4' in t, f"ISBN поврежден: {t}"
+            bib_ok = True
+    assert bib_ok, "Библиографическая ссылка не найдена"
+    print("✓ ГОСТ библиография: OK")
+
+    print("\n=== 6. ПРОВЕРКА ПОЯСНЕНИЙ К ФОРМУЛЕ (п. 7.5.5 СТО) ===")
+    found_where = False
+    for p in doc.paragraphs:
+        t = p.text.strip()
+        if t.startswith("где") or t.startswith("m –") or t.startswith("c –"):
+            indent = p.paragraph_format.first_line_indent.mm if p.paragraph_format.first_line_indent else 0
+            assert abs(indent) < 0.1, f"Отступ у пояснения не 0 мм: {indent}"
+            assert not t.startswith("где:"), f"Двоеточие не удалено: {t}"
+            found_where = True
+    assert found_where, "Пояснения к формуле не найдены"
+    print("✓ Экспликация формул со слова где: OK")
+
+    print("\n=== 7. ПРОВЕРКА ПОДРАЗДЕЛА В ПРИЛОЖЕНИИ (А.1) ===")
+    found_sub = False
+    for p in doc.paragraphs:
+        if "А.1 Описание" in p.text:
+            assert p.style.name == "Heading 2", f"Стиль не Heading 2: {p.style.name}"
+            found_sub = True
+    assert found_sub, "Подраздел А.1 не найден"
+    print("✓ Подразделы в приложениях: OK")
+
+    print("\n=== 8. ПРОВЕРКА МАРКЕРОВ ПЕРЕЧИСЛЕНИЙ (п. 7.4.12 СТО) ===")
+    list_items = [p.text.strip() for p in doc.paragraphs if "этап тестирования" in p.text]
+    assert len(list_items) == 3, f"Ожидалось 3 пункта списка, получено {len(list_items)}"
+    for item in list_items:
+        assert item.startswith("–"), f"Пункт списка не начинается с короткого тире: {item}"
+    print("✓ Маркеры списков (короткое тире): OK")
+
+    print("\n=== 9. ПРОВЕРКА ШАПКИ ТАБЛИЦЫ (п. 7.6.8 СТО) ===")
+    tbl = doc.tables[0]
+    header_texts = [c.text.strip() for c in tbl.rows[0].cells]
+    assert not any(t.endswith('.') for t in header_texts), "Точка в конце ячейки шапки"
+    assert all(t[0].isupper() for t in header_texts), "Ячейка шапки не с заглавной буквы"
+    print("✓ Шапка таблицы без точек с прописной: OK")
+
+    print("\n=== 10. ПРОВЕРКА ЭКСПОРТА ОТЧЕТА НОРМОКОНТРОЛЯ ===")
+    assert os.path.exists(report_path), "Файл отчета не создан"
+    with open(report_path, 'r', encoding='utf-8') as f:
+        content = f.read()
+    assert 'гомоглиф' in content.lower(), "Гомоглиф не найден в отчете"
+    assert 'скрытый' in content.lower(), "Скрытый текст не найден в отчете"
+    assert 'титульном листе' in content.lower(), "Предупреждение о титульном листе не найдено"
+    assert 'приложении а' in content.lower(), "Предупреждение о рисунке приложения не найдено"
+    print("✓ Отчет нормоконтроля и антиплагиат: OK")
+
+    # Удаление временной директории
+    try:
+        import shutil
+        shutil.rmtree(temp_dir)
+    except Exception:
+        pass
+
+    print("\n=======================================================")
+    print("✓ ВСЕ 10 ТЕСТОВЫХ СЬЮТОВ ПРОЙДЕНЫ С ТОЧНОСТЬЮ 100%!")
+    print("=======================================================")
+
+
+if __name__ == "__main__":
+    run_tests()

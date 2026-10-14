@@ -9,8 +9,13 @@
 7. Защищает гиперссылки, сноски, поля Word и подстрочные/надстрочные индексы (x_1, m^2)
 """
 import re
-from xml_helpers import set_run_fonts, has_drawing, has_omath
-import sto_config as cfg
+
+try:
+    from .xml_helpers import set_run_fonts, has_drawing, has_omath
+    from . import config as cfg
+except ImportError:
+    from sto.xml_helpers import set_run_fonts, has_drawing, has_omath
+    from sto import config as cfg
 
 # Общепринятые технические термины и аббревиатуры
 COMMON_TECH_TERMS = {
@@ -131,7 +136,6 @@ def process_paragraph_typography(p, is_code: bool = False, is_references: bool =
             new_text = clean_run_text(run.text, is_code=is_code, in_quotes_state=quote_state, is_references=is_references)
             if new_text != run.text:
                 run.text = new_text
-
 
 
 def apply_latin_italics(paragraph):

@@ -11,6 +11,8 @@ FALLBACK_FONT = 'PT Astra Serif'
 # Размеры страницы (А4, вертикальная, мм)
 PAGE_WIDTH_MM = 210.0
 PAGE_HEIGHT_MM = 297.0
+A4_WIDTH_MM = PAGE_WIDTH_MM
+A4_HEIGHT_MM = PAGE_HEIGHT_MM
 
 # Размеры полей (п. 7.1.4, мм)
 MARGIN_LEFT_MM = 25.0
@@ -74,6 +76,7 @@ REQUIRED_STRUCTURE_BY_WORK_TYPE = {
         'recommended': ['ВВЕДЕНИЕ', 'СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ']
     }
 }
+WORK_TYPES = REQUIRED_STRUCTURE_BY_WORK_TYPE
 
 # Регулярные выражения для структурных элементов (п. 6.1)
 RE_STRUCTURAL_HEADINGS = re.compile(
@@ -160,4 +163,3 @@ LEGITIMATE_MIXED_TOKENS = {
     'uвх', 'uвых', 'iвх', 'iвых', 'iном', 'rнагр', 'rвх', 'rвых', 'cвх', 'cвых',
     'fрез', 'tкип', 'tпл', 'pном', 'qном', 'nоб', 'wвых', 'wвх'
 }
-

@@ -10,20 +10,37 @@
 import re
 from enum import Enum
 from typing import List, Tuple
-from sto_config import (
-    RE_STRUCTURAL_HEADINGS,
-    RE_HEADING_1,
-    RE_HEADING_2,
-    RE_HEADING_3,
-    RE_APPENDIX_HEADING_2,
-    RE_APPENDIX_HEADING_3,
-    RE_TABLE_CAPTION,
-    RE_FIGURE_CAPTION,
-    RE_APPENDIX,
-    VALID_APPENDIX_LETTERS,
-    CODE_FONTS
-)
-from xml_helpers import has_drawing, has_omath
+
+try:
+    from .config import (
+        RE_STRUCTURAL_HEADINGS,
+        RE_HEADING_1,
+        RE_HEADING_2,
+        RE_HEADING_3,
+        RE_APPENDIX_HEADING_2,
+        RE_APPENDIX_HEADING_3,
+        RE_TABLE_CAPTION,
+        RE_FIGURE_CAPTION,
+        RE_APPENDIX,
+        VALID_APPENDIX_LETTERS,
+        CODE_FONTS
+    )
+    from .xml_helpers import has_drawing, has_omath
+except ImportError:
+    from sto.config import (
+        RE_STRUCTURAL_HEADINGS,
+        RE_HEADING_1,
+        RE_HEADING_2,
+        RE_HEADING_3,
+        RE_APPENDIX_HEADING_2,
+        RE_APPENDIX_HEADING_3,
+        RE_TABLE_CAPTION,
+        RE_FIGURE_CAPTION,
+        RE_APPENDIX,
+        VALID_APPENDIX_LETTERS,
+        CODE_FONTS
+    )
+    from sto.xml_helpers import has_drawing, has_omath
 
 LATIN_TO_CYRILLIC_LOOKALIKES = {
     'A': 'А', 'B': 'В', 'C': 'С', 'E': 'Е', 'H': 'Н', 'K': 'К',
@@ -280,3 +297,5 @@ def analyze_document_zones(doc) -> List[Tuple[object, DocumentZone, ParagraphTyp
         classified_paragraphs.append((p, current_zone, p_type, meta))
 
     return classified_paragraphs
+
+classify_document = analyze_document_zones

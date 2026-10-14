@@ -1,0 +1,38 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyInstaller / Build artifacts
+build/
+dist/
+*.spec
+
+# Office temporary files (Word lock files)
+~$*.docx
+~$*.doc
+*.tmp
+
+# Temporary outputs & test documents
+test_*.docx
+test_*.txt
+*_СТО.docx
+*_report.txt
+batch_summary_СТО_report.txt
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+
+# IDE and Editor files
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
