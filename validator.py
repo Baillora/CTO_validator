@@ -1,0 +1,347 @@
+"""
+Модуль валидации и нормоконтроля по СТО 7.5.04–2019.
+Проверяет исходное состояние документа ДО мутации:
+1. Запрещенные личные местоимения (п. 5.9)
+2. Запрещенные сокращения в заголовках, подписях таблиц и рисунков (п. 7.3.3)
+3. Наличие обязательных ссылок на таблицы и рисунки в тексте (п. 7.6.7, 7.7.7)
+4. Точки в конце заголовков (п. 7.4.4, 7.4.9)
+5. Недопустимые буквы в обозначении приложений (п. 7.10.2)
+6. Соответствие структуры работы Таблице 5.1 СТО по типам работ (ВКР, КП, КР, реферат, эссе)
+7. Антиплагиат: поиск гомоглифов (смешанных русско-латинских слов), скрытого и белого текста
+8. Сбор статистики для аннотации (п. 6.3.5)
+9. Экспорт отчета нормоконтроля в отдельный текстовый файл
+"""
+import re
+from typing import List, Dict, Any, Optional
+from docx.oxml.ns import qn
+
+from sto_config import (
+    BANNED_PRONOUNS_PATTERN,
+    FORBIDDEN_TITLE_ABBREVIATIONS,
+    VALID_APPENDIX_LETTERS,
+    REQUIRED_STRUCTURE_BY_WORK_TYPE,
+    LEGITIMATE_MIXED_TOKENS,
+    RE_TABLE_CAPTION,
+    RE_FIGURE_CAPTION,
+    RE_APPENDIX
+)
+
+
+class NormocontrolReport:
+    def __init__(self, work_type: Optional[str] = None):
+        self.work_type = work_type
+        self.warnings: List[str] = []
+        self.errors: List[str] = []
+        self.stats: Dict[str, Any] = {
+            'paragraphs_count': 0,
+            'tables_count': 0,
+            'figures_count': 0,
+            'appendices_count': 0,
+            'sources_count': 0,
+        }
+
+    def add_warning(self, msg: str):
+        self.warnings.append(msg)
+
+    def add_error(self, msg: str):
+        self.errors.append(msg)
+
+    def generate_report_text(self) -> str:
+        lines = []
+        lines.append("=" * 70)
+        lines.append("ОТЧЕТ ПО НОРМОКОНТРОЛЮ (СТО 7.5.04–2019 / СибГУ)")
+        lines.append("=" * 70)
+        if self.work_type and self.work_type in REQUIRED_STRUCTURE_BY_WORK_TYPE:
+            w_name = REQUIRED_STRUCTURE_BY_WORK_TYPE[self.work_type]['name']
+            lines.append(f"Тип работы: {w_name} (--type {self.work_type})")
+        lines.append("Статистика документа:")
+        lines.append(f"  * Абзацев обработано: {self.stats['paragraphs_count']}")
+        lines.append(f"  * Таблиц в документе: {self.stats['tables_count']}")
+        lines.append(f"  * Рисунков в документе: {self.stats['figures_count']}")
+        lines.append(f"  * Приложений: {self.stats['appendices_count']}")
+        lines.append(f"  * Источников в списке литературы: {self.stats['sources_count']}")
+        lines.append("-" * 70)
+
+        if not self.errors and not self.warnings:
+            lines.append("[OK] Замечаний нормоконтроля не обнаружено. Документ оформлен идеально!")
+        else:
+            if self.errors:
+                lines.append(f"Критические несоответствия стандарту ({len(self.errors)}):")
+                for err in self.errors:
+                    lines.append(f"  [!] {err}")
+            if self.warnings:
+                lines.append(f"\nПредупреждения и рекомендации ({len(self.warnings)}):")
+                for w in self.warnings:
+                    lines.append(f"  [*] {w}")
+
+        lines.append("-" * 70)
+        lines.append("Готовая строка для раздела АННОТАЦИЯ (СТО п. 6.3.5, Приложение Н):")
+        lines.append(
+            f"  «Работа включает: __ с., {self.stats['tables_count']} табл., "
+            f"{self.stats['figures_count']} рис., {self.stats['appendices_count']} прил. "
+            f"Использованных источников – {self.stats['sources_count']}.»"
+        )
+        lines.append("=" * 70)
+        return "\n".join(lines)
+
+    def print_summary(self):
+        print("\n" + self.generate_report_text() + "\n")
+
+    def save_to_file(self, filepath: str):
+        with open(filepath, 'w', encoding='utf-8') as f:
+            f.write(self.generate_report_text() + "\n")
+
+
+def validate_document(doc, classified_items: list, work_type: Optional[str] = None) -> NormocontrolReport:
+    """
+    Выполняет комплексную проверку исходного состояния документа:
+    - п. 7.1.1, 7.1.4 (геометрия листа A4 и поля 25/15/20/20 мм)
+    - п. 7.2.2 (скрытие колонтитула на титульном листе)
+    - Приложения Б–М (лишние пустые строки на титульном листе)
+    - п. 5.9 (личные местоимения)
+    - п. 7.3.3 (запрещенные сокращения в заголовках)
+    - п. 7.4.4 (точки в заголовках)
+    - п. 7.6.5, 7.7.6 (нумерация таблиц и рисунков в Приложениях с буквой: Рисунок А.1)
+    - п. 7.10.2 (буквы приложений)
+    - п. 7.6.7, 7.7.7 (ссылки на таблицы и рисунки в тексте)
+    - Таблица 5.1 (структурные элементы по типу работы)
+    - Антиплагиат (гомоглифы, скрытый текст, белые шрифты, сканы страниц)
+    """
+    report = NormocontrolReport(work_type=work_type)
+
+    # Проверка исходной геометрии документа (п. 7.1.1, 7.1.4, 7.2.2 СТО)
+    if doc.sections:
+        sec = doc.sections[0]
+        diff_left = abs(sec.left_margin.mm - 25.0)
+        diff_right = abs(sec.right_margin.mm - 15.0)
+        diff_top = abs(sec.top_margin.mm - 20.0)
+        diff_bottom = abs(sec.bottom_margin.mm - 20.0)
+        if diff_left > 1.0 or diff_right > 1.0 or diff_top > 1.0 or diff_bottom > 1.0:
+            report.add_warning(
+                f"Исходные поля документа ({sec.left_margin.mm:.1f} / {sec.right_margin.mm:.1f} / "
+                f"{sec.top_margin.mm:.1f} / {sec.bottom_margin.mm:.1f} мм) не соответствуют СТО п. 7.1.4 "
+                f"(требуется: левое 25 мм, правое 15 мм, верхнее и нижнее 20 мм). Исправлено скриптом"
+            )
+
+        if abs(sec.page_width.mm - 210.0) > 2.0 or abs(sec.page_height.mm - 297.0) > 2.0:
+            report.add_warning(
+                f"Исходный формат страницы ({sec.page_width.mm:.1f} x {sec.page_height.mm:.1f} мм) "
+                f"отличается от формата А4 (210 x 297 мм) по СТО п. 7.1.1. Исправлено скриптом"
+            )
+
+        if not sec.different_first_page_header_footer:
+            report.add_warning(
+                "На титульном листе не было настроено скрытие номера страницы "
+                "(СТО п. 7.2.2 требует скрывать номер на 1-й странице). Исправлено скриптом"
+            )
+
+    table_numbers = []
+    figure_numbers = []
+    full_text_corpus = []
+    title_consecutive_empty = 0
+    max_title_consecutive_empty = 0
+
+    for idx, (p, zone, p_type, meta) in enumerate(classified_items, start=1):
+        text = p.text.strip()
+
+        # Контроль пустых строк на титульном листе
+        if zone.value == "TITLE_ASSIGNMENT":
+            if not text:
+                title_consecutive_empty += 1
+                if title_consecutive_empty > max_title_consecutive_empty:
+                    max_title_consecutive_empty = title_consecutive_empty
+            else:
+                title_consecutive_empty = 0
+
+        # Проверка на скрытый/невидимый текст в runs (попытки обхода антиплагиата)
+        for r in p.runs:
+            r_elm = r._r
+            is_hidden = bool(r_elm.xpath('.//w:vanish'))
+            is_white = False
+            colors = r_elm.xpath('.//w:color')
+            for c in colors:
+                c_val = (c.get(qn('w:val')) or '').lower()
+                if c_val in ('ffffff', 'white'):
+                    is_white = True
+            sizes = r_elm.xpath('.//w:sz')
+            is_microscopic = any(int(s.get(qn('w:val'), 24)) <= 4 for s in sizes)
+
+            if (is_hidden or is_white or is_microscopic) and r.text and r.text.strip():
+                report.add_error(
+                    f"Абзац {idx}: обнаружен скрытый/невидимый текст «{r.text.strip()[:30]}» "
+                    f"(признак недобросовестной накрутки оригинальности / объема)"
+                )
+
+        if not text:
+            continue
+
+        report.stats['paragraphs_count'] += 1
+        full_text_corpus.append(text)
+
+        # 1. Проверка местоимений (СТО п. 5.9: исключать 'я', 'мой' и т.д.)
+        if zone.value == "BODY":
+            found_pronouns = BANNED_PRONOUNS_PATTERN.findall(text)
+            if found_pronouns:
+                unique_pr = set(pr.lower() for pr in found_pronouns)
+                report.add_warning(
+                    f"Абзац {idx}: обнаружены личные местоимения {unique_pr} "
+                    f"(СТО п. 5.9 запрещает «я», «мой», требуется страдательный залог: «было установлено», «предложен подход»)"
+                )
+
+            # Проверка гомоглифов (смешивание кириллицы и латиницы внутри одного слова)
+            words = re.findall(r'\b[а-яёА-ЯЁa-zA-Z0-9_]+\b', text)
+            for word in words:
+                if re.search(r'[а-яёА-ЯЁ]', word) and re.search(r'[a-zA-Z]', word):
+                    w_lower = word.lower()
+                    if w_lower in LEGITIMATE_MIXED_TOKENS:
+                        continue
+                    # Допустимые физические/технические величины с индексами (Uвх, Rнагр, Cвых, k1вх)
+                    if re.match(r'^[a-zA-Z]{1,2}\d*[а-яё]{1,4}$', word) or re.match(r'^[а-яё]{1,4}\d*[a-zA-Z]{1,2}$', word):
+                        continue
+                    report.add_warning(
+                        f"Абзац {idx}: обнаружен подозрительный смешанный токен «{word}» "
+                        f"(гомоглиф: смесь кириллицы и латиницы, возможная попытка обхода антиплагиата)"
+                    )
+
+        # 2. Проверка заголовков и подписей на запрещенные сокращения и точки в конце
+        if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
+            for abbr_pattern in FORBIDDEN_TITLE_ABBREVIATIONS:
+                if re.search(abbr_pattern, text, re.IGNORECASE):
+                    report.add_error(
+                        f"Строка {idx} ('{text[:50]}...'): запрещенное сокращение в заголовке/подписи (СТО п. 7.3.3 запрещает сокращения в заголовках)"
+                    )
+
+            # Проверка точки в конце заголовка (п. 7.4.4, 7.4.9)
+            if text.endswith('.'):
+                report.add_warning(
+                    f"Строка {idx} ('{text[:50]}...'): точка в конце заголовка (СТО п. 7.4.4: заголовки без точки в конце)"
+                )
+
+        # 3. Регистрация номеров таблиц и рисунков + проверка нумерации в Приложениях (п. 7.6.5, 7.7.6 СТО)
+        if p_type.value == "TABLE_CAPTION":
+            report.stats['tables_count'] += 1
+            if 'prefix' in meta:
+                t_num_match = re.search(r'(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', meta['prefix'])
+                if t_num_match:
+                    num_val = t_num_match.group(1)
+                    table_numbers.append(num_val)
+                    if zone.value == "APPENDIX" or meta.get('in_appendix'):
+                        app_let = meta.get('appendix_letter')
+                        if not re.match(r'^[А-ЯA-Z]\.\d+', num_val):
+                            report.add_warning(
+                                f"Строка {idx}: Таблица {num_val} находится в Приложении {app_let or ''}, "
+                                f"но не содержит обозначения приложения! По п. 7.6.5 СТО таблицы каждого приложения "
+                                f"нумеруются с добавлением буквы приложения (например: Таблица {app_let or 'А'}.1)"
+                            )
+                        elif app_let and num_val[0].upper() != app_let.upper():
+                            report.add_warning(
+                                f"Строка {idx}: Таблица {num_val} находится в Приложении {app_let}, "
+                                f"но обозначена буквой «{num_val[0]}». Буква таблицы должна совпадать с буквой приложения (п. 7.6.5 СТО)"
+                            )
+
+        elif p_type.value in ("FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
+            report.stats['figures_count'] += 1
+            if 'number' in meta:
+                num_val = meta['number']
+                figure_numbers.append(num_val)
+                if zone.value == "APPENDIX" or meta.get('in_appendix'):
+                    app_let = meta.get('appendix_letter')
+                    if not re.match(r'^[А-ЯA-Z]\.\d+', num_val):
+                        report.add_warning(
+                            f"Строка {idx}: Рисунок {num_val} находится в Приложении {app_let or ''}, "
+                            f"но не содержит обозначения приложения! По п. 7.7.6 СТО рисунки каждого приложения "
+                            f"нумеруются с добавлением буквы приложения (например: Рисунок {app_let or 'А'}.1)"
+                        )
+                    elif app_let and num_val[0].upper() != app_let.upper():
+                        report.add_warning(
+                            f"Строка {idx}: Рисунок {num_val} находится в Приложении {app_let}, "
+                            f"но обозначен буквой «{num_val[0]}». Буква рисунка должна совпадать с буквой приложения (п. 7.7.6 СТО)"
+                        )
+
+        elif p_type.value == "APPENDIX_HEADING":
+            report.stats['appendices_count'] += 1
+            letter = meta.get('letter', '')
+            if letter and letter not in VALID_APPENDIX_LETTERS:
+                report.add_error(
+                    f"Приложение '{letter}': недопустимая буква! СТО п. 7.10.2 исключает буквы Ё, З, Й, О, Ч, Ъ, Ы, Ь"
+                )
+
+        # Подсчет источников в списке литературы
+        if zone.value == "REFERENCES" and p_type.value != "STRUCTURAL_HEADING":
+            report.stats['sources_count'] += 1
+
+    # Проверка титульного листа на избыточные пустые строки
+    if max_title_consecutive_empty >= 3:
+        report.add_warning(
+            f"На титульном листе обнаружено {max_title_consecutive_empty} пустых строк подряд. "
+            "По СТО (Приложения Б–М) рекомендуется использовать абзацные интервалы (space_before / space_after) "
+            "вместо множественных пустых строк (Enter)"
+        )
+
+    # Учет таблиц из объектной модели
+    if len(doc.tables) > report.stats['tables_count']:
+        report.stats['tables_count'] = len(doc.tables)
+
+    # 4. Проверка обязательных ссылок в тексте (п. 7.6.7, 7.7.7)
+    all_text = " ".join(full_text_corpus)
+
+    for t_num in table_numbers:
+        ref_pattern = rf'\bтаблиц[еыау]\s+{re.escape(t_num)}\b'
+        if not re.search(ref_pattern, all_text, re.IGNORECASE):
+            report.add_warning(
+                f"На Таблицу {t_num} не найдена ссылка в тексте документа (СТО п. 7.6.7 требует: «...представлены в таблице {t_num}»)"
+            )
+
+    for f_num in figure_numbers:
+        ref_pattern = rf'\bрисунк[еауом]\s+{re.escape(f_num)}\b'
+        if not re.search(ref_pattern, all_text, re.IGNORECASE):
+            report.add_warning(
+                f"На Рисунок {f_num} не найдена ссылка в тексте документа (СТО п. 7.7.7 требует: «...в соответствии с рисунком {f_num}»)"
+            )
+
+    # 5. Проверка структуры работы по Таблице 5.1 СТО
+    if work_type and work_type in REQUIRED_STRUCTURE_BY_WORK_TYPE:
+        w_info = REQUIRED_STRUCTURE_BY_WORK_TYPE[work_type]
+        req_list = w_info.get('required', [])
+        rec_list = w_info.get('recommended', [])
+
+        found_elements = set()
+        for _, z, p_t, m in classified_items:
+            if p_t.value == "STRUCTURAL_HEADING":
+                t = m.get('title', '').upper()
+                if 'ВВЕДЕНИЕ' in t:
+                    found_elements.add('ВВЕДЕНИЕ')
+                if 'ЗАКЛЮЧЕНИЕ' in t:
+                    found_elements.add('ЗАКЛЮЧЕНИЕ')
+                if 'АННОТАЦИЯ' in t or 'ABSTRACT' in t:
+                    found_elements.add('АННОТАЦИЯ')
+                if 'СОДЕРЖАНИЕ' in t or 'ОГЛАВЛЕНИЕ' in t:
+                    found_elements.add('СОДЕРЖАНИЕ')
+                if 'СПИСОК' in t and ('ИСТОЧНИК' in t or 'ЛИТЕРАТУР' in t):
+                    found_elements.add('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ')
+            elif p_t.value in ("HEADING_1", "HEADING_2", "HEADING_3") and z.value == "BODY":
+                found_elements.add('ОСНОВНАЯ ЧАСТЬ')
+            elif p_t.value == "APPENDIX_HEADING" or z.value == "APPENDIX":
+                found_elements.add('ПРИЛОЖЕНИЯ')
+
+        for req in req_list:
+            if req not in found_elements:
+                report.add_error(
+                    f"Структура «{w_info['name']}» (СТО Таблица 5.1): отсутствует обязательный элемент «{req}»!"
+                )
+        for rec in rec_list:
+            if rec not in found_elements:
+                report.add_warning(
+                    f"Структура «{w_info['name']}» (СТО Таблица 5.1): рекомендуется включить структурный элемент «{rec}»"
+                )
+
+    # 6. Проверка на возможное сканирование страниц вместо текста
+    total_words = sum(len(t.split()) for t in full_text_corpus)
+    drawings_count = len(doc._element.xpath('.//w:drawing | .//w:pict'))
+    if total_words < 100 and drawings_count >= 3:
+        report.add_warning(
+            f"В документе крайне мало печатного текста ({total_words} слов), но обнаружено {drawings_count} графических элементов. "
+            "Внимание: если страницы вставлены как изображения (сканы), документ не пройдет нормоконтроль!"
+        )
+
+    return report
