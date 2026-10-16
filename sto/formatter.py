@@ -514,13 +514,27 @@ def format_paragraphs(doc: Document, classified_items: list):
             # ФОРМУЛА (п. 7.5.1, 7.5.2)
             # Формула с абзацного отступа, номер строго у правого поля через знак табуляции (\t)
             if p_type == ParagraphType.FORMULA:
+                # Проверка: если следующая строка - тоже формула, разделяем запятой (п. 7.5.8 СТО)
+                next_is_formula = False
+                for next_i in range(idx + 1, len(classified_items)):
+                    cand_p, _, cand_pt, _ = classified_items[next_i]
+                    if cand_pt != ParagraphType.EMPTY and cand_p.text.strip():
+                        if cand_pt == ParagraphType.FORMULA:
+                            next_is_formula = True
+                        break
+
                 if not has_omath(p):
                     # Текстовая формула: ищем номер в скобках в конце и заменяем пробелы на \t
                     m_num = re.search(r'\s*(\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\))\s*$', p.text)
                     if m_num:
                         num_str = m_num.group(1)
                         body_text = p.text[:m_num.start()].rstrip()
+                        if next_is_formula and not body_text.endswith((',', ';')):
+                            body_text += ','
                         p.text = f"{body_text}\t{num_str}"
+                    else:
+                        if next_is_formula and not p.text.rstrip().endswith((',', ';')):
+                            p.text = p.text.rstrip() + ','
                 elif p.runs:
                     # Если формула набрана в OMML, а в последнем run указан её номер через пробелы
                     last_run = p.runs[-1]
@@ -709,6 +723,10 @@ def update_document_via_word_com(docx_path: str) -> bool:
         while t_idx <= doc_com.Tables.Count and t_idx <= max_tables_check:
             tbl = doc_com.Tables(t_idx)
             try:
+                # Гарантируем одинарный межстрочный интервал (п. 7.6.4 СТО) во всех ячейках
+                tbl.Range.ParagraphFormat.LineSpacingRule = 0  # wdLineSpaceSingle
+                tbl.Range.ParagraphFormat.SpaceBefore = 0
+                tbl.Range.ParagraphFormat.SpaceAfter = 0
                 tbl.Rows(1).HeadingFormat = -1
                 tbl.Rows.AllowBreakAcrossPages = 0
 
@@ -741,6 +759,9 @@ def update_document_via_word_com(docx_path: str) -> bool:
                             new_header.Cells(c).Range.Text = tbl.Cell(1, c).Range.Text.rstrip('\r\x07')
                         new_header.HeadingFormat = -1
                         tbl_next.Rows.AllowBreakAcrossPages = 0
+                        tbl_next.Range.ParagraphFormat.LineSpacingRule = 0
+                        tbl_next.Range.ParagraphFormat.SpaceBefore = 0
+                        tbl_next.Range.ParagraphFormat.SpaceAfter = 0
 
                         # Вставляем строку «Продолжение/Окончание таблицы N» в абзац между частями таблицы
                         mid_rng = doc_com.Range(tbl.Range.End, tbl_next.Range.Start)
@@ -752,6 +773,7 @@ def update_document_via_word_com(docx_path: str) -> bool:
                         # СТО п. 7.6.10: выравнивание надписи справа, без абзацного отступа, привязка к следующему
                         p_cont.Alignment = 2  # wdAlignParagraphRight
                         p_cont.Range.ParagraphFormat.FirstLineIndent = 0
+                        p_cont.Range.ParagraphFormat.LineSpacingRule = 0  # wdLineSpaceSingle
                         p_cont.Range.ParagraphFormat.SpaceBefore = 0
                         p_cont.Range.ParagraphFormat.SpaceAfter = 0
                         p_cont.Range.ParagraphFormat.KeepWithNext = -1
@@ -815,6 +837,9 @@ def process_docx_document(
     format_paragraphs(doc, classified_items)
 
     # 8. Сохранение результата
+    out_dir = os.path.dirname(os.path.abspath(output_path))
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
     doc.save(output_path)
 
     # 9. Автоматическое обновление оглавления и полей через MS Word COM (на Windows)

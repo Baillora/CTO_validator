@@ -62,19 +62,21 @@ def run_tests():
     assert sz is not None and int(sz.get(qn('w:val'))) == 24, "Кегль в fldSimple не 12 pt (24 half-points)"
     print("✓ Номер страницы 12 pt Liberation Serif: OK")
 
-    print("\n=== 3. ПРОВЕРКА ДЕДУПЛИКАЦИИ ПОДПИСЕЙ ТАБЛИЦ И РИСУНКОВ ===")
+    print("\n=== 3. ПРОВЕРКА ДЕДУПЛИКАЦИИ И ТОЧЕК В ПОДПИСЯХ ТАБЛИЦ И РИСУНКОВ ===")
     found_table = False
     found_figure = False
     for p in doc.paragraphs:
         t = p.text.strip()
         if t.startswith("Таблица 1"):
             assert "Таблица 1 – Таблица 1" not in t, f"Задвоение в таблице: {t}"
+            assert not t.endswith('.'), f"Подпись таблицы оканчивается точкой: {t}"
             found_table = True
         elif t.startswith("Рисунок 1"):
             assert "Рисунок 1 – Рисунок 1" not in t, f"Задвоение в рисунке: {t}"
+            assert not t.endswith('.'), f"Подпись рисунка оканчивается точкой: {t}"
             found_figure = True
     assert found_table and found_figure, "Подписи таблицы или рисунка не найдены"
-    print("✓ Дедупликация подписей: OK")
+    print("✓ Дедупликация и отсутствие точек в подписях: OK")
 
     print("\n=== 4. ПРОВЕРКА НУМЕРАЦИИ РИСУНКОВ В ПРИЛОЖЕНИЯХ (Рисунок А.1) ===")
     app_fig = any("Рисунок А.1" in p.text for p in doc.paragraphs)
@@ -92,17 +94,22 @@ def run_tests():
     assert bib_ok, "Библиографическая ссылка не найдена"
     print("✓ ГОСТ библиография: OK")
 
-    print("\n=== 6. ПРОВЕРКА ПОЯСНЕНИЙ К ФОРМУЛЕ (п. 7.5.5 СТО) ===")
+    print("\n=== 6. ПРОВЕРКА ФОРМУЛ И ПОЯСНЕНИЙ (п. 7.5.5, 7.5.8 СТО) ===")
     found_where = False
+    formula_comma_ok = False
     for p in doc.paragraphs:
         t = p.text.strip()
+        if "F = m * a" in t:
+            assert ",\t(1)" in t or ", \t(1)" in t, f"Запятая между формулами подряд не установлена: {t}"
+            formula_comma_ok = True
         if t.startswith("где") or t.startswith("m –") or t.startswith("c –"):
             indent = p.paragraph_format.first_line_indent.mm if p.paragraph_format.first_line_indent else 0
             assert abs(indent) < 0.1, f"Отступ у пояснения не 0 мм: {indent}"
             assert not t.startswith("где:"), f"Двоеточие не удалено: {t}"
             found_where = True
     assert found_where, "Пояснения к формуле не найдены"
-    print("✓ Экспликация формул со слова где: OK")
+    assert formula_comma_ok, "Формула F = m * a не найдена"
+    print("✓ Экспликация формул со слова где и запятые между формулами подряд: OK")
 
     print("\n=== 7. ПРОВЕРКА ПОДРАЗДЕЛА В ПРИЛОЖЕНИИ (А.1) ===")
     found_sub = False
@@ -135,7 +142,10 @@ def run_tests():
     assert 'скрытый' in content.lower(), "Скрытый текст не найден в отчете"
     assert 'титульном листе' in content.lower(), "Предупреждение о титульном листе не найдено"
     assert 'приложении а' in content.lower(), "Предупреждение о рисунке приложения не найдено"
-    print("✓ Отчет нормоконтроля и антиплагиат: OK")
+    assert 'точка в конце подписи таблицы' in content.lower(), "Предупреждение о точке в таблице не найдено"
+    assert 'точка в конце подписи рисунка' in content.lower(), "Предупреждение о точке в рисунке не найдено"
+    assert 'введение' in content.lower(), "Предупреждение об объеме введения не найдено"
+    print("✓ Отчет нормоконтроля, антиплагиат, точки в подписях и объем введения: OK")
 
     print("\n=== 11. ПРОВЕРКА HEADING 3 (НЕ ЖИРНЫЙ, 14 pt) ===")
     h3_found = False

@@ -1,7 +1,6 @@
 """
-Генератор типовых титульных листов по стандарту СТО 7.5.04–2019
-(СибГУ им. М.Ф. Решетнева, Приложения Б–М).
-Создает эталонные файлы .docx в папке templates/ для замены неформатированных титульных листов.
+Генератор эталонных титульных листов строго по Приложениям В–М стандарта СТО 7.5.04–2019
+(СибГУ им. М.Ф. Решетнева, листы 50–64).
 """
 import sys
 import os
@@ -14,7 +13,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import parse_xml
-from docx.shared import Mm, Pt, RGBColor
+from docx.shared import Mm, Pt
 
 try:
     from . import config as cfg
@@ -23,182 +22,264 @@ except ImportError:
     from sto import config as cfg
     from sto.xml_helpers import set_run_fonts
 
-
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates")
 
 TITLE_DEFINITIONS = {
+    # Приложение Е (лист 58-59): Бакалаврская работа
     'bachelor': {
-        'is_vkr': True,
+        'layout': 'vkr',
+        'org_lines': [
+            "Институт (факультет) __________________________________________________",
+            "Направление ___________________________________________________________",
+            "Направленность (профиль) ______________________________________________",
+            "Кафедра _______________________________________________________________"
+        ],
         'title': "ВЫПУСКНАЯ КВАЛИФИКАЦИОННАЯ РАБОТА",
         'subtitle': "Вид ВКР: бакалаврская работа",
-        'work_label': "[НАИМЕНОВАНИЕ ТЕМЫ ВКР ЗАПОЛНЯЕТСЯ ЗАГЛАВНЫМИ БУКВАМИ ПОЛУЖИРНЫМ ШРИФТОМ]",
-        'field_info': "Направление подготовки: 09.03.02 Информационные системы и технологии\nНаправленность (профиль): Безопасность автоматизированных систем",
-        'roles': [
-            ("Руководитель ВКР", "[ученая степень, должность]", "[И. О. Фамилия]"),
-            ("Консультант", "[должность]", "[И. О. Фамилия]"),
-            ("Ответственный за нормоконтроль", "[должность]", "[И. О. Фамилия]"),
-            ("Рецензент", "[должность, место работы]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'work_label': "НАИМЕНОВАНИЕ ТЕМЫ ВКР"
     },
+    # Приложение В (лист 50-51): Магистерская диссертация
     'master': {
-        'is_vkr': True,
+        'layout': 'vkr',
+        'org_lines': [
+            "Институт (факультет) __________________________________________________",
+            "Направление ___________________________________________________________",
+            "Магистерская программа ________________________________________________",
+            "Кафедра _______________________________________________________________"
+        ],
         'title': "ВЫПУСКНАЯ КВАЛИФИКАЦИОННАЯ РАБОТА",
         'subtitle': "Вид ВКР: магистерская диссертация",
-        'work_label': "[НАИМЕНОВАНИЕ ТЕМЫ ДИССЕРТАЦИИ ЗАПОЛНЯЕТСЯ ЗАГЛАВНЫМИ БУКВАМИ ПОЛУЖИРНЫМ ШРИФТОМ]",
-        'field_info': "Направление подготовки: 09.04.02 Информационные системы и технологии\nМагистерская программа: Интеллектуальные информационные системы",
-        'roles': [
-            ("Научный руководитель", "[ученая степень, звание]", "[И. О. Фамилия]"),
-            ("Консультант", "[должность]", "[И. О. Фамилия]"),
-            ("Ответственный за нормоконтроль", "[должность]", "[И. О. Фамилия]"),
-            ("Рецензент", "[должность, место работы]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'work_label': "НАИМЕНОВАНИЕ ТЕМЫ ВКР"
     },
+    # Приложение Г / Д (лист 52-56): Дипломный проект / Дипломная работа (ВО)
     'specialist': {
-        'is_vkr': True,
+        'layout': 'vkr',
+        'org_lines': [
+            "Институт (факультет) __________________________________________________",
+            "Специальность _________________________________________________________",
+            "Специализация _________________________________________________________",
+            "Кафедра _______________________________________________________________"
+        ],
         'title': "ВЫПУСКНАЯ КВАЛИФИКАЦИОННАЯ РАБОТА",
-        'subtitle': "Вид ВКР: дипломный проект",
-        'work_label': "[НАИМЕНОВАНИЕ ТЕМЫ ПРОЕКТА ЗАПОЛНЯЕТСЯ ЗАГЛАВНЫМИ БУКВАМИ ПОЛУЖИРНЫМ ШРИФТОМ]",
-        'field_info': "Специальность: 10.05.03 Информационная безопасность автоматизированных систем\nСпециализация: Безопасность автоматизированных систем",
-        'roles': [
-            ("Руководитель проекта", "[ученая степень, должность]", "[И. О. Фамилия]"),
-            ("Консультант", "[должность]", "[И. О. Фамилия]"),
-            ("Ответственный за нормоконтроль", "[должность]", "[И. О. Фамилия]"),
-            ("Рецензент", "[должность, место работы]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'subtitle': "Вид ВКР: дипломный проект (дипломная работа)",
+        'work_label': "НАИМЕНОВАНИЕ ТЕМЫ ВКР"
     },
+    # Приложение Ж (лист 60): Курсовой проект
     'kp': {
-        'is_vkr': False,
+        'layout': 'standard',
         'title': "КУРСОВОЙ ПРОЕКТ",
-        'subtitle': "по дисциплине [Наименование дисциплины]",
-        'work_label': "[Тема курсового проекта]",
-        'field_info': "Направление подготовки: [Код и наименование направления]",
-        'roles': [
-            ("Руководитель", "[должность, звание]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'work_label': "[тема проекта]",
+        'leader_role': "Руководитель"
     },
+    # Приложение Ж (лист 60): Курсовая работа
     'kr': {
-        'is_vkr': False,
+        'layout': 'standard',
         'title': "КУРСОВАЯ РАБОТА",
-        'subtitle': "по дисциплине [Наименование дисциплины]",
-        'work_label': "[Тема курсовой работы]",
-        'field_info': "Направление подготовки: [Код и наименование направления]",
-        'roles': [
-            ("Руководитель", "[должность, звание]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'work_label': "[тема работы]",
+        'leader_role': "Руководитель"
     },
+    # Приложение Л (лист 63): Отчет по лабораторной работе
     'lab': {
-        'is_vkr': False,
+        'layout': 'standard',
         'title': "ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ",
-        'subtitle': "по дисциплине [Наименование дисциплины]",
-        'work_label': "[Тема лабораторной работы]",
-        'field_info': "Институт информатики и телекоммуникаций",
-        'roles': [
-            ("Преподаватель", "[должность]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'work_label': "[тема]",
+        'leader_role': "Преподаватель"
     },
+    # Приложение Л (лист 63): Отчет о практической работе
     'prac': {
-        'is_vkr': False,
-        'title': "ОТЧЕТ ПО ПРАКТИЧЕСКОЙ РАБОТЕ",
-        'subtitle': "по дисциплине [Наименование дисциплины]",
-        'work_label': "[Тема практической работы]",
-        'field_info': "Институт информатики и телекоммуникаций",
-        'roles': [
-            ("Преподаватель", "[должность]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'layout': 'standard',
+        'title': "ОТЧЕТ О ПРАКТИЧЕСКОЙ РАБОТЕ",
+        'work_label': "[тема]",
+        'leader_role': "Преподаватель"
     },
+    # Приложение И (лист 61): Дневник-отчет прохождения практики обучающимся
     'practice': {
-        'is_vkr': False,
-        'title': "ОТЧЕТ ПО ПРАКТИКЕ",
-        'subtitle': "[производственной / преддипломной] практики",
-        'work_label': "Место практики: [Наименование профильной организации / предприятия]",
-        'field_info': "Направление подготовки: [Код и профиль подготовки]",
-        'roles': [
-            ("Руководитель от кафедры", "[должность, звание]", "[И. О. Фамилия]"),
-            ("Руководитель от профильной организации", "[должность]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'layout': 'practice',
+        'title': "ДНЕВНИК-ОТЧЕТ\nПРОХОЖДЕНИЯ ПРАКТИКИ ОБУЧАЮЩИМСЯ"
     },
     'report': {
-        'is_vkr': False,
-        'title': "ОТЧЕТ ПО ПРАКТИКЕ",
-        'subtitle': "[производственной / преддипломной] практики",
-        'work_label': "Место практики: [Наименование профильной организации / предприятия]",
-        'field_info': "Направление подготовки: [Код и профиль подготовки]",
-        'roles': [
-            ("Руководитель от кафедры", "[должность, звание]", "[И. О. Фамилия]"),
-            ("Руководитель от профильной организации", "[должность]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'layout': 'practice',
+        'title': "ДНЕВНИК-ОТЧЕТ\nПРОХОЖДЕНИЯ ПРАКТИКИ ОБУЧАЮЩИМСЯ"
     },
+    # Приложение К (лист 62): Отчет о научно-исследовательской работе
     'nir': {
-        'is_vkr': False,
+        'layout': 'nir',
         'title': "ОТЧЕТ О НАУЧНО-ИССЛЕДОВАТЕЛЬСКОЙ РАБОТЕ",
-        'subtitle': "научно-исследовательская работа обучающегося",
-        'work_label': "[Наименование темы научно-исследовательской работы]",
-        'field_info': "Институт информатики и телекоммуникаций",
-        'roles': [
-            ("Руководитель НИР", "[ученая степень, звание]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'program_label': "[код и наименование магистерской / аспирантской программы]",
+        'work_label': "[тема]",
+        'leader_role': "Руководитель"
     },
+    # Приложение М (лист 64): Реферат
     'referat': {
-        'is_vkr': False,
+        'layout': 'discipline',
         'title': "РЕФЕРАТ",
-        'subtitle': "по дисциплине [Наименование дисциплины]",
-        'work_label': "[Тема реферата]",
-        'field_info': "Институт информатики и телекоммуникаций",
-        'roles': [
-            ("Преподаватель", "[должность, звание]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'discipline_label': "по _____________________________________________________",
+        'work_label': "[тема (вариант)]",
+        'leader_role': "Преподаватель"
     },
+    # Приложение М (лист 64): Контрольная работа
     'control': {
-        'is_vkr': False,
+        'layout': 'discipline',
         'title': "КОНТРОЛЬНАЯ РАБОТА",
-        'subtitle': "по дисциплине [Наименование дисциплины]",
-        'work_label': "[Тема (вариант) работы]",
-        'field_info': "Институт информатики и телекоммуникаций",
-        'roles': [
-            ("Преподаватель", "[должность, звание]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'discipline_label': "по _____________________________________________________",
+        'work_label': "[тема (вариант)]",
+        'leader_role': "Преподаватель"
     },
+    # Приложение М (лист 64): Расчетно-графическое задание (работа)
     'rgr': {
-        'is_vkr': False,
-        'title': "РАСЧЕТНО-ГРАФИЧЕСКАЯ РАБОТА",
-        'subtitle': "по дисциплине [Наименование дисциплины]",
-        'work_label': "[Тема (вариант) задания]",
-        'field_info': "Институт информатики и телекоммуникаций",
-        'roles': [
-            ("Преподаватель", "[должность, звание]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'layout': 'discipline',
+        'title': "РАСЧЕТНО-ГРАФИЧЕСКОЕ ЗАДАНИЕ (РАБОТА)",
+        'discipline_label': "по _____________________________________________________",
+        'work_label': "[тема (вариант)]",
+        'leader_role': "Преподаватель"
     },
+    # Приложение М (лист 64): Эссе
     'esse': {
-        'is_vkr': False,
+        'layout': 'discipline',
         'title': "ЭССЕ",
-        'subtitle': "по дисциплине [Наименование дисциплины]",
-        'work_label': "[Тема эссе]",
-        'field_info': "Институт информатики и телекоммуникаций",
-        'roles': [
-            ("Преподаватель", "[должность, звание]", "[И. О. Фамилия]"),
-            ("Обучающийся", "гр. [Номер группы]", "[И. О. Фамилия]")
-        ]
+        'discipline_label': "по _____________________________________________________",
+        'work_label': "[тема (вариант)]",
+        'leader_role': "Преподаватель"
     }
 }
 
 
+def _create_borderless_table(doc: Document, cols: int):
+    table = doc.add_table(rows=0, cols=cols)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tblPr = table._tbl.tblPr
+    tblBorders = parse_xml(
+        '<w:tblBorders xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/>'
+        '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
+        '</w:tblBorders>'
+    )
+    tblPr.append(tblBorders)
+    return table
+
+
+def _add_sub_Lines_org_header(doc: Document):
+    """Добавляет стандартные строки института и кафедры с подстрочниками (Приложения Ж, Л, М)."""
+    for label in ["институт/ факультет/ подразделение", "кафедра/ цикловая комиссия"]:
+        p_line = doc.add_paragraph()
+        p_line.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_line.paragraph_format.line_spacing = 1.0
+        p_line.paragraph_format.space_before = Pt(6)
+        p_line.paragraph_format.space_after = Pt(0)
+        p_line.paragraph_format.first_line_indent = Mm(0)
+        r_l = p_line.add_run("______________________________________________________________________")
+        set_run_fonts(r_l, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
+
+        p_sub = doc.add_paragraph()
+        p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_sub.paragraph_format.line_spacing = 1.0
+        p_sub.paragraph_format.space_before = Pt(0)
+        p_sub.paragraph_format.space_after = Pt(6)
+        p_sub.paragraph_format.first_line_indent = Mm(0)
+        r_s = p_sub.add_run(label)
+        set_run_fonts(r_s, font_name=cfg.PRIMARY_FONT, size_pt=9.0, bold=False)
+
+
+def _add_standard_signatures(doc: Document, leader_role: str):
+    """
+    Добавляет таблицу подписей по Приложениям Ж, К, Л, М (листы 60, 62, 63, 64):
+    Руководитель/Преподаватель | ___________ | И.О. Фамилия
+    Обучающийся [группа, зачетка] | ___________ | И.О. Фамилия
+    """
+    table = _create_borderless_table(doc, cols=3)
+    col_widths = [Mm(65.0), Mm(50.0), Mm(55.0)]
+
+    # 1. Руководитель / Преподаватель
+    r1 = table.add_row()
+    for i, w in enumerate(col_widths):
+        r1.cells[i].width = w
+    p1_1 = r1.cells[0].paragraphs[0]
+    p1_1.paragraph_format.first_line_indent = Mm(0)
+    p1_1.paragraph_format.space_before = Pt(12)
+    p1_1.paragraph_format.space_after = Pt(0)
+    set_run_fonts(p1_1.add_run(leader_role), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+    p1_2 = r1.cells[1].paragraphs[0]
+    p1_2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p1_2.paragraph_format.first_line_indent = Mm(0)
+    p1_2.paragraph_format.space_before = Pt(12)
+    p1_2.paragraph_format.space_after = Pt(0)
+    set_run_fonts(p1_2.add_run("__________________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+    p1_3 = r1.cells[2].paragraphs[0]
+    p1_3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    p1_3.paragraph_format.first_line_indent = Mm(0)
+    p1_3.paragraph_format.space_before = Pt(12)
+    p1_3.paragraph_format.space_after = Pt(0)
+    set_run_fonts(p1_3.add_run("____________________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+    # Подстрочник для Руководителя
+    r1_sub = table.add_row()
+    for i, w in enumerate(col_widths):
+        r1_sub.cells[i].width = w
+    ps1_2 = r1_sub.cells[1].paragraphs[0]
+    ps1_2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    ps1_2.paragraph_format.first_line_indent = Mm(0)
+    ps1_2.paragraph_format.space_after = Pt(12)
+    set_run_fonts(ps1_2.add_run("подпись, дата"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+    ps1_3 = r1_sub.cells[2].paragraphs[0]
+    ps1_3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    ps1_3.paragraph_format.first_line_indent = Mm(0)
+    ps1_3.paragraph_format.space_after = Pt(12)
+    set_run_fonts(ps1_3.add_run("инициалы, фамилия"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+    # 2. Обучающийся
+    r2 = table.add_row()
+    for i, w in enumerate(col_widths):
+        r2.cells[i].width = w
+    p2_1 = r2.cells[0].paragraphs[0]
+    p2_1.paragraph_format.first_line_indent = Mm(0)
+    p2_1.paragraph_format.space_before = Pt(6)
+    p2_1.paragraph_format.space_after = Pt(0)
+    set_run_fonts(p2_1.add_run("Обучающийся ____________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+    p2_2 = r2.cells[1].paragraphs[0]
+    p2_2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p2_2.paragraph_format.first_line_indent = Mm(0)
+    p2_2.paragraph_format.space_before = Pt(6)
+    p2_2.paragraph_format.space_after = Pt(0)
+    set_run_fonts(p2_2.add_run("__________________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+    p2_3 = r2.cells[2].paragraphs[0]
+    p2_3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    p2_3.paragraph_format.first_line_indent = Mm(0)
+    p2_3.paragraph_format.space_before = Pt(6)
+    p2_3.paragraph_format.space_after = Pt(0)
+    set_run_fonts(p2_3.add_run("____________________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+    # Подстрочник для Обучающегося
+    r2_sub = table.add_row()
+    for i, w in enumerate(col_widths):
+        r2_sub.cells[i].width = w
+    ps2_1 = r2_sub.cells[0].paragraphs[0]
+    ps2_1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    ps2_1.paragraph_format.first_line_indent = Mm(0)
+    ps2_1.paragraph_format.space_after = Pt(12)
+    set_run_fonts(ps2_1.add_run("номер группы, зачетной книжки"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+    ps2_2 = r2_sub.cells[1].paragraphs[0]
+    ps2_2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    ps2_2.paragraph_format.first_line_indent = Mm(0)
+    ps2_2.paragraph_format.space_after = Pt(12)
+    set_run_fonts(ps2_2.add_run("подпись, дата"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+    ps2_3 = r2_sub.cells[2].paragraphs[0]
+    ps2_3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    ps2_3.paragraph_format.first_line_indent = Mm(0)
+    ps2_3.paragraph_format.space_after = Pt(12)
+    set_run_fonts(ps2_3.add_run("инициалы, фамилия"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+
 def build_title_page_doc(work_type: str, defn: dict) -> Document:
     """
-    Формирует отдельный документ DOCX с безупречной версткой титульного листа
-    строго по требованиям СТО 7.5.04–2019 (Приложения Б–М).
+    Формирует отдельный документ DOCX с версткой титульного листа
+    строго по бланкам Приложений В–М СТО 7.5.04–2019 (листы 50–64).
     """
     doc = Document()
     sec = doc.sections[0]
@@ -210,174 +291,260 @@ def build_title_page_doc(work_type: str, defn: dict) -> Document:
     sec.bottom_margin = Mm(cfg.MARGIN_BOTTOM_MM)
     sec.different_first_page_header_footer = True
 
-    # 1. Шапка университета строго по п. 7.1.2 СТО (стр. 21-22):
+    # 1. Шапка учредителя и университета строго по п. 7.1.2 СТО (стр. 21-22)
     p_header = doc.paragraphs[0] if doc.paragraphs else doc.add_paragraph()
     p_header.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_header.paragraph_format.line_spacing = 1.0
     p_header.paragraph_format.space_before = Pt(0)
-    p_header.paragraph_format.space_after = Pt(18)
+    p_header.paragraph_format.space_after = Pt(12)
     p_header.paragraph_format.first_line_indent = Mm(0)
 
-    # 1.1 МИНИСТЕРСТВО... — 11 пт, полужирный, прописными буквами, в одну строку
     r1 = p_header.add_run("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ\n")
     set_run_fonts(r1, font_name=cfg.PRIMARY_FONT, size_pt=11.0, bold=True)
 
-    # 1.2 Федеральное... — 12 пт, обычный, строчными с первой прописной, в две строки, без кавычек
     r2 = p_header.add_run("Федеральное государственное бюджетное образовательное учреждение\nвысшего образования\n")
     set_run_fonts(r2, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
 
-    # 1.3 «Сибирский...» — 14 пт, полужирный, строчными с первой прописной, в кавычках, в две строки
-    r3 = p_header.add_run("«Сибирский государственный университет науки и технологий\nимени академика М.Ф. Решетнева»\n\n")
+    r3 = p_header.add_run("«Сибирский государственный университет науки и технологий\nимени академика М.Ф. Решетнева»")
     set_run_fonts(r3, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
 
-    # 1.4 Институт и кафедра — 12 пт, обычный, строчными с первой прописной
-    r4 = p_header.add_run("Институт информатики и телекоммуникаций\nКафедра безопасности информационных технологий")
-    set_run_fonts(r4, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
+    layout = defn.get('layout', 'standard')
 
-    # 2. Блок визы «ДОПУСКАЕТСЯ К ЗАЩИТЕ» для ВКР (Приложения В, Г, Д, Е)
-    if defn.get('is_vkr'):
-        p_appr = doc.add_paragraph()
-        p_appr.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        p_appr.paragraph_format.line_spacing = 1.0
-        p_appr.paragraph_format.space_before = Pt(12)
-        p_appr.paragraph_format.space_after = Pt(12)
-        p_appr.paragraph_format.first_line_indent = Mm(0)
-        r_a1 = p_appr.add_run("ДОПУСКАЕТСЯ К ЗАЩИТЕ\n")
-        set_run_fonts(r_a1, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=True)
-        r_a2 = p_appr.add_run("Руководитель ООП / Заведующий кафедрой\n___________  [И. О. Фамилия]\n«___» ____________ 2026 г.")
-        set_run_fonts(r_a2, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
+    # ================= ВАРИАНТ 1: ВКР (Приложения В, Г, Д, Е — листы 50–59) =================
+    if layout == 'vkr':
+        for line in defn.get('org_lines', []):
+            p_org = doc.add_paragraph()
+            p_org.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            p_org.paragraph_format.line_spacing = 1.15
+            p_org.paragraph_format.space_before = Pt(2)
+            p_org.paragraph_format.space_after = Pt(2)
+            p_org.paragraph_format.first_line_indent = Mm(0)
+            set_run_fonts(p_org.add_run(line), font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=False)
 
-    # 3. Название вида работы (14 pt, полужирный, все прописные по п. 7.1.2)
-    p_title = doc.add_paragraph()
-    p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_title.paragraph_format.line_spacing = 1.0
-    p_title.paragraph_format.space_before = Pt(18 if not defn.get('is_vkr') else 6)
-    p_title.paragraph_format.space_after = Pt(6)
-    p_title.paragraph_format.first_line_indent = Mm(0)
-    r_t = p_title.add_run(defn['title'])
-    set_run_fonts(r_t, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
+        p_title = doc.add_paragraph()
+        p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_title.paragraph_format.space_before = Pt(18)
+        p_title.paragraph_format.space_after = Pt(4)
+        p_title.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(p_title.add_run(defn['title']), font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
 
-    # 4. Подзаголовок (14 pt, обычный, по центру)
-    if defn.get('subtitle'):
         p_sub = doc.add_paragraph()
         p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p_sub.paragraph_format.line_spacing = 1.0
         p_sub.paragraph_format.space_before = Pt(0)
         p_sub.paragraph_format.space_after = Pt(12)
         p_sub.paragraph_format.first_line_indent = Mm(0)
-        r_s = p_sub.add_run(defn['subtitle'])
-        set_run_fonts(r_s, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=False)
+        set_run_fonts(p_sub.add_run(defn['subtitle']), font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=False)
 
-    # 5. Тема работы (14 pt, полужирный, без слов «на тему:» и без кавычек)
-    p_theme = doc.add_paragraph()
-    p_theme.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_theme.paragraph_format.line_spacing = 1.0
-    p_theme.paragraph_format.space_before = Pt(6)
-    p_theme.paragraph_format.space_after = Pt(12)
-    p_theme.paragraph_format.first_line_indent = Mm(0)
-    r_th = p_theme.add_run(defn['work_label'])
-    set_run_fonts(r_th, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
+        p_theme = doc.add_paragraph()
+        p_theme.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_theme.paragraph_format.space_before = Pt(6)
+        p_theme.paragraph_format.space_after = Pt(18)
+        p_theme.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(p_theme.add_run(defn['work_label']), font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
 
-    # 6. Сведения о направлении подготовки / специальности (12 pt, обычный)
-    if defn.get('field_info'):
-        p_fi = doc.add_paragraph()
-        p_fi.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p_fi.paragraph_format.line_spacing = 1.0
-        p_fi.paragraph_format.space_before = Pt(0)
-        p_fi.paragraph_format.space_after = Pt(18)
-        p_fi.paragraph_format.first_line_indent = Mm(0)
-        r_fi = p_fi.add_run(defn['field_info'])
-        set_run_fonts(r_fi, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
-
-    # 7. Блок подписей (Приложения Б–М СТО):
-    # Должность/роль слева, линия подписи по центру, фамилия справа в одну строку
-    roles = defn.get('roles', [])
-    if roles:
-        table = doc.add_table(rows=0, cols=3)
-        table.alignment = WD_TABLE_ALIGNMENT.CENTER
-        tblPr = table._tbl.tblPr
-        tblBorders = parse_xml(
-            '<w:tblBorders xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/>'
-            '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
-            '</w:tblBorders>'
-        )
-        tblPr.append(tblBorders)
-
-        col_widths = [Mm(65.0), Mm(45.0), Mm(60.0)]
-
-        for role_name, pos_or_group, person_name in roles:
-            # Основная строка: Роль | ____________ | И.О. Фамилия
+        # Таблица подписей ВКР (Обучающийся, Руководитель, Рецензент, Консультанты, Нормоконтроль)
+        table = _create_borderless_table(doc, cols=3)
+        col_widths = [Mm(65.0), Mm(50.0), Mm(55.0)]
+        vkr_roles = [
+            "Обучающийся",
+            "Руководитель",
+            "Рецензент",
+            "Консультанты:\nа) ______________________",
+            "б) ______________________",
+            "Ответственный за нормоконтроль"
+        ]
+        for r_name in vkr_roles:
             row = table.add_row()
-            c1, c2, c3 = row.cells
-            c1.width = col_widths[0]
-            c2.width = col_widths[1]
-            c3.width = col_widths[2]
+            for i, w in enumerate(col_widths):
+                row.cells[i].width = w
+            p_c1 = row.cells[0].paragraphs[0]
+            p_c1.paragraph_format.first_line_indent = Mm(0)
+            p_c1.paragraph_format.space_before = Pt(4)
+            p_c1.paragraph_format.space_after = Pt(0)
+            set_run_fonts(p_c1.add_run(r_name), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
 
-            p1 = c1.paragraphs[0]
-            p1.paragraph_format.line_spacing = 1.0
-            p1.paragraph_format.space_before = Pt(2)
-            p1.paragraph_format.space_after = Pt(0)
-            p1.paragraph_format.first_line_indent = Mm(0)
-            p1.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            r_r = p1.add_run(role_name)
-            set_run_fonts(r_r, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
+            p_c2 = row.cells[1].paragraphs[0]
+            p_c2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_c2.paragraph_format.first_line_indent = Mm(0)
+            p_c2.paragraph_format.space_before = Pt(4)
+            p_c2.paragraph_format.space_after = Pt(0)
+            set_run_fonts(p_c2.add_run("_______________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
 
-            p2 = c2.paragraphs[0]
-            p2.paragraph_format.line_spacing = 1.0
-            p2.paragraph_format.space_before = Pt(2)
-            p2.paragraph_format.space_after = Pt(0)
-            p2.paragraph_format.first_line_indent = Mm(0)
-            p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            r_s = p2.add_run("_________________")
-            set_run_fonts(r_s, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
+            p_c3 = row.cells[2].paragraphs[0]
+            p_c3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p_c3.paragraph_format.first_line_indent = Mm(0)
+            p_c3.paragraph_format.space_before = Pt(4)
+            p_c3.paragraph_format.space_after = Pt(0)
+            set_run_fonts(p_c3.add_run("___________________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
 
-            p3 = c3.paragraphs[0]
-            p3.paragraph_format.line_spacing = 1.0
-            p3.paragraph_format.space_before = Pt(2)
-            p3.paragraph_format.space_after = Pt(0)
-            p3.paragraph_format.first_line_indent = Mm(0)
-            p3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            r_n = p3.add_run(person_name)
-            set_run_fonts(r_n, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
-
-            # Подстрочная поясняющая подпись: [должность/группа] | (подпись, дата) | пусто
             sub_row = table.add_row()
-            sc1, sc2, sc3 = sub_row.cells
-            sc1.width = col_widths[0]
-            sc2.width = col_widths[1]
-            sc3.width = col_widths[2]
+            for i, w in enumerate(col_widths):
+                sub_row.cells[i].width = w
+            ps_2 = sub_row.cells[1].paragraphs[0]
+            ps_2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            ps_2.paragraph_format.first_line_indent = Mm(0)
+            ps_2.paragraph_format.space_after = Pt(4)
+            set_run_fonts(ps_2.add_run("подпись"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
 
-            sp1 = sc1.paragraphs[0]
-            sp1.paragraph_format.line_spacing = 1.0
-            sp1.paragraph_format.space_before = Pt(0)
-            sp1.paragraph_format.space_after = Pt(4)
-            sp1.paragraph_format.first_line_indent = Mm(0)
-            sp1.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            if pos_or_group:
-                sr1 = sp1.add_run(pos_or_group)
-                set_run_fonts(sr1, font_name=cfg.PRIMARY_FONT, size_pt=9.0, bold=False)
+            ps_3 = sub_row.cells[2].paragraphs[0]
+            ps_3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            ps_3.paragraph_format.first_line_indent = Mm(0)
+            ps_3.paragraph_format.space_after = Pt(4)
+            set_run_fonts(ps_3.add_run("инициалы и фамилия"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
 
-            sp2 = sc2.paragraphs[0]
-            sp2.paragraph_format.line_spacing = 1.0
-            sp2.paragraph_format.space_before = Pt(0)
-            sp2.paragraph_format.space_after = Pt(4)
-            sp2.paragraph_format.first_line_indent = Mm(0)
-            sp2.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            sr2 = sp2.add_run("(подпись, дата)")
-            set_run_fonts(sr2, font_name=cfg.PRIMARY_FONT, size_pt=9.0, bold=False)
+        # Виза «Допускается к защите» ВНИЗУ листа (листы 51, 53, 56, 59)
+        p_adm = doc.add_paragraph()
+        p_adm.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p_adm.paragraph_format.line_spacing = 1.15
+        p_adm.paragraph_format.space_before = Pt(12)
+        p_adm.paragraph_format.space_after = Pt(12)
+        p_adm.paragraph_format.first_line_indent = Mm(0)
+        r_adm = p_adm.add_run(
+            "Допускается к защите\n"
+            "Заведующий кафедрой   _______________   _______________________\n"
+            "«____» ______________ 2026 г."
+        )
+        set_run_fonts(r_adm, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=False)
 
-            sp3 = sc3.paragraphs[0]
-            sp3.paragraph_format.line_spacing = 1.0
-            sp3.paragraph_format.space_before = Pt(0)
-            sp3.paragraph_format.space_after = Pt(4)
-            sp3.paragraph_format.first_line_indent = Mm(0)
+    # ================= ВАРИАНТ 2: ДНЕВНИК ПРАКТИКИ (Приложение И — лист 61) =================
+    elif layout == 'practice':
+        _add_sub_Lines_org_header(doc)
 
-    # 8. Город и год строго 14 pt regular по п. 7.1.2 СТО
+        p_title = doc.add_paragraph()
+        p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_title.paragraph_format.space_before = Pt(18)
+        p_title.paragraph_format.space_after = Pt(12)
+        p_title.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(p_title.add_run(defn['title']), font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
+
+        for fio_hint in ["(фамилия)", "(имя, отчество)"]:
+            p_f = doc.add_paragraph()
+            p_f.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_f.paragraph_format.space_before = Pt(4)
+            p_f.paragraph_format.space_after = Pt(0)
+            p_f.paragraph_format.first_line_indent = Mm(0)
+            set_run_fonts(p_f.add_run("______________________________________________________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+            p_fs = doc.add_paragraph()
+            p_fs.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_fs.paragraph_format.space_before = Pt(0)
+            p_fs.paragraph_format.space_after = Pt(6)
+            p_fs.paragraph_format.first_line_indent = Mm(0)
+            set_run_fonts(p_fs.add_run(fio_hint), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+        practice_fields = [
+            "Направление / специальность ___________________________________________",
+            "Группа ________________________________________________________________",
+            "Вид практики __________________________________________________________",
+            "Тип практики __________________________________________________________",
+            "Сроки прохождения практики с «___» ________ 2026 г. по «___» ________ 2026 г.",
+            "Оценка кафедры по результатам прохождения практики ____________________"
+        ]
+        for pf_line in practice_fields:
+            p_pf = doc.add_paragraph()
+            p_pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            p_pf.paragraph_format.space_before = Pt(6)
+            p_pf.paragraph_format.space_after = Pt(4)
+            p_pf.paragraph_format.first_line_indent = Mm(0)
+            set_run_fonts(p_pf.add_run(pf_line), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+        p_pr_lead = doc.add_paragraph()
+        p_pr_lead.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p_pr_lead.paragraph_format.space_before = Pt(18)
+        p_pr_lead.paragraph_format.space_after = Pt(24)
+        p_pr_lead.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(
+            p_pr_lead.add_run("Руководитель практики   __________________   ______________________"),
+            font_name=cfg.PRIMARY_FONT,
+            size_pt=14.0
+        )
+
+    # ================= ВАРИАНТ 3: ОТЧЕТ О НИР (Приложение К — лист 62) =================
+    elif layout == 'nir':
+        _add_sub_Lines_org_header(doc)
+
+        p_appr = doc.add_paragraph()
+        p_appr.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p_appr.paragraph_format.space_before = Pt(12)
+        p_appr.paragraph_format.space_after = Pt(18)
+        p_appr.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(
+            p_appr.add_run("УТВЕРЖДАЮ\nРуководитель программы\n_________ _______________\n«___» ____________ 2026 г."),
+            font_name=cfg.PRIMARY_FONT,
+            size_pt=14.0
+        )
+
+        p_title = doc.add_paragraph()
+        p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_title.paragraph_format.space_before = Pt(18)
+        p_title.paragraph_format.space_after = Pt(12)
+        p_title.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(p_title.add_run(defn['title']), font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
+
+        for hint in ["код и наименование магистерской/ аспирантской программы", "тема"]:
+            p_l = doc.add_paragraph()
+            p_l.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_l.paragraph_format.space_before = Pt(6)
+            p_l.paragraph_format.space_after = Pt(0)
+            p_l.paragraph_format.first_line_indent = Mm(0)
+            set_run_fonts(p_l.add_run("______________________________________________________________________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+            p_s = doc.add_paragraph()
+            p_s.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_s.paragraph_format.space_before = Pt(0)
+            p_s.paragraph_format.space_after = Pt(12)
+            p_s.paragraph_format.first_line_indent = Mm(0)
+            set_run_fonts(p_s.add_run(hint), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+        _add_standard_signatures(doc, defn.get('leader_role', 'Руководитель'))
+
+    # ================= ВАРИАНТ 4: КП/КР, ЛАБОРАТОРНЫЕ, РЕФЕРАТЫ, РГР, ЭССЕ (Прил. Ж, Л, М — листы 60, 63, 64) =================
+    else:
+        _add_sub_Lines_org_header(doc)
+
+        p_title = doc.add_paragraph()
+        p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_title.paragraph_format.space_before = Pt(36)
+        p_title.paragraph_format.space_after = Pt(12)
+        p_title.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(p_title.add_run(defn['title']), font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
+
+        # Строка «по дисциплине» только для Приложения М (реферат, РГР, контрольная, эссе)
+        if layout == 'discipline':
+            p_disc = doc.add_paragraph()
+            p_disc.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_disc.paragraph_format.space_before = Pt(6)
+            p_disc.paragraph_format.space_after = Pt(0)
+            p_disc.paragraph_format.first_line_indent = Mm(0)
+            set_run_fonts(p_disc.add_run(defn['discipline_label']), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+            p_dsub = doc.add_paragraph()
+            p_dsub.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_dsub.paragraph_format.space_before = Pt(0)
+            p_dsub.paragraph_format.space_after = Pt(12)
+            p_dsub.paragraph_format.first_line_indent = Mm(0)
+            set_run_fonts(p_dsub.add_run("наименование дисциплины"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+        # Поле темы работы
+        p_theme = doc.add_paragraph()
+        p_theme.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_theme.paragraph_format.space_before = Pt(12)
+        p_theme.paragraph_format.space_after = Pt(0)
+        p_theme.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(p_theme.add_run("______________________________________________________________________"), font_name=cfg.PRIMARY_FONT, size_pt=14.0)
+
+        p_tsub = doc.add_paragraph()
+        p_tsub.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_tsub.paragraph_format.space_before = Pt(0)
+        p_tsub.paragraph_format.space_after = Pt(48)
+        p_tsub.paragraph_format.first_line_indent = Mm(0)
+        set_run_fonts(p_tsub.add_run(defn.get('work_label', 'тема').strip('[]')), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
+
+        _add_standard_signatures(doc, defn.get('leader_role', 'Преподаватель'))
+
+    # Город и год внизу страницы (14 pt regular по п. 7.1.2 СТО)
     p_bottom = doc.add_paragraph()
     p_bottom.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_bottom.paragraph_format.line_spacing = 1.0
-    p_bottom.paragraph_format.space_before = Pt(24)
+    p_bottom.paragraph_format.space_before = Pt(36)
     p_bottom.paragraph_format.space_after = Pt(0)
     p_bottom.paragraph_format.first_line_indent = Mm(0)
     r_b = p_bottom.add_run("Красноярск 2026")

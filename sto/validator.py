@@ -11,6 +11,7 @@
 8. Сбор статистики для аннотации (п. 6.3.5)
 9. Экспорт отчета нормоконтроля в отдельный текстовый файл
 """
+import os
 import re
 from typing import List, Dict, Any, Optional
 from docx.oxml.ns import qn
@@ -102,6 +103,9 @@ class NormocontrolReport:
         print("\n" + self.generate_report_text() + "\n")
 
     def save_to_file(self, filepath: str):
+        out_dir = os.path.dirname(os.path.abspath(filepath))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
         with open(filepath, 'w', encoding='utf-8') as f:
             f.write(self.generate_report_text() + "\n")
 
@@ -151,6 +155,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     table_numbers = []
     figure_numbers = []
+    appendix_letters = []
     full_text_corpus = []
     title_consecutive_empty = 0
     max_title_consecutive_empty = 0
@@ -232,11 +237,36 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         f"Строка {idx} ('{text[:50]}...'): запрещенное сокращение в заголовке/подписи (СТО п. 7.3.3 запрещает сокращения в заголовках)"
                     )
 
-            # Проверка точки в конце заголовка (п. 7.4.4, 7.4.9)
+            # Проверка точки в конце заголовка и подписей (п. 7.4.4, 7.4.9, 7.6.3, 7.7.3)
             if text.endswith('.'):
-                report.add_warning(
-                    f"Строка {idx} ('{text[:50]}...'): точка в конце заголовка (СТО п. 7.4.4: заголовки без точки в конце)"
-                )
+                if p_type.value == "TABLE_CAPTION":
+                    report.add_warning(
+                        f"Строка {idx} ('{text[:50]}...'): точка в конце подписи таблицы (СТО п. 7.6.3: в конце названия таблицы точка не ставится)"
+                    )
+                elif p_type.value in ("FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
+                    report.add_warning(
+                        f"Строка {idx} ('{text[:50]}...'): точка в конце подписи рисунка (СТО п. 7.7.3: в конце подрисуночной подписи точка не ставится)"
+                    )
+                else:
+                    report.add_warning(
+                        f"Строка {idx} ('{text[:50]}...'): точка в конце заголовка (СТО п. 7.4.4, 7.4.9: заголовки без точки в конце)"
+                    )
+
+        # Проверка формул, идущих подряд без текста (СТО п. 7.5.8)
+        if p_type.value == "FORMULA":
+            next_p_type = None
+            for next_i in range(idx, len(classified_items)):
+                cand_p, cand_z, cand_pt, cand_m = classified_items[next_i]
+                if cand_pt.value != "EMPTY" and cand_p.text.strip():
+                    next_p_type = cand_pt.value
+                    break
+            if next_p_type == "FORMULA":
+                f_expr = re.sub(r'\s*\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\)\s*$', '', text).strip()
+                if not f_expr.endswith((',', ';')):
+                    report.add_warning(
+                        f"Строка {idx}: формулы, следующие одна за другой и не разделенные текстом, "
+                        f"разделяют запятой (СТО п. 7.5.8)"
+                    )
 
         # 3. Регистрация номеров таблиц и рисунков + проверка нумерации в Приложениях (п. 7.6.5, 7.7.6 СТО)
         if p_type.value == "TABLE_CAPTION":
@@ -282,14 +312,26 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         elif p_type.value == "APPENDIX_HEADING":
             report.stats['appendices_count'] += 1
             letter = meta.get('letter', '')
+            if letter:
+                appendix_letters.append(letter)
             if letter and letter not in VALID_APPENDIX_LETTERS:
                 report.add_error(
                     f"Приложение '{letter}': недопустимая буква! СТО п. 7.10.2 исключает буквы Ё, З, Й, О, Ч, Ъ, Ы, Ь"
                 )
 
-        # Подсчет источников в списке литературы
+        # Подсчет и проверка источников в списке литературы (п. 7.8, 7.9, Приложение Т)
         if zone.value == "REFERENCES" and p_type.value != "STRUCTURAL_HEADING":
             report.stats['sources_count'] += 1
+            if not re.search(r'\b(19\d\d|20\d\d)\b', text):
+                report.add_warning(
+                    f"Источник в списке литературы («{text[:50]}...»): не указан год издания (СТО п. 7.9, ГОСТ Р 7.0.5–2008)"
+                )
+            if any(k in text.lower() for k in ['url', 'http://', 'https://', 'электронный ресурс', 'режим доступа']):
+                if not re.search(r'(?:дата\s+обращения|режим\s+доступа)\b', text, re.IGNORECASE):
+                    report.add_warning(
+                        f"Электронный ресурс в списке литературы («{text[:50]}...»): "
+                        f"рекомендуется указать дату обращения / режим доступа (СТО Приложение Т, примеры Т.3, Т.4)"
+                    )
 
     # Проверка титульного листа на избыточные пустые строки
     if max_title_consecutive_empty >= 3:
@@ -319,6 +361,42 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             report.add_warning(
                 f"На Рисунок {f_num} не найдена ссылка в тексте документа (СТО п. 7.7.7 требует: «...в соответствии с рисунком {f_num}»)"
             )
+
+    # Проверка ссылок на приложения в тексте (СТО п. 7.10.2)
+    body_paragraphs_text = [
+        p_item.text.strip() for p_item, z_item, pt_item, _ in classified_items
+        if pt_item.value != "APPENDIX_HEADING" and z_item.value not in ("TITLE_ASSIGNMENT", "APPENDIX")
+    ]
+    body_text_for_apps = " ".join(body_paragraphs_text)
+
+    for app_let in sorted(set(appendix_letters)):
+        if not app_let or app_let not in VALID_APPENDIX_LETTERS:
+            continue
+        ref_pattern = rf'(?:\bприложени[иеях]|(?<!\w)прил\.)\s+{re.escape(app_let)}\b'
+        if not re.search(ref_pattern, body_text_for_apps, re.IGNORECASE):
+            report.add_warning(
+                f"На Приложение {app_let} не найдена ссылка в основном тексте документа "
+                f"(СТО п. 7.10.2: на каждое приложение в тексте должна быть ссылка вида «...приведено в приложении {app_let}»)"
+            )
+
+    # Подсчет объема Введения (СТО п. 6.6: рекомендуемый объем 2–4 страницы)
+    intro_paragraphs_count = 0
+    in_intro = False
+    for p_item, z_item, pt_item, m_item in classified_items:
+        if pt_item.value == "STRUCTURAL_HEADING" and 'ВВЕДЕНИЕ' in m_item.get('title', '').upper():
+            in_intro = True
+            continue
+        if in_intro:
+            if pt_item.value in ("STRUCTURAL_HEADING", "HEADING_1") or z_item.value in ("REFERENCES", "APPENDIX"):
+                in_intro = False
+            elif pt_item.value != "EMPTY" and p_item.text.strip():
+                intro_paragraphs_count += 1
+
+    if 0 < intro_paragraphs_count < 6:
+        report.add_warning(
+            f"Объем раздела «ВВЕДЕНИЕ» составляет всего {intro_paragraphs_count} абз. "
+            f"(по п. 6.6 СТО рекомендуемый объем введения — 2–4 страницы, обычно не менее 6–8 абзацев)"
+        )
 
     # 5. Проверка структуры работы по Таблице 5.1 СТО
     if work_type and work_type in REQUIRED_STRUCTURE_BY_WORK_TYPE:
