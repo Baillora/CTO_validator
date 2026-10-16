@@ -732,24 +732,29 @@ def update_document_via_word_com(docx_path: str) -> bool:
                         is_final = (tbl.Rows(tbl.Rows.Count).Range.Information(wdActiveEndPageNumber) == tbl.Rows(split_row_idx).Range.Information(wdActiveEndPageNumber))
                         label = f"Окончание таблицы {tbl_num}" if (is_final and tbl_num) else (f"Продолжение таблицы {tbl_num}" if tbl_num else "Продолжение таблицы")
 
-                        # Копируем шапку, разрезаем таблицу и вставляем шапку во вторую часть
-                        tbl.Rows(1).Range.Copy()
+                        # Разрезаем таблицу: метод Split создает пустой абзац между tbl и tbl_next
                         tbl_next = tbl.Split(tbl.Rows(split_row_idx))
-                        tbl_next.Rows(1).Range.Paste()
-                        tbl_next.Rows(1).HeadingFormat = -1
+
+                        # Безопасно добавляем строку шапки во вторую часть таблицы без вызова Paste()
+                        new_header = tbl_next.Rows.Add(tbl_next.Rows(1))
+                        for c in range(1, tbl.Columns.Count + 1):
+                            new_header.Cells(c).Range.Text = tbl.Cell(1, c).Range.Text.rstrip('\r\x07')
+                        new_header.HeadingFormat = -1
                         tbl_next.Rows.AllowBreakAcrossPages = 0
 
-                        # Вставляем строку «Продолжение/Окончание таблицы N»
+                        # Вставляем строку «Продолжение/Окончание таблицы N» в абзац между частями таблицы
                         mid_rng = doc_com.Range(tbl.Range.End, tbl_next.Range.Start)
-                        mid_rng.InsertBefore(f"{label}\r")
+                        mid_rng.InsertBefore(label)
                         p_cont = mid_rng.Paragraphs(1)
                         p_cont.Range.Font.Name = cfg.PRIMARY_FONT
                         p_cont.Range.Font.Size = cfg.FONT_SIZE_TABLE_TITLE
                         p_cont.Range.Font.Bold = False
-                        p_cont.Alignment = 0  # Выравнивание по левому краю по СТО
+                        # СТО п. 7.6.10: выравнивание надписи справа, без абзацного отступа, привязка к следующему
+                        p_cont.Alignment = 2  # wdAlignParagraphRight
                         p_cont.Range.ParagraphFormat.FirstLineIndent = 0
                         p_cont.Range.ParagraphFormat.SpaceBefore = 0
                         p_cont.Range.ParagraphFormat.SpaceAfter = 0
+                        p_cont.Range.ParagraphFormat.KeepWithNext = -1
             except Exception:
                 pass
             t_idx += 1
