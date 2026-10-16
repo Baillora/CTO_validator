@@ -41,7 +41,9 @@ def create_dirty_document(path="test_unformatted.docx"):
 
     doc.add_page_break()
 
-    # 3. Введение
+    # 3. Аннотация и Введение
+    doc.add_paragraph("АННОТАЦИЯ")
+    doc.add_paragraph("В данной работе рассматриваются вопросы построения распределенных систем...")
     doc.add_paragraph("Введение")
     doc.add_paragraph(
         "В данной курсовой работе я исследовал современные методы параллельной обработки данных. "
@@ -53,6 +55,7 @@ def create_dirty_document(path="test_unformatted.docx"):
 
     # Подраздел 1.1 КАПСОМ (должен стать: 1.1 Теоретические основы распределенных вычислений)
     doc.add_paragraph("1.1 ТЕОРЕТИЧЕСКИЕ ОСНОВЫ РАСПРЕДЕЛЕННЫХ ВЫЧИСЛЕНИЙ.")
+    doc.add_paragraph("1.1.1 Детальный анализ алгоритмов.")
 
     # Параграф с индексами (subscript и superscript) и смешанной латиницей/аббревиатурами
     p_sub = doc.add_paragraph("Введем обозначения: ")

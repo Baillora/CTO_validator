@@ -11,10 +11,10 @@
 import re
 
 try:
-    from .xml_helpers import set_run_fonts, has_drawing, has_omath
+    from .xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath
     from . import config as cfg
 except ImportError:
-    from sto.xml_helpers import set_run_fonts, has_drawing, has_omath
+    from sto.xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath
     from sto import config as cfg
 
 # Общепринятые технические термины и аббревиатуры
@@ -73,10 +73,14 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     # Двойной слэш "// "
     text = re.sub(r'//\s*', rf'//{NBSP}', text)
 
-    # 2. Замена дефисов на среднее тире (en-dash) между словами
-    text = re.sub(r'(\s)[-—](\s)', r'\1–\2', text)
-    # Диапазоны чисел (1990–2000, 10–15)
-    text = re.sub(r'(?<=\s|\()(\d{1,4})\s*[-—]\s*(\d{1,4})(?=\s|\)|,|\.|$)', r'\1–\2', text)
+    # 2. Тире между словами (en-dash с неразрывным пробелом перед ним)
+    # Превращаем любые тире и дефисы с пробелами ' - ', ' — ', ' – ' в '\u00A0– '
+    # Дефисы внутри слов (по-настоящему, интернет-магазин) не затрагиваются
+    text = re.sub(r'(\S)\s+[-—–]\s+', rf'\1{NBSP}– ', text)
+    # Одиночное длинное тире без пробелов перед словом (например, после запятой)
+    text = re.sub(r'—', '–', text)
+    # Диапазоны чисел (1990–2000, 10–15, 1-10) -> короткое тире без пробелов
+    text = re.sub(r'\b(\d{1,5})\s*[-—–]\s*(\d{1,5})\b', r'\1–\2', text)
 
     # 3. Неразрывные пробелы для инициалов и сокращений
     text = re.sub(r'([А-ЯЁ]\.)\s+([А-ЯЁ]\.)\s+([А-ЯЁ][а-яё]+)', rf'\1{NBSP}\2{NBSP}\3', text)
@@ -150,7 +154,7 @@ def apply_latin_italics(paragraph):
         return
 
     # Не пересобираем runs, если в абзаце есть гиперссылки, поля или сноски
-    if paragraph._p.xpath('.//w:hyperlink | .//w:fldSimple | .//w:fldChar | .//w:footnoteReference'):
+    if safe_xpath(paragraph, './/w:hyperlink | .//w:fldSimple | .//w:fldChar | .//w:footnoteReference'):
         return
 
     text = paragraph.text
@@ -199,12 +203,13 @@ def apply_latin_italics(paragraph):
                 new_runs_data.append((part, run.bold, run.italic, sub, sup))
 
     if has_changes:
-        p_elm = paragraph._p
-        for r_elm in list(p_elm.xpath('./w:r')):
-            p_elm.remove(r_elm)
+        p_elm = getattr(paragraph, '_p', getattr(paragraph, '_element', None))
+        if p_elm is not None:
+            for r_elm in list(safe_xpath(p_elm, './w:r')):
+                p_elm.remove(r_elm)
 
-        for t_val, b_val, i_val, sub_val, sup_val in new_runs_data:
-            r = paragraph.add_run(t_val)
-            r.font.subscript = sub_val
-            r.font.superscript = sup_val
-            set_run_fonts(r, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=b_val, italic=i_val)
+            for t_val, b_val, i_val, sub_val, sup_val in new_runs_data:
+                r = paragraph.add_run(t_val)
+                r.font.subscript = sub_val
+                r.font.superscript = sup_val
+                set_run_fonts(r, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=b_val, italic=i_val)

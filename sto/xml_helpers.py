@@ -7,6 +7,9 @@
 5. Свойства таблиц w:cantSplit и w:tblHeader
 6. Правый табулятор для нумерации формул
 7. Безопасное удаление пустых абзацев
+8. Безопасный вызов XPath (safe_xpath)
+9. Очистка границ абзаца (w:pBdr) для исключения артефактных полос
+10. Авто-обновление полей Word при открытии (<w:updateFields w:val="true"/>)
 """
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
@@ -19,75 +22,167 @@ except ImportError:
     from sto import config as cfg
 
 
+def safe_xpath(element, query: str):
+    """
+    Безопасный вызов xpath: возвращает [], если element is None или при исключении.
+    Поддерживает paragraph, run, table, cell, oxml element.
+    """
+    if element is None:
+        return []
+    raw_el = getattr(element, '_p', getattr(element, '_r', getattr(element, '_element', getattr(element, '_tbl', getattr(element, '_tc', element)))))
+    if raw_el is None or not hasattr(raw_el, 'xpath'):
+        return []
+    try:
+        return raw_el.xpath(query)
+    except Exception:
+        return []
+
+
 def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_MAIN,
                   bold: bool = None, italic: bool = None, color_hex: str = '000000'):
     """
     Принудительно прописывает шрифт во все семейства WordprocessingML:
     ascii, hAnsi, cs (Complex Scripts / кириллица), eastAsia.
     """
-    rPr = run._r.get_or_add_rPr()
+    if run is None or getattr(run, '_r', None) is None:
+        return
 
-    # 1. Шрифты (rFonts)
-    rFonts = rPr.find(qn('w:rFonts'))
-    if rFonts is None:
-        rFonts = OxmlElement('w:rFonts')
-        rPr.insert(0, rFonts)
-    rFonts.set(qn('w:ascii'), font_name)
-    rFonts.set(qn('w:hAnsi'), font_name)
-    rFonts.set(qn('w:cs'), font_name)
-    rFonts.set(qn('w:eastAsia'), font_name)
+    try:
+        rPr = run._r.get_or_add_rPr()
 
-    # 2. Размер кегля в полупунктах (12 pt = 24, 14 pt = 28)
-    half_points = str(int(size_pt * 2))
-    sz = rPr.find(qn('w:sz'))
-    if sz is None:
-        sz = OxmlElement('w:sz')
-        rPr.append(sz)
-    sz.set(qn('w:val'), half_points)
+        # 1. Шрифты (rFonts)
+        rFonts = rPr.find(qn('w:rFonts'))
+        if rFonts is None:
+            rFonts = OxmlElement('w:rFonts')
+            rPr.insert(0, rFonts)
+        rFonts.set(qn('w:ascii'), font_name)
+        rFonts.set(qn('w:hAnsi'), font_name)
+        rFonts.set(qn('w:cs'), font_name)
+        rFonts.set(qn('w:eastAsia'), font_name)
 
-    szCs = rPr.find(qn('w:szCs'))
-    if szCs is None:
-        szCs = OxmlElement('w:szCs')
-        rPr.append(szCs)
-    szCs.set(qn('w:val'), half_points)
+        # 2. Размер кегля в полупунктах (12 pt = 24, 14 pt = 28)
+        half_points = str(int(size_pt * 2))
+        sz = rPr.find(qn('w:sz'))
+        if sz is None:
+            sz = OxmlElement('w:sz')
+            rPr.append(sz)
+        sz.set(qn('w:val'), half_points)
 
-    # 3. Цвет шрифта
-    if color_hex:
-        color = rPr.find(qn('w:color'))
-        if color is None:
-            color = OxmlElement('w:color')
-            rPr.append(color)
-        color.set(qn('w:val'), color_hex)
+        szCs = rPr.find(qn('w:szCs'))
+        if szCs is None:
+            szCs = OxmlElement('w:szCs')
+            rPr.append(szCs)
+        szCs.set(qn('w:val'), half_points)
 
-    # 4. Полужирный
-    if bold is not None:
-        b = rPr.find(qn('w:b'))
-        bCs = rPr.find(qn('w:bCs'))
-        if bold:
-            if b is None:
-                rPr.append(OxmlElement('w:b'))
-            if bCs is None:
-                rPr.append(OxmlElement('w:bCs'))
-        else:
-            if b is not None:
-                rPr.remove(b)
-            if bCs is not None:
-                rPr.remove(bCs)
+        # 3. Цвет шрифта
+        if color_hex:
+            color = rPr.find(qn('w:color'))
+            if color is None:
+                color = OxmlElement('w:color')
+                rPr.append(color)
+            color.set(qn('w:val'), color_hex)
 
-    # 5. Курсив
-    if italic is not None:
-        i = rPr.find(qn('w:i'))
-        iCs = rPr.find(qn('w:iCs'))
-        if italic:
-            if i is None:
-                rPr.append(OxmlElement('w:i'))
-            if iCs is None:
-                rPr.append(OxmlElement('w:iCs'))
-        else:
-            if i is not None:
-                rPr.remove(i)
-            if iCs is not None:
-                rPr.remove(iCs)
+        # 4. Полужирный
+        if bold is not None:
+            b = rPr.find(qn('w:b'))
+            bCs = rPr.find(qn('w:bCs'))
+            if bold:
+                if b is None:
+                    rPr.append(OxmlElement('w:b'))
+                if bCs is None:
+                    rPr.append(OxmlElement('w:bCs'))
+            else:
+                if b is not None:
+                    rPr.remove(b)
+                if bCs is not None:
+                    rPr.remove(bCs)
+
+        # 5. Курсив
+        if italic is not None:
+            i = rPr.find(qn('w:i'))
+            iCs = rPr.find(qn('w:iCs'))
+            if italic:
+                if i is None:
+                    rPr.append(OxmlElement('w:i'))
+                if iCs is None:
+                    rPr.append(OxmlElement('w:iCs'))
+            else:
+                if i is not None:
+                    rPr.remove(i)
+                if iCs is not None:
+                    rPr.remove(iCs)
+    except Exception:
+        pass
+
+
+def clear_paragraph_borders(paragraph):
+    """
+    Удаляет w:pBdr из w:pPr абзаца, предотвращая артефакт в виде горизонтальной полосы (п. 1.3).
+    """
+    if paragraph is None:
+        return
+    p_elm = getattr(paragraph, '_p', getattr(paragraph, '_element', None))
+    if p_elm is None:
+        return
+    try:
+        pPr = p_elm.find(qn('w:pPr'))
+        if pPr is not None:
+            pBdr = pPr.find(qn('w:pBdr'))
+            if pBdr is not None:
+                pPr.remove(pBdr)
+    except Exception:
+        pass
+
+
+def clear_style_borders(style):
+    """Удаляет границы из свойств стиля."""
+    if style is None:
+        return
+    s_elm = getattr(style, '_element', None)
+    if s_elm is None:
+        return
+    try:
+        pPr = s_elm.find(qn('w:pPr'))
+        if pPr is not None:
+            pBdr = pPr.find(qn('w:pBdr'))
+            if pBdr is not None:
+                pPr.remove(pBdr)
+    except Exception:
+        pass
+
+
+def set_style_outline_level(style, level: int):
+    """
+    Задает уровень структуры (w:outlineLvl) для стиля (0 для Heading 1, 1 для Heading 2, 2 для Heading 3),
+    чтобы в Word корректно работала панель навигации и сборка оглавления (TOC).
+    """
+    if style is None or getattr(style, '_element', None) is None:
+        return
+    try:
+        pPr = style._element.get_or_add_pPr()
+        outline = pPr.find(qn('w:outlineLvl'))
+        if outline is None:
+            outline = OxmlElement('w:outlineLvl')
+            pPr.append(outline)
+        outline.set(qn('w:val'), str(level))
+    except Exception:
+        pass
+
+
+def enable_update_fields_on_open(doc):
+    """
+    Включает <w:updateFields w:val="true"/> в settings.xml, чтобы Word/LibreOffice
+    автоматически обновляли TOC и поля при открытии документа даже без COM (п. 3.4).
+    """
+    try:
+        settings_elm = doc.settings.element
+        update_fields = settings_elm.find(qn('w:updateFields'))
+        if update_fields is None:
+            update_fields = OxmlElement('w:updateFields')
+            settings_elm.append(update_fields)
+        update_fields.set(qn('w:val'), 'true')
+    except Exception:
+        pass
 
 
 def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_FOOTER):
@@ -99,7 +194,7 @@ def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt
     p.text = ""
 
     # Удаляем любые пустые runs, созданные python-docx
-    for r in list(p._p.xpath('.//w:r')):
+    for r in safe_xpath(p, './/w:r'):
         p._p.remove(r)
 
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -159,6 +254,8 @@ def suppress_hyphens(paragraph):
     """
     Запрещает автоматический перенос слов в абзаце (п. 6.1, 7.4.5 СТО для заголовков).
     """
+    if paragraph is None or getattr(paragraph, '_p', None) is None:
+        return
     pPr = paragraph._p.get_or_add_pPr()
     if pPr.find(qn('w:suppressAutoHyphens')) is None:
         pPr.append(OxmlElement('w:suppressAutoHyphens'))
@@ -168,6 +265,8 @@ def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM):
     """
     Добавляет правый табулятор на позицию 170 мм для выравнивания номера формулы.
     """
+    if paragraph is None or getattr(paragraph, '_p', None) is None:
+        return
     pPr = paragraph._p.get_or_add_pPr()
     tabs = pPr.find(qn('w:tabs'))
     if tabs is None:
@@ -186,10 +285,13 @@ def set_table_borders_and_styling(table):
     Полное оформление таблицы по СТО 7.5.04–2019 (п. 7.6.6 и Рисунок 1):
     1. Рамка таблицы: замкнутый контур (слева, справа, сверху, снизу - одинарная линия 0.5 pt)
     2. Внутренние линии: вертикальные и горизонтальные разделители (0.5 pt)
-    3. Двойная линия под шапкой (между строкой 0 и строкой 1): w:val="double" w:sz="6"
+    3. Двойная линия под шапкой (только если строк > 1): w:val="double" w:sz="6"
     4. Поля ячеек (отступы текста от границ)
     5. Повтор шапки (w:tblHeader) и запрет разрыва строк (w:cantSplit)
     """
+    if table is None or getattr(table, '_tbl', None) is None:
+        return
+
     tblPr = table._tbl.tblPr
 
     # 1. Базовые границы таблицы (w:tblBorders) - полный замкнутый контур и сетка
@@ -229,8 +331,8 @@ def set_table_borders_and_styling(table):
         if idx == 0 and trPr.find(qn('w:tblHeader')) is None:
             trPr.append(OxmlElement('w:tblHeader'))
 
-    # 4. Двойная линия строго под первой строкой (шапкой) таблицы
-    if len(table.rows) > 0:
+    # 4. Двойная линия строго под первой строкой (шапкой) таблицы ТОЛЬКО если в таблице > 1 строки!
+    if len(table.rows) > 1:
         header_row = table.rows[0]
         for cell in header_row.cells:
             tcPr = cell._tc.get_or_add_tcPr()
@@ -253,6 +355,8 @@ def set_table_width(table, width_mm: float = cfg.CONTENT_WIDTH_MM):
     """
     Растягивает таблицу на заданную ширину в мм (рабочая область текста: 170 мм).
     """
+    if table is None or getattr(table, '_tbl', None) is None:
+        return
     tblPr = table._tbl.tblPr
     tblW = tblPr.find(qn('w:tblW'))
     if tblW is None:
@@ -266,17 +370,19 @@ def remove_paragraph(paragraph):
     """
     Безопасно удаляет абзац из документа Word.
     """
-    p = paragraph._element
-    if p.getparent() is not None:
+    if paragraph is None:
+        return
+    p = getattr(paragraph, '_element', None)
+    if p is not None and p.getparent() is not None:
         p.getparent().remove(p)
     paragraph._p = paragraph._element = None
 
 
 def has_omath(paragraph) -> bool:
     """Проверяет наличие формул OMML в абзаце."""
-    return bool(paragraph._p.xpath('.//m:oMath | .//m:oMathPara'))
+    return bool(safe_xpath(paragraph, './/m:oMath | .//m:oMathPara'))
 
 
 def has_drawing(paragraph) -> bool:
     """Проверяет наличие рисунков в абзаце."""
-    return bool(paragraph._p.xpath('.//w:drawing | .//w:pict'))
+    return bool(safe_xpath(paragraph, './/w:drawing | .//w:pict'))

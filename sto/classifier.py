@@ -25,7 +25,7 @@ try:
         VALID_APPENDIX_LETTERS,
         CODE_FONTS
     )
-    from .xml_helpers import has_drawing, has_omath
+    from .xml_helpers import has_drawing, has_omath, safe_xpath
 except ImportError:
     from sto.config import (
         RE_STRUCTURAL_HEADINGS,
@@ -40,7 +40,7 @@ except ImportError:
         VALID_APPENDIX_LETTERS,
         CODE_FONTS
     )
-    from sto.xml_helpers import has_drawing, has_omath
+    from sto.xml_helpers import has_drawing, has_omath, safe_xpath
 
 LATIN_TO_CYRILLIC_LOOKALIKES = {
     'A': 'А', 'B': 'В', 'C': 'С', 'E': 'Е', 'H': 'Н', 'K': 'К',
@@ -76,15 +76,21 @@ def is_code_block(paragraph) -> bool:
     """
     Определяет, является ли абзац частью листинга кода / консольного вывода.
     """
-    style_name = (paragraph.style.name or "").lower()
+    if paragraph is None:
+        return False
+    style = getattr(paragraph, 'style', None)
+    style_name = (getattr(style, 'name', '') or "").lower()
     if any(k in style_name for k in ['code', 'listing', 'source', 'программ']):
         return True
 
-    for run in paragraph.runs:
-        font_name = (run.font.name or "").lower()
+    for run in getattr(paragraph, 'runs', []):
+        if run is None:
+            continue
+        font = getattr(run, 'font', None)
+        font_name = (getattr(font, 'name', '') or "").lower()
         if font_name in CODE_FONTS:
             return True
-        rFonts = run._r.xpath('.//w:rFonts')
+        rFonts = safe_xpath(run, './/w:rFonts')
         for rf in rFonts:
             for attr in ['ascii', 'hAnsi', 'cs']:
                 val = (rf.get(f'{{http://schemas.openxmlformats.org/wordprocessingml/2006/main}}{attr}') or "").lower()
@@ -194,7 +200,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     # 9. Заголовки разделов / глав (СТРОГО ТОЛЬКО В ZONE_BODY)
     # Зона TOC_ABBR исключена, чтобы строки оглавления не превращались в главы!
     if current_zone == DocumentZone.BODY:
-        is_word_list = bool(p._p.xpath('.//w:numPr'))
+        is_word_list = bool(safe_xpath(p, './/w:numPr'))
         is_heading_style = 'heading' in (p.style.name or '').lower() or 'заголовок' in (p.style.name or '').lower()
         is_all_bold_or_caps = text.isupper() or (p.runs and all(r.bold for r in p.runs if r.text.strip()))
 

@@ -26,6 +26,7 @@ try:
         RE_FIGURE_CAPTION,
         RE_APPENDIX
     )
+    from .xml_helpers import safe_xpath
 except ImportError:
     from sto.config import (
         BANNED_PRONOUNS_PATTERN,
@@ -37,6 +38,7 @@ except ImportError:
         RE_FIGURE_CAPTION,
         RE_APPENDIX
     )
+    from sto.xml_helpers import safe_xpath
 
 
 class NormocontrolReport:
@@ -167,15 +169,14 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         # Проверка на скрытый/невидимый текст в runs (попытки обхода антиплагиата)
         for r in p.runs:
-            r_elm = r._r
-            is_hidden = bool(r_elm.xpath('.//w:vanish'))
+            is_hidden = bool(safe_xpath(r, './/w:vanish'))
             is_white = False
-            colors = r_elm.xpath('.//w:color')
+            colors = safe_xpath(r, './/w:color')
             for c in colors:
                 c_val = (c.get(qn('w:val')) or '').lower()
                 if c_val in ('ffffff', 'white'):
                     is_white = True
-            sizes = r_elm.xpath('.//w:sz')
+            sizes = safe_xpath(r, './/w:sz')
             is_microscopic = any(int(s.get(qn('w:val'), 24)) <= 4 for s in sizes)
 
             if (is_hidden or is_white or is_microscopic) and r.text and r.text.strip():
@@ -195,10 +196,18 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             found_pronouns = BANNED_PRONOUNS_PATTERN.findall(text)
             if found_pronouns:
                 unique_pr = set(pr.lower() for pr in found_pronouns)
-                report.add_warning(
-                    f"Абзац {idx}: обнаружены личные местоимения {unique_pr} "
-                    f"(СТО п. 5.9 запрещает «я», «мой», требуется страдательный залог: «было установлено», «предложен подход»)"
-                )
+                if work_type in ('esse', 'referat'):
+                    # Для эссе и рефератов допускается личная позиция автора
+                    report.add_warning(
+                        f"Абзац {idx}: обнаружены местоимения {unique_pr} "
+                        f"(допустимо в жанре «{REQUIRED_STRUCTURE_BY_WORK_TYPE.get(work_type, {}).get('name', work_type)}» "
+                        f"для выражения авторской позиции, но в академических разделах рекомендуется страдательный залог)"
+                    )
+                else:
+                    report.add_warning(
+                        f"Абзац {idx}: обнаружены личные местоимения {unique_pr} "
+                        f"(СТО п. 5.9 запрещает «я», «мой», требуется страдательный залог: «было установлено», «предложен подход»)"
+                    )
 
             # Проверка гомоглифов (смешивание кириллицы и латиницы внутри одного слова)
             words = re.findall(r'\b[а-яёА-ЯЁa-zA-Z0-9_]+\b', text)
@@ -349,11 +358,18 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     # 6. Проверка на возможное сканирование страниц вместо текста
     total_words = sum(len(t.split()) for t in full_text_corpus)
-    drawings_count = len(doc._element.xpath('.//w:drawing | .//w:pict'))
+    drawings_count = len(safe_xpath(getattr(doc, '_element', None), './/w:drawing | .//w:pict'))
     if total_words < 100 and drawings_count >= 3:
         report.add_warning(
             f"В документе крайне мало печатного текста ({total_words} слов), но обнаружено {drawings_count} графических элементов. "
             "Внимание: если страницы вставлены как изображения (сканы), документ не пройдет нормоконтроль!"
+        )
+
+    # 7. Примечание об оформлении ЕСКД для инженерных работ (КП, ВКР специалитета)
+    if work_type in ('kp', 'specialist'):
+        report.add_warning(
+            "Для конструкторских и технологических курсовых/дипломных проектов (КП, ВКР специалитета) "
+            "технического профиля СТО допускает использование основной надписи и рамок по ГОСТ 2.104 (ЕСКД)"
         )
 
     return report

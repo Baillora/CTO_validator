@@ -36,7 +36,10 @@ def process_single_file(
     output_path: str,
     report_path: str,
     work_type: str = None,
-    update_word: bool = True
+    update_word: bool = True,
+    shrink_tables: bool = False,
+    keep_table_header_bold: bool = False,
+    replace_title: str = None
 ) -> Dict[str, Any]:
     """
     Обрабатывает один документ DOCX с перехватом PermissionError и экспортом отчета.
@@ -58,7 +61,10 @@ def process_single_file(
             input_path,
             output_path,
             work_type=work_type,
-            update_word=update_word
+            update_word=update_word,
+            shrink_tables=shrink_tables,
+            keep_table_header_bold=keep_table_header_bold,
+            replace_title=replace_title
         )
         report.save_to_file(report_path)
         result['success'] = True
@@ -78,7 +84,10 @@ def process_single_file(
                 input_path,
                 alt_output,
                 work_type=work_type,
-                update_word=update_word
+                update_word=update_word,
+                shrink_tables=shrink_tables,
+                keep_table_header_bold=keep_table_header_bold,
+                replace_title=replace_title
             )
             report.save_to_file(alt_report)
             result['output_path'] = alt_output
@@ -101,7 +110,10 @@ def process_batch(
     folder_path: str,
     output_dir: str = None,
     work_type: str = None,
-    update_word: bool = True
+    update_word: bool = True,
+    shrink_tables: bool = False,
+    keep_table_header_bold: bool = False,
+    replace_title: str = None
 ):
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -117,6 +129,8 @@ def process_batch(
     print(f"[>] Найдено документов: {len(docx_files)}")
     if work_type:
         print(f"[>] Валидация структуры по Таблице 5.1: {work_type}")
+    if replace_title:
+        print(f"[>] Замена титульных листов на шаблон: {replace_title}")
     print("-" * 75)
 
     batch_results = []
@@ -140,7 +154,10 @@ def process_batch(
             out_file,
             rep_file,
             work_type=work_type,
-            update_word=update_word
+            update_word=update_word,
+            shrink_tables=shrink_tables,
+            keep_table_header_bold=keep_table_header_bold,
+            replace_title=replace_title
         )
         batch_results.append(res)
 
@@ -243,51 +260,79 @@ def interactive_mode():
     print("\n2. Выберите тип работы для проверки структуры по Таблице 5.1 СТО:")
     print("   [1] ВКР бакалавра (bachelor)")
     print("   [2] Магистерская диссертация (master)")
-    print("   [3] Курсовой проект (kp)")
-    print("   [4] Курсовая работа (kr)")
-    print("   [5] Отчет по практике / НИР (report)")
-    print("   [6] Реферат (referat)")
-    print("   [7] Эссе (esse)")
+    print("   [3] Дипломный проект / специалитет (specialist)")
+    print("   [4] Курсовой проект (kp)")
+    print("   [5] Курсовая работа (kr)")
+    print("   [6] Дневник-отчет практики (report / practice)")
+    print("   [7] Отчет о НИР (nir)")
+    print("   [8] Реферат (referat)")
+    print("   [9] Контрольная работа (control)")
+    print("   [10] Расчетно-графическая работа / РГР (rgr)")
+    print("   [11] Эссе (esse)")
+    print("   [12] Лабораторная / практическая работа (lab)")
     print("   [0] Без валидации структуры по типам / общее оформление")
 
     type_mapping = {
         '1': 'bachelor',
         '2': 'master',
-        '3': 'kp',
-        '4': 'kr',
-        '5': 'report',
-        '6': 'referat',
-        '7': 'esse',
+        '3': 'specialist',
+        '4': 'kp',
+        '5': 'kr',
+        '6': 'practice',
+        '7': 'nir',
+        '8': 'referat',
+        '9': 'control',
+        '10': 'rgr',
+        '11': 'esse',
+        '12': 'lab',
         '0': None,
         '': None
     }
 
     try:
-        t_choice = input("   Ваш выбор [0-7, по умолчанию 0]: ").strip()
+        t_choice = input("   Ваш выбор [0-12, по умолчанию 0]: ").strip()
     except (KeyboardInterrupt, EOFError):
         return
     work_type = type_mapping.get(t_choice, None)
 
-    # 3. Обновление полей через Word
+    # 3. Замена титульного листа
+    replace_title = None
+    if work_type:
+        try:
+            rt_choice = input(f"\n3. Заменить титульный лист на эталонный по СТО ({work_type})? [y/N]: ").strip().lower()
+            if rt_choice in ('y', 'yes', 'да', 'д'):
+                replace_title = work_type
+        except (KeyboardInterrupt, EOFError):
+            return
+
+    # 4. Сжатие таблиц до 10 пт
+    shrink_tables = False
     try:
-        up_choice = input("\n3. Обновить поля и оглавление через MS Word в фоне? [Y/n, по умолчанию Y]: ").strip().lower()
+        st_choice = input("\n4. Сжимать шрифт широких таблиц до 10 пт? [y/N]: ").strip().lower()
+        shrink_tables = st_choice in ('y', 'yes', 'да', 'д')
+    except (KeyboardInterrupt, EOFError):
+        return
+
+    # 5. Обновление полей через Word
+    try:
+        up_choice = input("\n5. Обновить поля и оглавление через MS Word в фоне? [Y/n, по умолчанию Y]: ").strip().lower()
     except (KeyboardInterrupt, EOFError):
         return
     update_word = up_choice not in ('n', 'no', 'нет', 'н', 'false')
 
-    # 4. Выходной путь
+    # 6. Выходной путь
     output_path = None
     if not is_dir:
         base, ext = os.path.splitext(target_input)
         default_out = f"{base}_СТО{ext}"
         try:
-            custom_out = input(f"\n4. Путь для сохранения результата [Enter для '{os.path.basename(default_out)}']: ").strip().strip('"').strip("'")
+            custom_out = input(f"\n6. Путь для сохранения результата [Enter для '{os.path.basename(default_out)}']: ").strip().strip('"').strip("'")
         except (KeyboardInterrupt, EOFError):
             return
         output_path = os.path.abspath(custom_out) if custom_out else default_out
     else:
         try:
-            custom_out = input(f"\n4. Папка для сохранения результатов [Enter для сохранения рядом с исходными]: ").strip().strip('"').strip("'")
+            custom_out = input(f"\n6. Папка для сохранения результатов [Enter для сохранения рядом с исходными]: ").strip().strip('"').strip("'")
         except (KeyboardInterrupt, EOFError):
             return
         output_path = os.path.abspath(custom_out) if custom_out else None
@@ -298,11 +343,26 @@ def interactive_mode():
 
     try:
         if is_dir:
-            process_batch(target_input, output_dir=output_path, work_type=work_type, update_word=update_word)
+            process_batch(
+                target_input,
+                output_dir=output_path,
+                work_type=work_type,
+                update_word=update_word,
+                shrink_tables=shrink_tables,
+                replace_title=replace_title
+            )
         else:
             base, ext = os.path.splitext(output_path)
             rep_path = f"{base}_report.txt"
-            res = process_single_file(target_input, output_path, rep_path, work_type=work_type, update_word=update_word)
+            res = process_single_file(
+                target_input,
+                output_path,
+                rep_path,
+                work_type=work_type,
+                update_word=update_word,
+                shrink_tables=shrink_tables,
+                replace_title=replace_title
+            )
             if res['success']:
                 print(f"✓ Документ успешно оформлен: {res['output_path']}")
                 print(f"✓ Отчет нормоконтроля сохранен в: {res['report_path']}")
@@ -337,6 +397,12 @@ def main():
         interactive_mode()
         return
 
+    VALID_TYPES = [
+        'bachelor', 'master', 'specialist', 'kp', 'kr',
+        'report', 'practice', 'nir', 'referat', 'control',
+        'rgr', 'esse', 'lab', 'prac'
+    ]
+
     parser = argparse.ArgumentParser(
         description="Автоматическое форматирование DOCX документов по стандарту СТО 7.5.04–2019 (СибГУ им. М.Ф. Решетнева)"
     )
@@ -344,9 +410,25 @@ def main():
     parser.add_argument("output_path", nargs="?", default=None, help="Путь для сохранения результата (или выходная папка при пакетном режиме)")
     parser.add_argument(
         "--type", "-t",
-        choices=['bachelor', 'master', 'kp', 'kr', 'report', 'referat', 'esse'],
+        choices=VALID_TYPES,
         default=None,
-        help="Тип студенческой работы по Таблице 5.1 СТО (bachelor, master, kp, kr, report, referat, esse)"
+        help="Тип студенческой работы по Таблице 5.1 СТО"
+    )
+    parser.add_argument(
+        "--replace-title",
+        choices=VALID_TYPES,
+        default=None,
+        help="Заменить титульный лист на эталонный шаблон по СТО (Приложения Б–М)"
+    )
+    parser.add_argument(
+        "--shrink-tables",
+        action="store_true",
+        help="Сжать кегль шрифта таблиц до 10 пт (п. 7.6.2 СТО)"
+    )
+    parser.add_argument(
+        "--keep-table-header-bold",
+        action="store_true",
+        help="Сохранить полужирный шрифт шапки таблицы (по умолчанию обычный по СТО)"
     )
     parser.add_argument(
         "--batch", "-b",
@@ -390,7 +472,10 @@ def main():
             target_input,
             output_dir=args.output_path,
             work_type=args.type,
-            update_word=update_word
+            update_word=update_word,
+            shrink_tables=args.shrink_tables,
+            keep_table_header_bold=args.keep_table_header_bold,
+            replace_title=args.replace_title
         )
         return
 
@@ -403,13 +488,18 @@ def main():
     print(f"[>] Стандарт оформления: СТО 7.5.04–2019 (СибГУ)")
     if args.type:
         print(f"[>] Валидация структуры по Таблице 5.1: {args.type}")
+    if args.replace_title:
+        print(f"[>] Замена титульного листа на шаблон: {args.replace_title}")
 
     res = process_single_file(
         target_input,
         output_path,
         report_path,
         work_type=args.type,
-        update_word=update_word
+        update_word=update_word,
+        shrink_tables=args.shrink_tables,
+        keep_table_header_bold=args.keep_table_header_bold,
+        replace_title=args.replace_title
     )
 
     if res['success']:
