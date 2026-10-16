@@ -156,14 +156,11 @@ def run_tests():
             assert abs(indent) < 0.1, f"Отступ подписи таблицы не 0 мм: {indent}"
             sb = p.paragraph_format.space_before.pt if p.paragraph_format.space_before else 0
             sa = p.paragraph_format.space_after.pt if p.paragraph_format.space_after else 0
-            assert abs(sb) < 0.1, f"space_before подписи таблицы не 0 pt: {sb}"
+            assert abs(sb - 14.0) < 0.5, f"space_before подписи таблицы не 14 pt: {sb}"
             assert abs(sa) < 0.1, f"space_after подписи таблицы не 0 pt: {sa}"
-            if i > 0:
-                prev_sa = doc.paragraphs[i-1].paragraph_format.space_after.pt if doc.paragraphs[i-1].paragraph_format.space_after else 0
-                assert abs(prev_sa - 14.0) < 0.5, f"Отступ перед подписью таблицы не 14 pt: {prev_sa}"
             tbl_caption_found = True
     assert tbl_caption_found, "Подпись таблицы не найдена"
-    print("✓ Геометрия подписи таблицы (0 отступ, 0 pt, 14 pt сверху): OK")
+    print("✓ Геометрия подписи таблицы (0 отступ, 14 pt сверху, 0 pt снизу): OK")
 
     print("\n=== 13. ПРОВЕРКА АННОТАЦИИ (ПО ЦЕНТРУ, 0 мм ОТСТУП) ===")
     anno_found = False

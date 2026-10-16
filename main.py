@@ -7,6 +7,8 @@ import sys
 import argparse
 import os
 import glob
+from typing import List, Dict, Any, Optional
+
 # Гарантируем корректный импорт пакета sto при запуске из любого каталога
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:

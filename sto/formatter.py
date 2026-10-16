@@ -230,9 +230,28 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
     - Строгий контроль жирного начертания (по умолчанию без bold)
     - w:cantSplit и w:tblHeader
     """
+    # Находим первый структурный заголовок основного текста
+    first_body_elm = None
+    for p in doc.paragraphs:
+        t_upper = p.text.strip().upper()
+        if any(h in t_upper for h in ['ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT']) or \
+           re.match(r'^(?:Глава\s*)?[1-9]\.?\s+[А-ЯЁ]', t_upper):
+            first_body_elm = p._element
+            break
+
+    body_elm = doc._body._element
+    first_body_idx = None
+    if first_body_elm is not None and first_body_elm in body_elm:
+        first_body_idx = body_elm.index(first_body_elm)
+
     tables_to_remove = []
     for table in doc.tables:
         try:
+            # Пропускаем таблицы на титульном листе и бланке задания (п. 5.9, 7.1 СТО)
+            if first_body_idx is not None and table._element in body_elm:
+                if body_elm.index(table._element) < first_body_idx:
+                    continue
+
             # 1. Проверяем, не является ли таблица пустой / разделителем
             all_cells_text = "".join(cell.text.strip() for row in table.rows for cell in row.cells)
             if not all_cells_text:
@@ -452,23 +471,25 @@ def format_paragraphs(doc: Document, classified_items: list):
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
-                p.paragraph_format.space_before = Pt(0)
-                p.paragraph_format.space_after = Pt(0)
-                p.paragraph_format.keep_with_next = True
-
-                # Обеспечиваем отступ от предшествующего текста (14 пт по СТО)
-                if idx > 0:
-                    prev_p = classified_items[idx - 1][0]
-                    prev_type = classified_items[idx - 1][2]
-                    if prev_type not in (
-                        ParagraphType.TABLE_CAPTION,
+                # СТО п. 7.6.1, 7.6.3: отступ 14 пт от предшествующего текста задается непосредственно через space_before
+                is_after_heading = False
+                for prev_i in range(idx - 1, -1, -1):
+                    pt = classified_items[prev_i][2]
+                    if pt == ParagraphType.EMPTY:
+                        continue
+                    if pt in (
                         ParagraphType.HEADING_1,
                         ParagraphType.HEADING_2,
                         ParagraphType.HEADING_3,
                         ParagraphType.STRUCTURAL_HEADING,
                         ParagraphType.APPENDIX_HEADING
                     ):
-                        prev_p.paragraph_format.space_after = Pt(14)
+                        is_after_heading = True
+                    break
+
+                p.paragraph_format.space_before = Pt(0) if is_after_heading else Pt(14)
+                p.paragraph_format.space_after = Pt(0)
+                p.paragraph_format.keep_with_next = True
 
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_TABLE_TITLE, bold=False)
@@ -609,43 +630,58 @@ def replace_title_page(doc: Document, template_type: str):
     if not tpl_doc.paragraphs:
         return
 
-    # Находим индекс первого структурного элемента основного текста
+    # Находим первый структурный элемент основного текста
     body_idx = 0
+    first_body_p = None
     for i, p in enumerate(doc.paragraphs):
         text = p.text.strip().upper()
         if any(h in text for h in ['ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT']) or \
            re.match(r'^(?:Глава\s*)?[1-9]\.?\s+[А-ЯЁ]', text):
             body_idx = i
+            first_body_p = p
             break
 
     if body_idx == 0:
         body_idx = min(12, len(doc.paragraphs))
+        first_body_p = doc.paragraphs[body_idx] if body_idx < len(doc.paragraphs) else None
 
-    target_anchor = doc.paragraphs[0]._element if doc.paragraphs else None
+    first_body_elm = first_body_p._element if first_body_p is not None else None
+    body_elm = doc._body._element
 
-    # Вставляем параграфы шаблона перед target_anchor
-    for tpl_p in tpl_doc.paragraphs:
-        new_p_elm = copy.deepcopy(tpl_p._element)
-        if target_anchor is not None:
-            target_anchor.addprevious(new_p_elm)
+    # Удаляем ВСЕ старые параграфы (<w:p>) и таблицы (<w:tbl>) титульного листа
+    if first_body_elm is not None and first_body_elm in body_elm:
+        for child in list(body_elm):
+            if child == first_body_elm:
+                break
+            if child.tag.endswith('p') or child.tag.endswith('tbl'):
+                body_elm.remove(child)
+    else:
+        for child in list(body_elm):
+            if child.tag.endswith('sectPr'):
+                continue
+            body_elm.remove(child)
+
+    # Вставляем элементы шаблона перед первым элементом основного текста
+    for tpl_child in tpl_doc._body._element:
+        if tpl_child.tag.endswith('sectPr'):
+            continue
+        new_child = copy.deepcopy(tpl_child)
+        if first_body_elm is not None and first_body_elm in body_elm:
+            first_body_elm.addprevious(new_child)
         else:
-            doc._body._element.append(new_p_elm)
+            body_elm.append(new_child)
 
-    # Удаляем старые параграфы титульного листа
-    old_paragraphs = doc.paragraphs[len(tpl_doc.paragraphs):len(tpl_doc.paragraphs) + body_idx]
-    for old_p in old_paragraphs:
-        remove_paragraph(old_p)
-
-    # Убеждаемся, что первый абзац после титульного листа начинается с новой страницы
-    if len(doc.paragraphs) > len(tpl_doc.paragraphs):
-        doc.paragraphs[len(tpl_doc.paragraphs)].paragraph_format.page_break_before = True
+    # Первый абзац после титульного листа начинается с новой страницы (п. 7.2 СТО)
+    if first_body_p is not None:
+        first_body_p.paragraph_format.page_break_before = True
 
 
 def update_document_via_word_com(docx_path: str) -> bool:
     """
     Открывает документ в фоновом режиме через MS Word COM на Windows,
     обновляет оглавление (TOC) и все поля (нумерацию страниц, сноски, ссылки),
-    настраивает многостраничные таблицы (повтор шапки и запрет разрыва строк) и сохраняет документ.
+    настраивает многостраничные таблицы (повтор шапки, запрет разрыва строк и вставка
+    «Продолжение таблицы N» / «Окончание таблицы N» по п. 7.6.10 СТО) и сохраняет документ.
     """
     import platform
     if platform.system() != 'Windows':
@@ -666,13 +702,57 @@ def update_document_via_word_com(docx_path: str) -> bool:
         for toc in doc_com.TablesOfContents:
             toc.Update()
 
-        # 2. Многостраничные таблицы (СТО п. 7.6.4: повторение шапки на каждой странице)
-        for tbl in doc_com.Tables:
+        # 2. Многостраничные таблицы (СТО п. 7.6.4, 7.6.10)
+        wdActiveEndPageNumber = 3
+        t_idx = 1
+        max_tables_check = 100
+        while t_idx <= doc_com.Tables.Count and t_idx <= max_tables_check:
+            tbl = doc_com.Tables(t_idx)
             try:
                 tbl.Rows(1).HeadingFormat = -1
                 tbl.Rows.AllowBreakAcrossPages = 0
+
+                start_p = tbl.Rows(1).Range.Information(wdActiveEndPageNumber)
+                end_p = tbl.Rows(tbl.Rows.Count).Range.Information(wdActiveEndPageNumber)
+
+                if end_p > start_p and tbl.Rows.Count > 2:
+                    # Ищем первый ряд на следующей странице
+                    split_row_idx = None
+                    for r in range(2, tbl.Rows.Count + 1):
+                        if tbl.Rows(r).Range.Information(wdActiveEndPageNumber) > start_p:
+                            split_row_idx = r
+                            break
+
+                    if split_row_idx and split_row_idx <= tbl.Rows.Count:
+                        # Номер таблицы из предшествующего абзаца
+                        cap_rng = doc_com.Range(max(0, tbl.Range.Start - 500), tbl.Range.Start)
+                        m_tbl = re.search(r'Таблица\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', cap_rng.Text)
+                        tbl_num = m_tbl.group(1) if m_tbl else ""
+
+                        is_final = (tbl.Rows(tbl.Rows.Count).Range.Information(wdActiveEndPageNumber) == tbl.Rows(split_row_idx).Range.Information(wdActiveEndPageNumber))
+                        label = f"Окончание таблицы {tbl_num}" if (is_final and tbl_num) else (f"Продолжение таблицы {tbl_num}" if tbl_num else "Продолжение таблицы")
+
+                        # Копируем шапку, разрезаем таблицу и вставляем шапку во вторую часть
+                        tbl.Rows(1).Range.Copy()
+                        tbl_next = tbl.Split(tbl.Rows(split_row_idx))
+                        tbl_next.Rows(1).Range.Paste()
+                        tbl_next.Rows(1).HeadingFormat = -1
+                        tbl_next.Rows.AllowBreakAcrossPages = 0
+
+                        # Вставляем строку «Продолжение/Окончание таблицы N»
+                        mid_rng = doc_com.Range(tbl.Range.End, tbl_next.Range.Start)
+                        mid_rng.InsertBefore(f"{label}\r")
+                        p_cont = mid_rng.Paragraphs(1)
+                        p_cont.Range.Font.Name = cfg.PRIMARY_FONT
+                        p_cont.Range.Font.Size = cfg.FONT_SIZE_TABLE_TITLE
+                        p_cont.Range.Font.Bold = False
+                        p_cont.Alignment = 0  # Выравнивание по левому краю по СТО
+                        p_cont.Range.ParagraphFormat.FirstLineIndent = 0
+                        p_cont.Range.ParagraphFormat.SpaceBefore = 0
+                        p_cont.Range.ParagraphFormat.SpaceAfter = 0
             except Exception:
                 pass
+            t_idx += 1
 
         doc_com.Save()
         doc_com.Close()

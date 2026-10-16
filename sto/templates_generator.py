@@ -132,29 +132,29 @@ def build_title_page_doc(work_type: str, defn: dict) -> Document:
     sec.bottom_margin = Mm(cfg.MARGIN_BOTTOM_MM)
     sec.different_first_page_header_footer = True
 
-    # 1. Шапка университета (по центру, 12 pt, одинарный интервал)
-    header_lines = [
-        "МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ",
-        "ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ БЮДЖЕТНОЕ ОБРАЗОВАТЕЛЬНОЕ УЧРЕЖДЕНИЕ",
-        "ВЫСШЕГО ОБРАЗОВАНИЯ",
-        "«СИБИРСКИЙ ГОСУДАРСТВЕННЫЙ УНИВЕРСИТЕТ НАУКИ И ТЕХНОЛОГИЙ",
-        "ИМЕНИ АКАДЕМИКА М. Ф. РЕШЕТНЕВА»",
-        "",
-        "Институт информатики и телекоммуникаций",
-        "Кафедра безопасности информационных технологий"
-    ]
-
+    # 1. Шапка университета строго по п. 7.1.2 СТО (стр. 21-22):
     p_header = doc.paragraphs[0] if doc.paragraphs else doc.add_paragraph()
     p_header.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_header.paragraph_format.line_spacing = 1.0
     p_header.paragraph_format.space_before = Pt(0)
     p_header.paragraph_format.space_after = Pt(36)
     p_header.paragraph_format.first_line_indent = Mm(0)
-    for i, line in enumerate(header_lines):
-        if i > 0:
-            p_header.add_run("\n")
-        r = p_header.add_run(line)
-        set_run_fonts(r, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=(i in [3, 4]))
+
+    # 1.1 МИНИСТЕРСТВО... — 11 пт, полужирный, прописными буквами, в одну строку
+    r1 = p_header.add_run("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ\n")
+    set_run_fonts(r1, font_name=cfg.PRIMARY_FONT, size_pt=11.0, bold=True)
+
+    # 1.2 Федеральное... — 12 пт, обычный, строчными с первой прописной, в две строки, без кавычек
+    r2 = p_header.add_run("Федеральное государственное бюджетное образовательное учреждение\nвысшего образования\n")
+    set_run_fonts(r2, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
+
+    # 1.3 «Сибирский...» — 14 пт, полужирный, строчными с первой прописной, в кавычках, в две строки
+    r3 = p_header.add_run("«Сибирский государственный университет науки и технологий\nимени академика М.Ф. Решетнева»\n\n")
+    set_run_fonts(r3, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
+
+    # 1.4 Институт и кафедра — 12 пт, обычный, строчными с первой прописной
+    r4 = p_header.add_run("Институт информатики и телекоммуникаций\nКафедра безопасности информационных технологий")
+    set_run_fonts(r4, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
 
     # 2. Название документа (16 pt, полужирный, все прописные)
     p_title = doc.add_paragraph()
