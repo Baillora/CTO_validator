@@ -11,6 +11,7 @@
 8. Выделение латиницы курсивом (п. 7.1.5) с авто-детекцией аббревиатур, защитой индексов и гиперссылок
 """
 import os
+import sys
 import re
 import copy
 from docx import Document
