@@ -19,6 +19,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.style import WD_STYLE_TYPE
 from docx.shared import Mm, Pt, RGBColor
+from docx.oxml import OxmlElement
+from docx.text.paragraph import Paragraph
 
 try:
     from . import config as cfg
@@ -36,7 +38,8 @@ try:
         clear_paragraph_borders,
         clear_style_borders,
         set_style_outline_level,
-        enable_update_fields_on_open
+        enable_update_fields_on_open,
+        strip_leading_tabs_and_spaces
     )
     from .classifier import analyze_document_zones, DocumentZone, ParagraphType
     from .typography import process_paragraph_typography, apply_latin_italics
@@ -57,7 +60,8 @@ except ImportError:
         clear_paragraph_borders,
         clear_style_borders,
         set_style_outline_level,
-        enable_update_fields_on_open
+        enable_update_fields_on_open,
+        strip_leading_tabs_and_spaces
     )
     from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
     from sto.typography import process_paragraph_typography, apply_latin_italics
@@ -303,11 +307,103 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
             pass
 
 
+def create_empty_spacer(p, position: str = 'after'):
+    """
+    Создает и настраивает пустой абзац-разделитель (0/0 pt, 1.0 интервал, 0 отступ)
+    до или после целевого абзаца по стандарту СТО 7.5.04–2019.
+    """
+    if position == 'before':
+        spacer = p.insert_paragraph_before("")
+    else:
+        new_elm = OxmlElement('w:p')
+        p._p.addnext(new_elm)
+        spacer = Paragraph(new_elm, p._parent)
+
+    spacer.paragraph_format.space_before = Pt(0)
+    spacer.paragraph_format.space_after = Pt(0)
+    spacer.paragraph_format.line_spacing = 1.0
+    spacer.paragraph_format.first_line_indent = Mm(0)
+    return spacer
+
+
 def format_paragraphs(doc: Document, classified_items: list):
     """
     Применяет зональное форматирование ко всем абзацам документа,
-    удаляя паразитные пустые строки с защитой нумерации списков в Word.
+    удаляя паразитные пустые строки с защитой нумерации списков в Word
+    и обеспечивая изоляцию рисунков ровно одним пустым абзацем (Enter) по п. 7.7 СТО.
     """
+    # 1. Поиск блоков «Рисунок + подпись» вне титульного листа
+    # Каждый блок: (start_idx, end_idx)
+    figure_blocks = []
+    i = 0
+    n = len(classified_items)
+    while i < n:
+        p, zone, p_type, meta = classified_items[i]
+        if zone == DocumentZone.TITLE_ASSIGNMENT:
+            i += 1
+            continue
+
+        if p_type == ParagraphType.DRAWING_WITH_CAPTION:
+            figure_blocks.append((i, i))
+            i += 1
+        elif has_drawing(p):
+            start_idx = i
+            end_idx = i
+            curr = i
+            while curr + 1 < n:
+                next_p, next_zone, next_pt, _ = classified_items[curr + 1]
+                if next_zone == DocumentZone.TITLE_ASSIGNMENT:
+                    break
+                if next_pt == ParagraphType.EMPTY:
+                    probe = curr + 1
+                    while probe < n and classified_items[probe][2] == ParagraphType.EMPTY:
+                        probe += 1
+                    if probe < n and (has_drawing(classified_items[probe][0]) or classified_items[probe][2] == ParagraphType.FIGURE_CAPTION):
+                        curr = probe
+                        end_idx = probe
+                        if classified_items[probe][2] == ParagraphType.FIGURE_CAPTION:
+                            break
+                    else:
+                        break
+                elif has_drawing(next_p):
+                    curr += 1
+                    end_idx = curr
+                elif next_pt == ParagraphType.FIGURE_CAPTION:
+                    curr += 1
+                    end_idx = curr
+                    break
+                else:
+                    break
+            figure_blocks.append((start_idx, end_idx))
+            i = end_idx + 1
+        elif p_type == ParagraphType.FIGURE_CAPTION:
+            figure_blocks.append((i, i))
+            i += 1
+        else:
+            i += 1
+
+    preserved_empty_spacers = set()
+    insert_empty_before = set()
+    insert_empty_after = set()
+
+    prev_block_end = None
+    for start_idx, end_idx in figure_blocks:
+        if start_idx > 0 and classified_items[start_idx - 1][1] == DocumentZone.TITLE_ASSIGNMENT:
+            pass
+        elif prev_block_end is not None and start_idx == prev_block_end + 1:
+            pass
+        elif start_idx > 0 and classified_items[start_idx - 1][2] == ParagraphType.EMPTY:
+            preserved_empty_spacers.add(start_idx - 1)
+        else:
+            insert_empty_before.add(start_idx)
+
+        if end_idx + 1 < n and classified_items[end_idx + 1][2] == ParagraphType.EMPTY:
+            preserved_empty_spacers.add(end_idx + 1)
+        else:
+            insert_empty_after.add(end_idx)
+
+        prev_block_end = end_idx
+
     for idx, (p, zone, p_type, meta) in enumerate(classified_items):
         try:
             # Очистка артефактных границ абзацев (w:pBdr)
@@ -315,6 +411,17 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # УДАЛЕНИЕ ПУСТЫХ АБЗАЦЕВ (кроме зоны титульного листа)
             if p_type == ParagraphType.EMPTY and zone != DocumentZone.TITLE_ASSIGNMENT:
+                if idx in preserved_empty_spacers:
+                    # Сохраняем одиночный пустой абзац как разделитель для рисунка (п. 7.7 СТО)
+                    p.text = ""
+                    for r in p.runs:
+                        r.text = ""
+                    p.paragraph_format.space_before = Pt(0)
+                    p.paragraph_format.space_after = Pt(0)
+                    p.paragraph_format.line_spacing = 1.0
+                    p.paragraph_format.first_line_indent = Mm(0)
+                    continue
+
                 is_list_p = bool(safe_xpath(p, './/w:numPr'))
                 prev_is_list = (idx > 0 and bool(safe_xpath(classified_items[idx - 1][0], './/w:numPr')))
                 next_is_list = (idx + 1 < len(classified_items) and bool(safe_xpath(classified_items[idx + 1][0], './/w:numPr')))
@@ -330,12 +437,28 @@ def format_paragraphs(doc: Document, classified_items: list):
                     remove_paragraph(p)
                 continue
 
+            # ЗОНА 1: ТИТУЛЬНЫЙ ЛИСТ И ЗАДАНИЕ
+            if zone == DocumentZone.TITLE_ASSIGNMENT:
+                for run in p.runs:
+                    cur_size = run.font.size.pt if (run.font and run.font.size) else cfg.FONT_SIZE_MAIN
+                    cur_bold = run.font.bold if run.font else None
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cur_size, bold=cur_bold)
+                continue
+
+            # Удаление паразитных начальных табуляций (\t, <w:tab/>) и ведущих пробелов во всех абзацах основного текста
+            if p_type != ParagraphType.CODE_BLOCK:
+                strip_leading_tabs_and_spaces(p)
+
             # Рисунок с подписью в одном абзаце (Shift+Enter)
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
+                if idx in insert_empty_before:
+                    create_empty_spacer(p, 'before')
+
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
-                p.paragraph_format.space_before = Pt(12)
-                p.paragraph_format.space_after = Pt(12)
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(0)
+                p.paragraph_format.line_spacing = 1.0
                 for run in p.runs:
                     if not safe_xpath(run, './/w:drawing | .//w:pict') and run.text:
                         m_c = re.search(r'^(?:Рисунок|Рис\.)\s*([\d\.]+|[А-ЯA-Z]\.\d+)\s*[-—–\.:]?\s*(.*)$', run.text.strip(), flags=re.IGNORECASE)
@@ -345,22 +468,25 @@ def format_paragraphs(doc: Document, classified_items: list):
                             c_title = re.sub(r'^(?:(?:Рисунок|Рис\.)\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', c_title, flags=re.IGNORECASE).strip()
                             run.text = f"Рисунок {c_num} – {c_title}"
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False)
+
+                if idx in insert_empty_after:
+                    create_empty_spacer(p, 'after')
                 continue
 
             # Рисунки (абзацы только с изображением)
             if has_drawing(p):
+                if idx in insert_empty_before:
+                    create_empty_spacer(p, 'before')
+
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
-                p.paragraph_format.space_before = Pt(12)
-                p.paragraph_format.space_after = Pt(6)
-                continue
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(0)
+                p.paragraph_format.line_spacing = 1.0
+                p.paragraph_format.keep_with_next = True
 
-            # ЗОНА 1: ТИТУЛЬНЫЙ ЛИСТ И ЗАДАНИЕ
-            if zone == DocumentZone.TITLE_ASSIGNMENT:
-                for run in p.runs:
-                    cur_size = run.font.size.pt if (run.font and run.font.size) else cfg.FONT_SIZE_MAIN
-                    cur_bold = run.font.bold if run.font else None
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cur_size, bold=cur_bold)
+                if idx in insert_empty_after:
+                    create_empty_spacer(p, 'after')
                 continue
 
             # ЛИСТИНГИ КОДА (п. 2.1: 10 пт Consolas, 0 отступ)
@@ -495,8 +621,11 @@ def format_paragraphs(doc: Document, classified_items: list):
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_TABLE_TITLE, bold=False)
                 continue
 
-            # ПОДПИСЬ РИСУНКА (п. 7.7.3: по центру, 12 пт, без точки, не жирный)
+            # ПОДПИСЬ РИСУНКА (п. 7.7.3: по центру, 12 пт, без точки, не жирный, 0/0 pt)
             if p_type == ParagraphType.FIGURE_CAPTION:
+                if idx in insert_empty_before:
+                    create_empty_spacer(p, 'before')
+
                 number = meta.get('number', '1')
                 title = meta.get('title', '').strip().rstrip('.')
                 # Очистка title от дублирования префиксов (Рисунок 1 – Рисунок 1 – Название)
@@ -505,10 +634,13 @@ def format_paragraphs(doc: Document, classified_items: list):
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
-                p.paragraph_format.space_before = Pt(6)
-                p.paragraph_format.space_after = Pt(12)
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(0)
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False)
+
+                if idx in insert_empty_after:
+                    create_empty_spacer(p, 'after')
                 continue
 
             # ФОРМУЛА (п. 7.5.1, 7.5.2)

@@ -13,7 +13,7 @@
 """
 import os
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from docx.oxml.ns import qn
 
 try:
@@ -45,6 +45,7 @@ except ImportError:
 class NormocontrolReport:
     def __init__(self, work_type: Optional[str] = None):
         self.work_type = work_type
+        self.auto_fixed: List[str] = []
         self.warnings: List[str] = []
         self.errors: List[str] = []
         self.stats: Dict[str, Any] = {
@@ -54,6 +55,9 @@ class NormocontrolReport:
             'appendices_count': 0,
             'sources_count': 0,
         }
+
+    def add_auto_fixed(self, msg: str):
+        self.auto_fixed.append(msg)
 
     def add_warning(self, msg: str):
         self.warnings.append(msg)
@@ -77,7 +81,7 @@ class NormocontrolReport:
         lines.append(f"  * Источников в списке литературы: {self.stats['sources_count']}")
         lines.append("-" * 70)
 
-        if not self.errors and not self.warnings:
+        if not self.errors and not self.warnings and not self.auto_fixed:
             lines.append("[OK] Замечаний нормоконтроля не обнаружено. Документ оформлен идеально!")
         else:
             if self.errors:
@@ -85,17 +89,23 @@ class NormocontrolReport:
                 for err in self.errors:
                     lines.append(f"  [!] {err}")
             if self.warnings:
-                lines.append(f"\nПредупреждения и рекомендации ({len(self.warnings)}):")
+                lines.append(f"\nТребует ручной доработки автором ({len(self.warnings)}):")
                 for w in self.warnings:
                     lines.append(f"  [*] {w}")
+            if self.auto_fixed:
+                lines.append(f"\nАвтоматически исправлено скриптом ({len(self.auto_fixed)}):")
+                for fix in self.auto_fixed:
+                    lines.append(f"  [✓] {fix}")
 
-        lines.append("-" * 70)
-        lines.append("Готовая строка для раздела АННОТАЦИЯ (СТО п. 6.3.5, Приложение Н):")
-        lines.append(
-            f"  «Работа включает: __ с., {self.stats['tables_count']} табл., "
-            f"{self.stats['figures_count']} рис., {self.stats['appendices_count']} прил. "
-            f"Использованных источников – {self.stats['sources_count']}.»"
-        )
+        # СТО п. 6.3.1: Аннотация составляется только к ВКР и курсовым работам/проектам
+        if not self.work_type or self.work_type in ('bachelor', 'master', 'specialist', 'kp', 'kr'):
+            lines.append("-" * 70)
+            lines.append("Готовая строка для раздела АННОТАЦИЯ (СТО п. 6.3.5, Приложение Н):")
+            lines.append(
+                f"  «Работа включает: __ с., {self.stats['tables_count']} табл., "
+                f"{self.stats['figures_count']} рис., {self.stats['appendices_count']} прил. "
+                f"Использованных источников – {self.stats['sources_count']}.»"
+            )
         lines.append("=" * 70)
         return "\n".join(lines)
 
@@ -108,6 +118,55 @@ class NormocontrolReport:
             os.makedirs(out_dir, exist_ok=True)
         with open(filepath, 'w', encoding='utf-8') as f:
             f.write(self.generate_report_text() + "\n")
+
+
+def check_reference_in_text(item_type: str, num: str, text: str) -> Tuple[str, Optional[str]]:
+    """
+    Проверяет наличие ссылки на рисунок/таблицу в тексте по п. 7.6.7, 7.7.7 СТО.
+    Возвращает (статус, найденный_фрагмент):
+    - ('VALID', None): ссылка оформлена по стандарту (в т.ч. в перечислениях или диапазонах)
+    - ('ABBREVIATION', match): найдено сокращение 'рис. N' или 'табл. N'
+    - ('INVERTED', match): найдена инверсия 'N рисунке' или 'N таблице'
+    - ('NOT_FOUND', None): ссылка не найдена вообще
+    """
+    word = 'рисунк' if item_type == 'fig' else 'таблиц'
+    abbr = 'рис' if item_type == 'fig' else 'табл'
+
+    # 1. Прямая каноническая ссылка: 'рисунке 3', 'рисунком 3', 'таблице 3', 'рисунке А.1'
+    if re.search(rf'\b{word}[а-я]*\s+{re.escape(num)}\b', text, re.I):
+        return 'VALID', None
+
+    # 2. Списки и диапазоны: 'рисунках 1, 2, 3' или 'рисунке 2,3' или 'рисунках 2-4'
+    pattern_list = rf'\b{word}[а-я]*\s+([0-9\s,–—\.-]+?)(?=[^\d\s,–—\.-]|$)'
+    for m in re.finditer(pattern_list, text, re.I):
+        seg = m.group(1).strip()
+        parts = [p.strip() for p in re.split(r'[,;]', seg)]
+        for part in parts:
+            if not part:
+                continue
+            m_rng = re.match(r'^(\d+)\s*[-–—]\s*(\d+)$', part)
+            if m_rng:
+                try:
+                    s, e = int(m_rng.group(1)), int(m_rng.group(2))
+                    if num.isdigit() and s <= int(num) <= e:
+                        return 'VALID', None
+                except ValueError:
+                    pass
+            first_tok = part.split()[0].rstrip('.,;')
+            if part == num or first_tok == num:
+                return 'VALID', None
+
+    # 3. Сокращение: 'рис. 3' или '(рис. 3)' или 'табл. 1'
+    m_abbr = re.search(rf'\(?\b{abbr}\.?\s*{re.escape(num)}\b\)?', text, re.I)
+    if m_abbr:
+        return 'ABBREVIATION', m_abbr.group(0)
+
+    # 4. Инверсия: '3 рисунке', '1 таблице'
+    m_inv = re.search(rf'\b({re.escape(num)}\s+{word}[а-я]*)\b', text, re.I)
+    if m_inv:
+        return 'INVERTED', m_inv.group(1)
+
+    return 'NOT_FOUND', None
 
 
 def validate_document(doc, classified_items: list, work_type: Optional[str] = None) -> NormocontrolReport:
@@ -135,20 +194,20 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         diff_top = abs(sec.top_margin.mm - 20.0)
         diff_bottom = abs(sec.bottom_margin.mm - 20.0)
         if diff_left > 1.0 or diff_right > 1.0 or diff_top > 1.0 or diff_bottom > 1.0:
-            report.add_warning(
+            report.add_auto_fixed(
                 f"Исходные поля документа ({sec.left_margin.mm:.1f} / {sec.right_margin.mm:.1f} / "
-                f"{sec.top_margin.mm:.1f} / {sec.bottom_margin.mm:.1f} мм) не соответствуют СТО п. 7.1.4 "
+                f"{sec.top_margin.mm:.1f} / {sec.bottom_margin.mm:.1f} мм) не соответствовали СТО п. 7.1.4 "
                 f"(требуется: левое 25 мм, правое 15 мм, верхнее и нижнее 20 мм). Исправлено скриптом"
             )
 
         if abs(sec.page_width.mm - 210.0) > 2.0 or abs(sec.page_height.mm - 297.0) > 2.0:
-            report.add_warning(
+            report.add_auto_fixed(
                 f"Исходный формат страницы ({sec.page_width.mm:.1f} x {sec.page_height.mm:.1f} мм) "
-                f"отличается от формата А4 (210 x 297 мм) по СТО п. 7.1.1. Исправлено скриптом"
+                f"отличался от формата А4 (210 x 297 мм) по СТО п. 7.1.1. Исправлено скриптом"
             )
 
         if not sec.different_first_page_header_footer:
-            report.add_warning(
+            report.add_auto_fixed(
                 "На титульном листе не было настроено скрытие номера страницы "
                 "(СТО п. 7.2.2 требует скрывать номер на 1-й странице). Исправлено скриптом"
             )
@@ -240,16 +299,16 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             # Проверка точки в конце заголовка и подписей (п. 7.4.4, 7.4.9, 7.6.3, 7.7.3)
             if text.endswith('.'):
                 if p_type.value == "TABLE_CAPTION":
-                    report.add_warning(
-                        f"Строка {idx} ('{text[:50]}...'): точка в конце подписи таблицы (СТО п. 7.6.3: в конце названия таблицы точка не ставится)"
+                    report.add_auto_fixed(
+                        f"Строка {idx} ('{text[:50]}...'): точка в конце подписи таблицы (СТО п. 7.6.3: в конце названия таблицы точка не ставится) — автоматически удалена"
                     )
                 elif p_type.value in ("FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
-                    report.add_warning(
-                        f"Строка {idx} ('{text[:50]}...'): точка в конце подписи рисунка (СТО п. 7.7.3: в конце подрисуночной подписи точка не ставится)"
+                    report.add_auto_fixed(
+                        f"Строка {idx} ('{text[:50]}...'): точка в конце подписи рисунка (СТО п. 7.7.3: в конце подрисуночной подписи точка не ставится) — автоматически удалена"
                     )
                 else:
-                    report.add_warning(
-                        f"Строка {idx} ('{text[:50]}...'): точка в конце заголовка (СТО п. 7.4.4, 7.4.9: заголовки без точки в конце)"
+                    report.add_auto_fixed(
+                        f"Строка {idx} ('{text[:50]}...'): точка в конце заголовка (СТО п. 7.4.4, 7.4.9: заголовки без точки в конце) — автоматически удалена"
                     )
 
         # Проверка формул, идущих подряд без текста (СТО п. 7.5.8)
@@ -263,9 +322,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             if next_p_type == "FORMULA":
                 f_expr = re.sub(r'\s*\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\)\s*$', '', text).strip()
                 if not f_expr.endswith((',', ';')):
-                    report.add_warning(
-                        f"Строка {idx}: формулы, следующие одна за другой и не разделенные текстом, "
-                        f"разделяют запятой (СТО п. 7.5.8)"
+                    report.add_auto_fixed(
+                        f"Строка {idx}: формулы, следующие одна за другой и не разделенные текстом, разделены запятой (СТО п. 7.5.8)"
                     )
 
         # 3. Регистрация номеров таблиц и рисунков + проверка нумерации в Приложениях (п. 7.6.5, 7.7.6 СТО)
@@ -349,15 +407,41 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     all_text = " ".join(full_text_corpus)
 
     for t_num in table_numbers:
-        ref_pattern = rf'\bтаблиц[еыау]\s+{re.escape(t_num)}\b'
-        if not re.search(ref_pattern, all_text, re.IGNORECASE):
+        status, match_text = check_reference_in_text('tab', t_num, all_text)
+        if status == 'VALID':
+            pass
+        elif status == 'ABBREVIATION':
+            report.add_warning(
+                f"Найдена неформатная ссылка «{match_text}» на Таблицу {t_num} — "
+                f"по п. 7.6.7 СТО следует писать полностью: «в соответствии с таблицей {t_num}» "
+                f"или «в таблице {t_num}» без сокращения «табл.»"
+            )
+        elif status == 'INVERTED':
+            report.add_warning(
+                f"Найдена инвертированная ссылка «{match_text}» на Таблицу {t_num} — "
+                f"по п. 7.6.7 СТО слово должно предшествовать номеру (например: «в таблице {t_num}»)"
+            )
+        else:
             report.add_warning(
                 f"На Таблицу {t_num} не найдена ссылка в тексте документа (СТО п. 7.6.7 требует: «...представлены в таблице {t_num}»)"
             )
 
     for f_num in figure_numbers:
-        ref_pattern = rf'\bрисунк[еауом]\s+{re.escape(f_num)}\b'
-        if not re.search(ref_pattern, all_text, re.IGNORECASE):
+        status, match_text = check_reference_in_text('fig', f_num, all_text)
+        if status == 'VALID':
+            pass
+        elif status == 'ABBREVIATION':
+            report.add_warning(
+                f"Найдена неформатная ссылка «{match_text}» на Рисунок {f_num} — "
+                f"по п. 7.7.7 СТО следует писать полностью: «в соответствии с рисунком {f_num}» "
+                f"или «на рисунке {f_num}» без сокращения «рис.»"
+            )
+        elif status == 'INVERTED':
+            report.add_warning(
+                f"Найдена инвертированная ссылка «{match_text}» на Рисунок {f_num} — "
+                f"по п. 7.7.7 СТО слово должно предшествовать номеру (например: «на рисунке {f_num}»)"
+            )
+        else:
             report.add_warning(
                 f"На Рисунок {f_num} не найдена ссылка в тексте документа (СТО п. 7.7.7 требует: «...в соответствии с рисунком {f_num}»)"
             )
@@ -379,24 +463,25 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 f"(СТО п. 7.10.2: на каждое приложение в тексте должна быть ссылка вида «...приведено в приложении {app_let}»)"
             )
 
-    # Подсчет объема Введения (СТО п. 6.6: рекомендуемый объем 2–4 страницы)
-    intro_paragraphs_count = 0
-    in_intro = False
-    for p_item, z_item, pt_item, m_item in classified_items:
-        if pt_item.value == "STRUCTURAL_HEADING" and 'ВВЕДЕНИЕ' in m_item.get('title', '').upper():
-            in_intro = True
-            continue
-        if in_intro:
-            if pt_item.value in ("STRUCTURAL_HEADING", "HEADING_1") or z_item.value in ("REFERENCES", "APPENDIX"):
-                in_intro = False
-            elif pt_item.value != "EMPTY" and p_item.text.strip():
-                intro_paragraphs_count += 1
+    # Подсчет объема Введения (СТО п. 6.6: только для крупных работ: bachelor, master, specialist, kp, kr)
+    if not work_type or work_type in ('bachelor', 'master', 'specialist', 'kp', 'kr'):
+        intro_paragraphs_count = 0
+        in_intro = False
+        for p_item, z_item, pt_item, m_item in classified_items:
+            if pt_item.value == "STRUCTURAL_HEADING" and 'ВВЕДЕНИЕ' in m_item.get('title', '').upper():
+                in_intro = True
+                continue
+            if in_intro:
+                if pt_item.value in ("STRUCTURAL_HEADING", "HEADING_1") or z_item.value in ("REFERENCES", "APPENDIX"):
+                    in_intro = False
+                elif pt_item.value != "EMPTY" and p_item.text.strip():
+                    intro_paragraphs_count += 1
 
-    if 0 < intro_paragraphs_count < 6:
-        report.add_warning(
-            f"Объем раздела «ВВЕДЕНИЕ» составляет всего {intro_paragraphs_count} абз. "
-            f"(по п. 6.6 СТО рекомендуемый объем введения — 2–4 страницы, обычно не менее 6–8 абзацев)"
-        )
+        if 0 < intro_paragraphs_count < 6:
+            report.add_warning(
+                f"Объем раздела «ВВЕДЕНИЕ» составляет всего {intro_paragraphs_count} абз. "
+                f"(по п. 6.6 СТО рекомендуемый объем введения — 2–4 страницы, обычно не менее 6–8 абзацев)"
+            )
 
     # 5. Проверка структуры работы по Таблице 5.1 СТО
     if work_type and work_type in REQUIRED_STRUCTURE_BY_WORK_TYPE:
@@ -410,7 +495,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 t = m.get('title', '').upper()
                 if 'ВВЕДЕНИЕ' in t:
                     found_elements.add('ВВЕДЕНИЕ')
-                if 'ЗАКЛЮЧЕНИЕ' in t:
+                if 'ЗАКЛЮЧЕНИЕ' in t or 'ВЫВОД' in t or 'ВЫВОДЫ' in t:
                     found_elements.add('ЗАКЛЮЧЕНИЕ')
                 if 'АННОТАЦИЯ' in t or 'ABSTRACT' in t:
                     found_elements.add('АННОТАЦИЯ')

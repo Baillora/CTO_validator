@@ -184,6 +184,30 @@ def run_tests():
     assert anno_found, "Аннотация не найдена"
     print("✓ Аннотация по центру с 0 мм отступом: OK")
 
+    print("\n=== 14. ПРОВЕРКА ОТСТУПОВ РИСУНКОВ И ПОДРИСУНОЧНЫХ ПОДПИСЕЙ (0/0 pt и Enter-разделители) ===")
+    paragraphs_list = list(doc.paragraphs)
+    fig_idx = next(i for i, p in enumerate(paragraphs_list) if "Рисунок 1" in p.text)
+    p_fig = paragraphs_list[fig_idx]
+    assert p_fig.paragraph_format.space_before.pt == 0, f"space_before у рисунка не 0 pt: {p_fig.paragraph_format.space_before.pt}"
+    assert p_fig.paragraph_format.space_after.pt == 0, f"space_after у рисунка не 0 pt: {p_fig.paragraph_format.space_after.pt}"
+
+    # Проверка абзацев-разделителей сверху и снизу
+    p_fig_before = paragraphs_list[fig_idx - 1]
+    p_fig_after = paragraphs_list[fig_idx + 1]
+    assert p_fig_before.text == "", f"Перед рисунком нет пустого абзаца: '{p_fig_before.text}'"
+    assert p_fig_before.paragraph_format.space_before.pt == 0, "У разделителя перед рисунком space_before != 0 pt"
+    assert p_fig_after.text == "", f"После рисунка нет пустого абзаца: '{p_fig_after.text}'"
+    assert p_fig_after.paragraph_format.space_after.pt == 0, "У разделителя после рисунка space_after != 0 pt"
+    print("✓ Схема изоляции рисунков и 0/0 pt интервалы: OK")
+
+    print("\n=== 15. ПРОВЕРКА НОВЫХ ФИЧ ВАЛИДАЦИИ (ССЫЛКИ, ЛАБЫ, АВТОФИКСЫ) ===")
+    from tests.test_new_features import test_references, test_lab_structure, test_report_categories, test_footer_cleanup
+    test_references()
+    test_lab_structure()
+    test_report_categories()
+    test_footer_cleanup()
+    print("✓ Ссылки, структура лаб/практик, автофиксы и очистка футера: OK")
+
     # Удаление временной директории
     try:
         import shutil
@@ -192,7 +216,7 @@ def run_tests():
         pass
 
     print("\n=======================================================")
-    print("✓ ВСЕ 13 ТЕСТОВЫХ СЬЮТОВ ПРОЙДЕНЫ С ТОЧНОСТЬЮ 100%!")
+    print("✓ ВСЕ 15 ТЕСТОВЫХ СЬЮТОВ ПРОЙДЕНЫ С ТОЧНОСТЬЮ 100%!")
     print("=======================================================")
 
 

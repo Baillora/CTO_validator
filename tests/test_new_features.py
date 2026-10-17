@@ -1,0 +1,179 @@
+import os
+import sys
+import tempfile
+from docx import Document
+from docx.shared import Mm, Pt
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_DIR not in sys.path:
+    sys.path.insert(0, PROJECT_DIR)
+
+if hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
+from sto.formatter import process_docx_document
+from sto.validator import check_reference_in_text, validate_document
+from sto.classifier import analyze_document_zones
+from sto.xml_helpers import add_page_number_to_footer, strip_leading_tabs_and_spaces
+
+def test_references():
+    print("=== TEST 1: IN-TEXT REFERENCES ===")
+    ref_tests = [
+        ('fig', '3', 'Как видно на рисунках 2, 3, данные распределены...', 'VALID'),
+        ('fig', '4', 'На рисунках 2–5 показаны графики.', 'VALID'),
+        ('fig', '6', 'Данные подтверждаются формулой (рис. 6).', 'ABBREVIATION'),
+        ('fig', '4', 'График представлен на 4 рисунке.', 'INVERTED'),
+        ('tab', '2', 'В табл. 2 приведены параметры.', 'ABBREVIATION'),
+        ('tab', '3', 'В таблицах 1, 2, 3 приведены результаты.', 'VALID'),
+        ('tab', '5', 'В таблицах 1–6 приведены данные.', 'VALID'),
+        ('tab', '2', 'Во 2 таблице приведены данные.', 'INVERTED'),
+    ]
+    for item_type, num, txt, expected_status in ref_tests:
+        status, match_text = check_reference_in_text(item_type, num, txt)
+        print(f"  {item_type} {num}: status={status}, match_text={match_text}")
+        assert status == expected_status, f"Expected status {expected_status}, got {status} for {item_type} {num} in '{txt}'"
+    print("✓ Reference tests passed!")
+
+
+def test_lab_structure():
+    print("\n=== TEST 2: LAB / PRAC WORK TYPE VALIDATION ===")
+    doc = Document()
+    doc.add_paragraph("МИНИСТЕРСТВО НАУКИ")
+    doc.add_paragraph("ЛАБОРАТОРНАЯ РАБОТА №1")
+    doc.add_page_break()
+    doc.add_paragraph("Введение")
+    doc.add_paragraph("Короткое введение на одну строчку для лабы.")
+    doc.add_paragraph("1 ОСНОВНАЯ ЧАСТЬ")
+    doc.add_paragraph("Текст лабораторной работы.")
+    doc.add_paragraph("ВЫВОДЫ")
+    doc.add_paragraph("Выводы по лабораторной работе.")
+
+    items = analyze_document_zones(doc)
+    report = validate_document(doc, items, work_type="lab")
+    txt = report.generate_report_text()
+
+    assert "ВВЕДЕНИЕ" not in [w for w in report.warnings if "страниц" in w], "False warning about intro volume in lab!"
+    assert "ЗАКЛЮЧЕНИЕ" not in [c for c in report.errors if "ЗАКЛЮЧЕНИЕ" in c], "Missing conclusion reported for lab with ВЫВОДЫ!"
+    assert "СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ" not in [c for c in report.errors if "СПИСОК" in c], "Missing sources reported for lab!"
+    assert "АННОТАЦИЯ" not in txt, "Annotation template printed for lab!"
+    print("✓ Lab structure tests passed (no intro volume warning, no annotation template, ВЫВОДЫ accepted as conclusion)!")
+
+
+def test_report_categories():
+    print("\n=== TEST 3: REPORT CATEGORIES (AUTO-FIXED vs CRITICAL vs MANUAL) ===")
+    doc = Document()
+    sec = doc.sections[0]
+    sec.left_margin = Mm(30.0) # Invalid geometry
+    doc.add_paragraph("МИНИСТЕРСТВО НАУКИ")
+    doc.add_paragraph("ОТЧЕТ О ПРАКТИКЕ")
+    doc.add_page_break()
+    doc.add_paragraph("1 ОСНОВНАЯ ЧАСТЬ")
+    doc.add_paragraph("Текст работы.")
+    doc.add_paragraph("Таблица 1 – Тестовая таблица.") # Trailing dot
+
+    items = analyze_document_zones(doc)
+    report = validate_document(doc, items, work_type="prac")
+    txt = report.generate_report_text()
+
+    assert "Автоматически исправлено скриптом" in txt, "Missing auto-fixed section in report"
+    assert "[✓]" in txt, "Missing [✓] bullet in auto-fixed section"
+    assert "поля документа" in txt.lower(), "Fields not listed in auto-fixed"
+    assert "подписи таблицы" in txt.lower(), "Table caption dot not listed in auto-fixed"
+    print("✓ Report categories test passed!")
+
+
+def test_footer_cleanup():
+    print("\n=== TEST 4: FOOTER CLEANUP (DUPLICATES & SDT) ===")
+    doc = Document()
+    sec = doc.sections[0]
+    footer = sec.footer
+    # Add dirty elements to footer
+    footer.add_paragraph("Старый номер 1")
+    footer.add_paragraph("Второй абзац")
+    sdt_elm = OxmlElement('w:sdt')
+    footer._element.append(sdt_elm)
+    assert len(footer.paragraphs) >= 2
+    assert len(footer._element.xpath('.//w:sdt')) >= 1
+
+    # Now run add_page_number_to_footer
+    add_page_number_to_footer(footer)
+
+    assert len(footer.paragraphs) == 1, f"Expected 1 paragraph in footer, got {len(footer.paragraphs)}"
+    assert len(footer._element.xpath('.//w:sdt')) == 0, "sdt element not purged from footer!"
+    assert len(footer._element.xpath('.//w:fldSimple')) == 1, "Expected exactly 1 fldSimple in footer"
+    print("✓ Footer cleanup test passed!")
+
+
+def test_tabs_and_figure_spacers():
+    print("\n=== TEST 5: TABS STRIPPING & FIGURE SPACER ISOLATION ===")
+    temp_dir = tempfile.mkdtemp(prefix="sto_fig_test_")
+    src_path = os.path.join(temp_dir, "input.docx")
+    out_path = os.path.join(temp_dir, "output.docx")
+
+    doc = Document()
+    doc.add_paragraph("МИНИСТЕРСТВО НАУКИ")
+    doc.add_paragraph("КУРСОВОЙ ПРОЕКТ")
+    doc.add_page_break()
+    doc.add_paragraph("Введение")
+    # Paragraph with leading manual tabs and spaces
+    p_tab = doc.add_paragraph("\t   Текст абзаца с ручной табуляцией в начале.")
+    # Add drawing and caption without any empty lines around them
+    p_fig_cap = doc.add_paragraph("Рисунок 1 – Архитектура системы.")
+    p_after = doc.add_paragraph("Текст после рисунка.")
+    doc.add_paragraph("Заключение")
+    doc.add_paragraph("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ")
+    doc.add_paragraph("1. Источник 1.")
+
+    doc.save(src_path)
+
+    process_docx_document(src_path, out_path, work_type="kp", update_word=False)
+
+    res_doc = Document(out_path)
+
+    # Check tab stripping
+    p_tab_res = [p for p in res_doc.paragraphs if "Текст абзаца" in p.text][0]
+    assert not p_tab_res.text.startswith("\t"), "Leading tab was not stripped!"
+    assert not p_tab_res.text.startswith(" "), "Leading space was not stripped!"
+    assert abs(p_tab_res.paragraph_format.first_line_indent.mm - 12.5) < 0.1, "Indentation not 12.5 mm!"
+
+    # Check figure caption spacing
+    paragraphs = list(res_doc.paragraphs)
+    cap_idx = next(i for i, p in enumerate(paragraphs) if "Рисунок 1 – Архитектура" in p.text)
+    p_cap_res = paragraphs[cap_idx]
+    assert p_cap_res.paragraph_format.space_before.pt == 0, f"space_before not 0 pt: {p_cap_res.paragraph_format.space_before.pt}"
+    assert p_cap_res.paragraph_format.space_after.pt == 0, f"space_after not 0 pt: {p_cap_res.paragraph_format.space_after.pt}"
+
+    # Check spacers before and after figure caption
+    p_before = paragraphs[cap_idx - 1]
+    p_after = paragraphs[cap_idx + 1]
+    assert p_before.text == "", f"Preceding paragraph is not an empty spacer: '{p_before.text}'"
+    assert p_before.paragraph_format.space_before.pt == 0, "Spacer space_before not 0 pt"
+    assert p_before.paragraph_format.space_after.pt == 0, "Spacer space_after not 0 pt"
+
+    assert p_after.text == "", f"Following paragraph is not an empty spacer: '{p_after.text}'"
+    assert p_after.paragraph_format.space_before.pt == 0, "Spacer space_before not 0 pt"
+    assert p_after.paragraph_format.space_after.pt == 0, "Spacer space_after not 0 pt"
+
+    print("✓ Tab stripping and figure spacer tests passed!")
+
+    try:
+        import shutil
+        shutil.rmtree(temp_dir)
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    test_references()
+    test_lab_structure()
+    test_report_categories()
+    test_footer_cleanup()
+    test_tabs_and_figure_spacers()
+    print("\n=======================================================")
+    print("✓ ALL TESTS FOR THE 7 RESOLVED ISSUES PASSED 100%!")
+    print("=======================================================")

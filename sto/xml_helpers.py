@@ -188,15 +188,32 @@ def enable_update_fields_on_open(doc):
 def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_FOOTER):
     """
     Добавляет динамический номер страницы (PAGE) в нижний колонтитул
-    строго шрифтом 12 pt с гарантией сохранения размера при пересчете полей Word.
+    строго шрифтом 12 pt с гарантией сохранения размера при пересчете полей Word
+    и полной очисткой от старых номеров, sdt-блоков и дублирующих абзацев.
     """
-    p = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
-    p.text = ""
+    f_elm = footer._element
 
-    # Удаляем любые пустые runs, созданные python-docx
-    for r in safe_xpath(p, './/w:r'):
-        p._p.remove(r)
+    # 1. Обеспечиваем наличие ровно одного абзаца w:p в колонтитуле
+    p_elms = f_elm.findall(qn('w:p'))
+    if p_elms:
+        p_elm = p_elms[0]
+    else:
+        p_elm = OxmlElement('w:p')
+        f_elm.append(p_elm)
 
+    # Удаляем из f_elm ВСЕ элементы, кроме первого p_elm (лишние w:p, w:sdt, w:tbl и т.д.)
+    for child in list(f_elm):
+        if child is not p_elm:
+            f_elm.remove(child)
+
+    # 2. Внутри p_elm сохраняем только w:pPr, удаляя ВСЕ остальные дочерние элементы
+    # (старые w:r, w:fldSimple, w:sdt, w:tab и т.д.)
+    pPr = p_elm.find(qn('w:pPr'))
+    for child in list(p_elm):
+        if child is not pPr:
+            p_elm.remove(child)
+
+    p = footer.paragraphs[0]
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.line_spacing = 1.0
     p.paragraph_format.space_before = Pt(0)
@@ -248,6 +265,56 @@ def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt
         f'</w:fldSimple>'
     )
     p._p.append(parse_xml(fld_xml))
+
+
+def strip_leading_tabs_and_spaces(paragraph):
+    """
+    Удаляет ручные табуляции (\t, <w:tab/>) и паразитные ведущие пробелы в начале абзаца,
+    предотвращая суммирование с абзацным отступом first_line_indent.
+    """
+    if paragraph is None:
+        return
+    p_elm = getattr(paragraph, '_p', getattr(paragraph, '_element', None))
+    if p_elm is None:
+        return
+
+    try:
+        # 1. Удаляем ведущие элементы <w:tab/> непосредственно в w:p
+        for child in list(p_elm):
+            if child.tag.endswith('pPr'):
+                continue
+            if child.tag.endswith('tab'):
+                p_elm.remove(child)
+            elif child.tag.endswith('r'):
+                # Внутри первого run удаляем <w:tab/> если они предшествуют тексту
+                for t_child in list(child):
+                    if t_child.tag.endswith('tab'):
+                        child.remove(t_child)
+                t_nodes = child.findall(qn('w:t'))
+                r_text = "".join(t.text or "" for t in t_nodes)
+                if not r_text.strip() and not child.findall(qn('w:drawing')) and not child.findall(qn('w:pict')):
+                    # Пустой run после удаления tab
+                    p_elm.remove(child)
+                    continue
+                else:
+                    for t in t_nodes:
+                        if t.text:
+                            t.text = t.text.lstrip('\t ')
+                    break
+            else:
+                break
+
+        # 2. Очищаем leading \t и пробелы в runs объекта docx
+        for r in paragraph.runs:
+            if not r.text:
+                continue
+            cleaned = r.text.lstrip('\t ')
+            if cleaned != r.text:
+                r.text = cleaned
+            if r.text.strip():
+                break
+    except Exception:
+        pass
 
 
 def suppress_hyphens(paragraph):
