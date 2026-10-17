@@ -26,8 +26,18 @@ def test_references():
     ref_tests = [
         ('fig', '3', 'Как видно на рисунках 2, 3, данные распределены...', 'VALID'),
         ('fig', '4', 'На рисунках 2–5 показаны графики.', 'VALID'),
+        ('fig', '2', 'Результаты представлены на рисунках 2 и 3', 'VALID'),
+        ('fig', '3', 'Результаты представлены на рисунках 2 и 3', 'VALID'),
+        ('tab', '1', 'в таблицах 1 и 2', 'VALID'),
+        ('tab', '2', 'в таблицах 1 и 2', 'VALID'),
         ('fig', '6', 'Данные подтверждаются формулой (рис. 6).', 'ABBREVIATION'),
+        ('fig', '3', 'Данные подтверждаются (рис. 2, 3).', 'ABBREVIATION'),
+        ('fig', '3', 'Данные подтверждаются (рис. 2 и 3).', 'ABBREVIATION'),
+        ('fig', '3', 'Данные подтверждаются (рис. 2–4).', 'ABBREVIATION'),
+        ('tab', '2', 'в (табл. 1 и 2)', 'ABBREVIATION'),
         ('fig', '4', 'График представлен на 4 рисунке.', 'INVERTED'),
+        ('fig', '2', 'на 2 и 3 рисунках', 'INVERTED'),
+        ('fig', '3', 'на 2 и 3 рисунках', 'INVERTED'),
         ('tab', '2', 'В табл. 2 приведены параметры.', 'ABBREVIATION'),
         ('tab', '3', 'В таблицах 1, 2, 3 приведены результаты.', 'VALID'),
         ('tab', '5', 'В таблицах 1–6 приведены данные.', 'VALID'),
@@ -89,6 +99,7 @@ def test_report_categories():
 
 def test_footer_cleanup():
     print("\n=== TEST 4: FOOTER CLEANUP (DUPLICATES & SDT) ===")
+    from sto.xml_helpers import clear_footer
     doc = Document()
     sec = doc.sections[0]
     footer = sec.footer
@@ -106,7 +117,17 @@ def test_footer_cleanup():
     assert len(footer.paragraphs) == 1, f"Expected 1 paragraph in footer, got {len(footer.paragraphs)}"
     assert len(footer._element.xpath('.//w:sdt')) == 0, "sdt element not purged from footer!"
     assert len(footer._element.xpath('.//w:fldSimple')) == 1, "Expected exactly 1 fldSimple in footer"
-    print("✓ Footer cleanup test passed!")
+
+    # Also test first_page_footer cleanup
+    first_footer = sec.first_page_footer
+    first_footer.add_paragraph("Номер 1 на титульнике")
+    sdt_first = OxmlElement('w:sdt')
+    first_footer._element.append(sdt_first)
+    clear_footer(first_footer)
+    assert len(first_footer.paragraphs) == 1, "Expected 1 paragraph in first_footer"
+    assert len(first_footer._element.xpath('.//w:sdt')) == 0, "sdt not purged from first_page_footer!"
+    assert first_footer.paragraphs[0].text == "", "first_page_footer paragraph not empty!"
+    print("✓ Footer cleanup test passed (both body footer and first_page_footer purged)!")
 
 
 def test_tabs_and_figure_spacers():
@@ -159,7 +180,13 @@ def test_tabs_and_figure_spacers():
     assert p_after.paragraph_format.space_before.pt == 0, "Spacer space_before not 0 pt"
     assert p_after.paragraph_format.space_after.pt == 0, "Spacer space_after not 0 pt"
 
-    print("✓ Tab stripping and figure spacer tests passed!")
+    # Check 14 pt font size (sz = 28) on spacers
+    sz_before = p_before._p.xpath('.//w:pPr/w:rPr/w:sz/@w:val')
+    sz_after = p_after._p.xpath('.//w:pPr/w:rPr/w:sz/@w:val')
+    assert '28' in sz_before, f"Preceding spacer does not have 14 pt font size (expected '28', got {sz_before})"
+    assert '28' in sz_after, f"Following spacer does not have 14 pt font size (expected '28', got {sz_after})"
+
+    print("✓ Tab stripping and figure spacer tests passed (including 14 pt font size)!")
 
     try:
         import shutil

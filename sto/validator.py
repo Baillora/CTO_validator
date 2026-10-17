@@ -120,51 +120,64 @@ class NormocontrolReport:
             f.write(self.generate_report_text() + "\n")
 
 
+def check_number_in_tokens(num: str, text_seg: str) -> bool:
+    """Проверяет, входит ли номер (например '3' или 'А.1') в перечисление/диапазон."""
+    # Разбиваем по запятым, точке с запятой и союзу 'и'
+    parts = [p.strip() for p in re.split(r'[,;]|\bи\b', text_seg, flags=re.IGNORECASE)]
+    for part in parts:
+        if not part:
+            continue
+        # Проверяем диапазон N–M или N-M
+        m_rng = re.match(r'^(\d+)\s*[-–—]\s*(\d+)$', part)
+        if m_rng:
+            try:
+                s, e = int(m_rng.group(1)), int(m_rng.group(2))
+                if num.isdigit() and s <= int(num) <= e:
+                    return True
+            except ValueError:
+                pass
+        # Одиночный токен
+        tok = part.split()[0].rstrip('.,;()[]') if part.split() else ''
+        if tok == num or part.rstrip('.,;()[]') == num:
+            return True
+    return False
+
+
 def check_reference_in_text(item_type: str, num: str, text: str) -> Tuple[str, Optional[str]]:
     """
     Проверяет наличие ссылки на рисунок/таблицу в тексте по п. 7.6.7, 7.7.7 СТО.
     Возвращает (статус, найденный_фрагмент):
-    - ('VALID', None): ссылка оформлена по стандарту (в т.ч. в перечислениях или диапазонах)
-    - ('ABBREVIATION', match): найдено сокращение 'рис. N' или 'табл. N'
-    - ('INVERTED', match): найдена инверсия 'N рисунке' или 'N таблице'
+    - ('VALID', None): ссылка оформлена по стандарту (в т.ч. в перечислениях или диапазонах с союзом 'и')
+    - ('ABBREVIATION', match): найдено сокращение 'рис. N' или 'табл. N' (включая перечисления)
+    - ('INVERTED', match): найдена инверсия 'N рисунке' или 'N таблице' (включая перечисления)
     - ('NOT_FOUND', None): ссылка не найдена вообще
     """
     word = 'рисунк' if item_type == 'fig' else 'таблиц'
     abbr = 'рис' if item_type == 'fig' else 'табл'
+    num_pat = r'(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)'
+    sep_pat = r'(?:\s*[,;]\s*|\s+и\s+|\s*[-–—]\s*)'
 
-    # 1. Прямая каноническая ссылка: 'рисунке 3', 'рисунком 3', 'таблице 3', 'рисунке А.1'
-    if re.search(rf'\b{word}[а-я]*\s+{re.escape(num)}\b', text, re.I):
-        return 'VALID', None
+    # 1. Прямой канонический поиск и списки/диапазоны с союзом 'и':
+    # 'на рисунке 3', 'на рисунках 2, 3', 'на рисунках 2 и 3', 'в таблицах 1-3'
+    list_pat = rf'\b{word}[а-я]*\s+({num_pat}(?:{sep_pat}{num_pat})*)\b'
+    for m in re.finditer(list_pat, text, re.I):
+        if check_number_in_tokens(num, m.group(1)):
+            return 'VALID', None
 
-    # 2. Списки и диапазоны: 'рисунках 1, 2, 3' или 'рисунке 2,3' или 'рисунках 2-4'
-    pattern_list = rf'\b{word}[а-я]*\s+([0-9\s,–—\.-]+?)(?=[^\d\s,–—\.-]|$)'
-    for m in re.finditer(pattern_list, text, re.I):
-        seg = m.group(1).strip()
-        parts = [p.strip() for p in re.split(r'[,;]', seg)]
-        for part in parts:
-            if not part:
-                continue
-            m_rng = re.match(r'^(\d+)\s*[-–—]\s*(\d+)$', part)
-            if m_rng:
-                try:
-                    s, e = int(m_rng.group(1)), int(m_rng.group(2))
-                    if num.isdigit() and s <= int(num) <= e:
-                        return 'VALID', None
-                except ValueError:
-                    pass
-            first_tok = part.split()[0].rstrip('.,;')
-            if part == num or first_tok == num:
-                return 'VALID', None
+    # 2. Сокращения (включая списки и диапазоны):
+    # 'рис. 3', '(рис. 3)', '(рис. 2, 3)', '(рис. 2 и 3)', 'табл. 1 и 2', '(рис. 2–4)'
+    abbr_pat = rf'\(?\b{abbr}(?:\.\s*|\s+)({num_pat}(?:{sep_pat}{num_pat})*)\)?'
+    for m in re.finditer(abbr_pat, text, re.I):
+        if check_number_in_tokens(num, m.group(1)):
+            return 'ABBREVIATION', m.group(0)
 
-    # 3. Сокращение: 'рис. 3' или '(рис. 3)' или 'табл. 1'
-    m_abbr = re.search(rf'\(?\b{abbr}\.?\s*{re.escape(num)}\b\)?', text, re.I)
-    if m_abbr:
-        return 'ABBREVIATION', m_abbr.group(0)
-
-    # 4. Инверсия: '3 рисунке', '1 таблице'
-    m_inv = re.search(rf'\b({re.escape(num)}\s+{word}[а-я]*)\b', text, re.I)
-    if m_inv:
-        return 'INVERTED', m_inv.group(1)
+    # 3. Инверсия (номер перед словом, включая перечисления):
+    # '4 рисунке', '2 и 3 рисунках', 'во 2 таблице'
+    inv_pat = rf'\b({num_pat}(?:{sep_pat}{num_pat})*\s+{word}[а-я]*)\b'
+    for m in re.finditer(inv_pat, text, re.I):
+        num_part = re.sub(rf'\s+{word}[а-я]*$', '', m.group(1), flags=re.I).strip()
+        if check_number_in_tokens(num, num_part):
+            return 'INVERTED', m.group(1)
 
     return 'NOT_FOUND', None
 

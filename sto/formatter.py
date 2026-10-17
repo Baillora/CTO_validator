@@ -20,6 +20,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.style import WD_STYLE_TYPE
 from docx.shared import Mm, Pt, RGBColor
 from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
 try:
@@ -27,6 +28,7 @@ try:
     from .xml_helpers import (
         set_run_fonts,
         add_page_number_to_footer,
+        clear_footer,
         suppress_hyphens,
         add_right_tab_stop,
         set_table_borders_and_styling,
@@ -49,6 +51,7 @@ except ImportError:
     from sto.xml_helpers import (
         set_run_fonts,
         add_page_number_to_footer,
+        clear_footer,
         suppress_hyphens,
         add_right_tab_stop,
         set_table_borders_and_styling,
@@ -217,10 +220,8 @@ def setup_page_geometry_and_footers(doc: Document):
         # Обычный колонтитул (со 2-й страницы) - строго 12 pt Liberation Serif
         add_page_number_to_footer(section.footer, cfg.PRIMARY_FONT, cfg.FONT_SIZE_FOOTER)
 
-        # Колонтитул первой страницы чист
-        first_footer = section.first_page_footer
-        if first_footer.paragraphs:
-            first_footer.paragraphs[0].text = ""
+        # Колонтитул первой страницы чист (СТО п. 7.2.2: глубокая очистка от <w:sdt>, полей и текста)
+        clear_footer(section.first_page_footer)
 
 
 def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_bold: bool = False):
@@ -307,9 +308,9 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
             pass
 
 
-def create_empty_spacer(p, position: str = 'after'):
+def create_empty_spacer(p, position: str = 'after', doc: Document = None):
     """
-    Создает и настраивает пустой абзац-разделитель (0/0 pt, 1.0 интервал, 0 отступ)
+    Создает и настраивает пустой абзац-разделитель (0/0 pt, 1.0 интервал, 0 отступ, стиль Normal / 14 pt)
     до или после целевого абзаца по стандарту СТО 7.5.04–2019.
     """
     if position == 'before':
@@ -319,10 +320,30 @@ def create_empty_spacer(p, position: str = 'after'):
         p._p.addnext(new_elm)
         spacer = Paragraph(new_elm, p._parent)
 
+    if doc is not None:
+        try:
+            spacer.style = get_or_create_style(doc, 'Normal')
+        except Exception:
+            pass
+
     spacer.paragraph_format.space_before = Pt(0)
     spacer.paragraph_format.space_after = Pt(0)
     spacer.paragraph_format.line_spacing = 1.0
     spacer.paragraph_format.first_line_indent = Mm(0)
+
+    # Принудительно выставляем кегль 14 пт (28 half-points) в rPr абзаца,
+    # чтобы пустая строка гарантированно имела высоту 14 пт вне зависимости от контекста
+    pPr = spacer._p.get_or_add_pPr()
+    rPr = pPr.find(qn('w:rPr'))
+    if rPr is None:
+        rPr = OxmlElement('w:rPr')
+        pPr.append(rPr)
+    sz = rPr.find(qn('w:sz'))
+    if sz is None:
+        sz = OxmlElement('w:sz')
+        rPr.append(sz)
+    sz.set(qn('w:val'), '28')
+
     return spacer
 
 
@@ -413,6 +434,10 @@ def format_paragraphs(doc: Document, classified_items: list):
             if p_type == ParagraphType.EMPTY and zone != DocumentZone.TITLE_ASSIGNMENT:
                 if idx in preserved_empty_spacers:
                     # Сохраняем одиночный пустой абзац как разделитель для рисунка (п. 7.7 СТО)
+                    try:
+                        p.style = get_or_create_style(doc, 'Normal')
+                    except Exception:
+                        pass
                     p.text = ""
                     for r in p.runs:
                         r.text = ""
@@ -420,6 +445,18 @@ def format_paragraphs(doc: Document, classified_items: list):
                     p.paragraph_format.space_after = Pt(0)
                     p.paragraph_format.line_spacing = 1.0
                     p.paragraph_format.first_line_indent = Mm(0)
+
+                    # Принудительно выставляем кегль 14 пт (28 half-points) в rPr абзаца
+                    pPr = p._p.get_or_add_pPr()
+                    rPr = pPr.find(qn('w:rPr'))
+                    if rPr is None:
+                        rPr = OxmlElement('w:rPr')
+                        pPr.append(rPr)
+                    sz = rPr.find(qn('w:sz'))
+                    if sz is None:
+                        sz = OxmlElement('w:sz')
+                        rPr.append(sz)
+                    sz.set(qn('w:val'), '28')
                     continue
 
                 is_list_p = bool(safe_xpath(p, './/w:numPr'))
@@ -452,7 +489,7 @@ def format_paragraphs(doc: Document, classified_items: list):
             # Рисунок с подписью в одном абзаце (Shift+Enter)
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
                 if idx in insert_empty_before:
-                    create_empty_spacer(p, 'before')
+                    create_empty_spacer(p, 'before', doc)
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -470,13 +507,13 @@ def format_paragraphs(doc: Document, classified_items: list):
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False)
 
                 if idx in insert_empty_after:
-                    create_empty_spacer(p, 'after')
+                    create_empty_spacer(p, 'after', doc)
                 continue
 
             # Рисунки (абзацы только с изображением)
             if has_drawing(p):
                 if idx in insert_empty_before:
-                    create_empty_spacer(p, 'before')
+                    create_empty_spacer(p, 'before', doc)
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -486,7 +523,7 @@ def format_paragraphs(doc: Document, classified_items: list):
                 p.paragraph_format.keep_with_next = True
 
                 if idx in insert_empty_after:
-                    create_empty_spacer(p, 'after')
+                    create_empty_spacer(p, 'after', doc)
                 continue
 
             # ЛИСТИНГИ КОДА (п. 2.1: 10 пт Consolas, 0 отступ)
@@ -624,7 +661,7 @@ def format_paragraphs(doc: Document, classified_items: list):
             # ПОДПИСЬ РИСУНКА (п. 7.7.3: по центру, 12 пт, без точки, не жирный, 0/0 pt)
             if p_type == ParagraphType.FIGURE_CAPTION:
                 if idx in insert_empty_before:
-                    create_empty_spacer(p, 'before')
+                    create_empty_spacer(p, 'before', doc)
 
                 number = meta.get('number', '1')
                 title = meta.get('title', '').strip().rstrip('.')
@@ -640,7 +677,7 @@ def format_paragraphs(doc: Document, classified_items: list):
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False)
 
                 if idx in insert_empty_after:
-                    create_empty_spacer(p, 'after')
+                    create_empty_spacer(p, 'after', doc)
                 continue
 
             # ФОРМУЛА (п. 7.5.1, 7.5.2)

@@ -185,12 +185,13 @@ def enable_update_fields_on_open(doc):
         pass
 
 
-def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_FOOTER):
+def clear_footer(footer):
     """
-    Добавляет динамический номер страницы (PAGE) в нижний колонтитул
-    строго шрифтом 12 pt с гарантией сохранения размера при пересчете полей Word
-    и полной очисткой от старых номеров, sdt-блоков и дублирующих абзацев.
+    Полностью очищает колонтитул от старых номеров, блоков <w:sdt>, лишних абзацев и таблиц,
+    оставляя ровно один пустой абзац w:p с его свойствами w:pPr.
     """
+    if footer is None or getattr(footer, '_element', None) is None:
+        return
     f_elm = footer._element
 
     # 1. Обеспечиваем наличие ровно одного абзаца w:p в колонтитуле
@@ -207,18 +208,28 @@ def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt
             f_elm.remove(child)
 
     # 2. Внутри p_elm сохраняем только w:pPr, удаляя ВСЕ остальные дочерние элементы
-    # (старые w:r, w:fldSimple, w:sdt, w:tab и т.д.)
     pPr = p_elm.find(qn('w:pPr'))
     for child in list(p_elm):
         if child is not pPr:
             p_elm.remove(child)
 
     p = footer.paragraphs[0]
+    p.text = ""
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.line_spacing = 1.0
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(0)
     p.paragraph_format.first_line_indent = Mm(0)
+
+
+def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_FOOTER):
+    """
+    Добавляет динамический номер страницы (PAGE) в нижний колонтитул
+    строго шрифтом 12 pt с гарантией сохранения размера при пересчете полей Word
+    и полной очисткой от старых номеров, sdt-блоков и дублирующих абзацев.
+    """
+    clear_footer(footer)
+    p = footer.paragraphs[0]
 
     half_points = str(int(size_pt * 2))  # 12.0 pt -> 24 half-points
 
