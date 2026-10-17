@@ -282,6 +282,7 @@ def strip_leading_tabs_and_spaces(paragraph):
     """
     Удаляет ручные табуляции (\t, <w:tab/>) и паразитные ведущие пробелы в начале абзаца,
     предотвращая суммирование с абзацным отступом first_line_indent.
+    Защищает формулы OMML (m:oMath) и не удаляет разделительный табулятор номера формулы.
     """
     if paragraph is None:
         return
@@ -290,6 +291,16 @@ def strip_leading_tabs_and_spaces(paragraph):
         return
 
     try:
+        # Проверяем, не начинается ли абзац с математического блока (OMML)
+        first_content = None
+        for child in p_elm:
+            if not child.tag.endswith('pPr'):
+                first_content = child
+                break
+
+        if first_content is not None and ('oMath' in first_content.tag):
+            return
+
         # 1. Удаляем ведущие элементы <w:tab/> непосредственно в w:p
         for child in list(p_elm):
             if child.tag.endswith('pPr'):
@@ -319,6 +330,10 @@ def strip_leading_tabs_and_spaces(paragraph):
         for r in paragraph.runs:
             if not r.text:
                 continue
+            # Защита: если run следует за блоком формулы oMath, не трогаем табулятор
+            prev = r._r.getprevious()
+            if prev is not None and ('oMath' in prev.tag or 'oMathPara' in prev.tag):
+                break
             cleaned = r.text.lstrip('\t ')
             if cleaned != r.text:
                 r.text = cleaned

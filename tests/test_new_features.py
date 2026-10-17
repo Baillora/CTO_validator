@@ -42,6 +42,13 @@ def test_references():
         ('tab', '3', 'В таблицах 1, 2, 3 приведены результаты.', 'VALID'),
         ('tab', '5', 'В таблицах 1–6 приведены данные.', 'VALID'),
         ('tab', '2', 'Во 2 таблице приведены данные.', 'INVERTED'),
+        ('fig', '2', 'На рисунке 2,3 строка с максимальной энтропией...', 'VALID'),
+        ('fig', '3', 'На рисунке 2,3 строка с максимальной энтропией...', 'NOT_FOUND'),
+        ('fig', '3', 'На рисунках 2, 3 представлены графики', 'VALID'),
+        ('fig', '3', 'На рисунке 2 и 3 представлены графики', 'VALID'),
+        ('tab', '2', 'В таблице 2,3 строка с данными...', 'VALID'),
+        ('tab', '3', 'В таблице 2,3 строка с данными...', 'NOT_FOUND'),
+        ('tab', '3', 'В таблицах 2, 3 представлены данные', 'VALID'),
     ]
     for item_type, num, txt, expected_status in ref_tests:
         status, match_text = check_reference_in_text(item_type, num, txt)
@@ -195,12 +202,38 @@ def test_tabs_and_figure_spacers():
         pass
 
 
+def test_formula_tab_protection():
+    print("\n=== TEST 6: FORMULA TAB AND OMML PROTECTION ===")
+    from docx.oxml import parse_xml
+    doc = Document()
+    p = doc.add_paragraph()
+    # Add an OMML formula element into the paragraph
+    m_math = parse_xml(r'<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>E = mc^2</m:t></m:r></m:oMath>')
+    p._p.append(m_math)
+    r = p.add_run("\t(1.1)")
+
+    # Call strip_leading_tabs_and_spaces
+    strip_leading_tabs_and_spaces(p)
+
+    # Verify that the tab delimiter was not stripped
+    assert p.runs[0].text == "\t(1.1)", f"Formula number tab was erroneously stripped! Got: {repr(p.runs[0].text)}"
+
+    # Also test regular text paragraph to confirm tab IS stripped there
+    p_reg = doc.add_paragraph()
+    p_reg.add_run("\t\tОбычный текст с табуляциями")
+    strip_leading_tabs_and_spaces(p_reg)
+    assert p_reg.runs[0].text == "Обычный текст с табуляциями", f"Regular tab was not stripped! Got: {repr(p_reg.runs[0].text)}"
+
+    print("✓ Formula tab protection and regular tab stripping verified!")
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
     test_report_categories()
     test_footer_cleanup()
     test_tabs_and_figure_spacers()
+    test_formula_tab_protection()
     print("\n=======================================================")
-    print("✓ ALL TESTS FOR THE 7 RESOLVED ISSUES PASSED 100%!")
+    print("✓ ALL TESTS FOR THE RESOLVED ISSUES PASSED 100%!")
     print("=======================================================")

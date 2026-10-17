@@ -483,7 +483,7 @@ def format_paragraphs(doc: Document, classified_items: list):
                 continue
 
             # Удаление паразитных начальных табуляций (\t, <w:tab/>) и ведущих пробелов во всех абзацах основного текста
-            if p_type != ParagraphType.CODE_BLOCK:
+            if p_type not in (ParagraphType.CODE_BLOCK, ParagraphType.FORMULA):
                 strip_leading_tabs_and_spaces(p)
 
             # Рисунок с подписью в одном абзаце (Shift+Enter)

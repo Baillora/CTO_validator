@@ -152,30 +152,43 @@ def check_reference_in_text(item_type: str, num: str, text: str) -> Tuple[str, O
     - ('INVERTED', match): найдена инверсия 'N рисунке' или 'N таблице' (включая перечисления)
     - ('NOT_FOUND', None): ссылка не найдена вообще
     """
-    word = 'рисунк' if item_type == 'fig' else 'таблиц'
-    abbr = 'рис' if item_type == 'fig' else 'табл'
     num_pat = r'(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)'
-    sep_pat = r'(?:\s*[,;]\s*|\s+и\s+|\s*[-–—]\s*)'
+    sep_all = r'(?:\s*[,;]\s*|\s+и\s+|\s*[-–—]\s*)'
+    sep_singular = r'(?:\s+и\s+|\s*[-–—]\s*)'
 
-    # 1. Прямой канонический поиск и списки/диапазоны с союзом 'и':
-    # 'на рисунке 3', 'на рисунках 2, 3', 'на рисунках 2 и 3', 'в таблицах 1-3'
-    list_pat = rf'\b{word}[а-я]*\s+({num_pat}(?:{sep_pat}{num_pat})*)\b'
-    for m in re.finditer(list_pat, text, re.I):
+    if item_type == 'fig':
+        plural_word = r'рисунк(?:ах|ами|ам|ов|и)'
+        any_word = r'рисунк[а-я]*'
+        abbr = 'рис'
+    else:
+        plural_word = r'таблиц(?:ах|ами|ам|ы|)'
+        any_word = r'таблиц[а-я]*'
+        abbr = 'табл'
+
+    # 1. Множественное число слова (рисунках, таблицах...): разрешены запятые, союз 'и', тире
+    pat_plural = rf'\b{plural_word}\s+({num_pat}(?:{sep_all}{num_pat})*)\b'
+    for m in re.finditer(pat_plural, text, re.I):
         if check_number_in_tokens(num, m.group(1)):
             return 'VALID', None
 
-    # 2. Сокращения (включая списки и диапазоны):
-    # 'рис. 3', '(рис. 3)', '(рис. 2, 3)', '(рис. 2 и 3)', 'табл. 1 и 2', '(рис. 2–4)'
-    abbr_pat = rf'\(?\b{abbr}(?:\.\s*|\s+)({num_pat}(?:{sep_pat}{num_pat})*)\)?'
+    # 2. Единственное число слова (рисунке, таблице...):
+    # разрешен одиночный номер, союз 'и' (на рисунке 2 и 3) или диапазон (на рисунке 2-4),
+    # но НЕ запятая (на рисунке 2,3 строка -> относится только к 2)!
+    pat_singular = rf'\b{any_word}\s+({num_pat}(?:{sep_singular}{num_pat})*)\b'
+    for m in re.finditer(pat_singular, text, re.I):
+        if check_number_in_tokens(num, m.group(1)):
+            return 'VALID', None
+
+    # 3. Сокращения (включая перечисления через запятую, 'и', тире): (рис. 2, 3), (табл. 1 и 2)
+    abbr_pat = rf'\(?\b{abbr}(?:\.\s*|\s+)({num_pat}(?:{sep_all}{num_pat})*)\)?'
     for m in re.finditer(abbr_pat, text, re.I):
         if check_number_in_tokens(num, m.group(1)):
             return 'ABBREVIATION', m.group(0)
 
-    # 3. Инверсия (номер перед словом, включая перечисления):
-    # '4 рисунке', '2 и 3 рисунках', 'во 2 таблице'
-    inv_pat = rf'\b({num_pat}(?:{sep_pat}{num_pat})*\s+{word}[а-я]*)\b'
+    # 4. Инверсия (номер перед словом): '4 рисунке', '2 и 3 рисунках', 'во 2 таблице'
+    inv_pat = rf'\b({num_pat}(?:{sep_all}{num_pat})*\s+{any_word})\b'
     for m in re.finditer(inv_pat, text, re.I):
-        num_part = re.sub(rf'\s+{word}[а-я]*$', '', m.group(1), flags=re.I).strip()
+        num_part = re.sub(rf'\s+{any_word}$', '', m.group(1), flags=re.I).strip()
         if check_number_in_tokens(num, num_part):
             return 'INVERTED', m.group(1)
 
