@@ -161,7 +161,7 @@ def check_reference_in_text(item_type: str, num: str, text: str) -> Tuple[str, O
         any_word = r'рисунк[а-я]*'
         abbr = 'рис'
     else:
-        plural_word = r'таблиц(?:ах|ами|ам|ы|)'
+        plural_word = r'таблиц(?:ах|ами|ам)?'
         any_word = r'таблиц[а-я]*'
         abbr = 'табл'
 
