@@ -82,9 +82,9 @@ class NormocontrolReport:
         lines.append("-" * 70)
 
         if not self.errors and not self.warnings and not self.auto_fixed:
-            lines.append("[OK] Замечаний нормоконтроля не обнаружено. Оформление полностью соответствует требованиям СТО 7.5.04–2019!")
+            lines.append("[OK] Замечаний нормоконтроля не обнаружено. Основные требования СТО 7.5.04–2019 к оформлению соблюдены.")
         elif not self.errors and not self.warnings:
-            lines.append("[OK] Оформление приведено в соответствие со стандартом СТО 7.5.04–2019 (ручных доработок не требуется).")
+            lines.append("[OK] Основные требования СТО 7.5.04–2019 соблюдены (ручных замечаний нормоконтроля не обнаружено).")
             if self.auto_fixed:
                 lines.append(f"\nАвтоматически исправлено скриптом ({len(self.auto_fixed)}):")
                 for fix in self.auto_fixed:
@@ -201,6 +201,58 @@ def check_reference_in_text(item_type: str, num: str, text: str) -> Tuple[str, O
             return 'INVERTED', m.group(1)
 
     return 'NOT_FOUND', None
+
+
+def extract_citation_sources(text: str) -> set:
+    """
+    Извлекает номера цитируемых источников из квадратных скобок в тексте (СТО п. 7.8.2).
+    Корректно обрабатывает:
+    - Простые ссылки: [1], [1, 2], [1-3], [1–3]
+    - Ссылки через точку с запятой: [1; 2; 3], [1-3; 7]
+    - Ссылки со страницами: [1, с. 47], [1, с. 47–50], [2; 3, с. 40-46]
+    - Ссылки с томами и выпусками: [1, Т. 2, с. 15]
+    """
+    sources = set()
+    for m in re.finditer(r'\[([^\[\]\n]{1,100})\]', text):
+        inside = m.group(1).strip()
+        # Ссылка на литературу должна начинаться с номера источника
+        if not re.match(r'^\d', inside):
+            continue
+        # Разделяем части по точке с запятой
+        chunks = re.split(r';', inside)
+        for chunk in chunks:
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            # Удаляем уточнения страниц/томов (например: ", с. 47", ", с. 40-46", ", Т. 2", ", p. 12")
+            cleaned = re.sub(
+                r',?\s*\b(?:[СсCc]\.|[Сс]тр\.|[Pp]\.|[Pp][Pp]\.|[Тт]\.|[Вв]ып\.|[Чч]\.)\s*[\d\s–—-]+',
+                '',
+                chunk
+            ).strip()
+            # Теперь разбираем номера источников и диапазоны через запятую
+            for part in re.split(r'[,]', cleaned):
+                part = part.strip()
+                if not part:
+                    continue
+                m_rng = re.match(r'^(\d+)\s*[-–—]\s*(\d+)$', part)
+                if m_rng:
+                    try:
+                        s, e = int(m_rng.group(1)), int(m_rng.group(2))
+                        if 1 <= s <= e and e - s <= 200:
+                            sources.update(range(s, e + 1))
+                    except ValueError:
+                        pass
+                else:
+                    m_single = re.match(r'^(\d+)$', part)
+                    if m_single:
+                        try:
+                            val = int(m_single.group(1))
+                            if val >= 1:
+                                sources.add(val)
+                        except ValueError:
+                            pass
+    return sources
 
 
 def validate_document(doc, classified_items: list, work_type: Optional[str] = None) -> NormocontrolReport:
@@ -325,28 +377,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         f"(гомоглиф: смесь кириллицы и латиницы, возможная попытка обхода антиплагиата)"
                     )
 
-            # Сбор ссылок на источники в квадратных скобках вида [1], [1, 2], [1-3] (СТО п. 7.8.2)
-            for m_cite in re.finditer(r'\[\s*([\d\s,–—-]+)\s*\]', text):
-                cite_str = m_cite.group(1)
-                for part in re.split(r'[,;]', cite_str):
-                    part = part.strip()
-                    if not part:
-                        continue
-                    m_rng = re.match(r'^(\d+)\s*[-–—]\s*(\d+)$', part)
-                    if m_rng:
-                        try:
-                            s, e = int(m_rng.group(1)), int(m_rng.group(2))
-                            if s <= e and e - s <= 200:
-                                cited_sources.update(range(s, e + 1))
-                        except ValueError:
-                            pass
-                    else:
-                        m_single = re.match(r'^(\d+)$', part)
-                        if m_single:
-                            try:
-                                cited_sources.add(int(m_single.group(1)))
-                            except ValueError:
-                                pass
+            # Сбор ссылок на источники в квадратных скобках вида [1], [1, 2], [1-3], [1, с. 47], [2; 3, с. 40-46] (СТО п. 7.8.2)
+            cited_sources.update(extract_citation_sources(text))
 
         # 2. Проверка заголовков и подписей на запрещенные сокращения и точки в конце
         if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):

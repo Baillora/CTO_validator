@@ -306,6 +306,121 @@ def test_audit_fixes():
     print("✓ Audit edge cases verified: structural titles, formulas, sectPr, typography, citations, captions!")
 
 
+def test_regressions_and_fixes():
+    print("\n=== TEST 8: REGRESSIONS & FIXES VERIFICATION ===")
+    from sto.validator import extract_citation_sources
+    from sto.config import RE_APPENDIX
+    from sto.xml_helpers import (
+        strip_leading_tabs_and_spaces,
+        set_paragraph_text_preserve_bookmarks,
+        safe_xpath
+    )
+    from sto.typography import apply_latin_italics
+    from sto.formatter import format_paragraphs, replace_title_page
+    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Mm, Pt
+
+    # 1. Ссылки в квадратных скобках: [1, с. 47], [2; 3, с. 40-46], [1, Т. 2, с. 15]
+    c1 = extract_citation_sources("По данным [1, с. 47], метод сходится.")
+    assert c1 == {1}, f"Failed [1, с. 47]: got {c1}"
+
+    c2 = extract_citation_sources("В работах [2; 3, с. 40-46] представлены результаты.")
+    assert c2 == {2, 3}, f"Failed [2; 3, с. 40-46]: got {c2}"
+
+    c3 = extract_citation_sources("Подробнее см. [1, Т. 2, с. 15; 4, с. 12] и [5-7].")
+    assert c3 == {1, 4, 5, 6, 7}, f"Failed multi-source citations: got {c3}"
+
+    c4 = extract_citation_sources("Источники [1, 2, с. 15].")
+    assert c4 == {1, 2}, f"Failed [1, 2, с. 15]: got {c4}"
+
+    # 2. Строгий RE_APPENDIX
+    assert RE_APPENDIX.match("ПРИЛОЖЕНИЕ А"), "RE_APPENDIX failed on 'ПРИЛОЖЕНИЕ А'"
+    assert RE_APPENDIX.match("Приложение Б"), "RE_APPENDIX failed on 'Приложение Б'"
+    assert RE_APPENDIX.match("ПРИЛОЖЕНИЕ А (обязательное)"), "RE_APPENDIX failed on status"
+    assert RE_APPENDIX.match("ПРИЛОЖЕНИЕ А – Анкета опроса"), "RE_APPENDIX failed on title"
+    assert not RE_APPENDIX.match("Приложение А содержит анкету"), "RE_APPENDIX false positive on ordinary sentence!"
+    assert not RE_APPENDIX.match("Приложение в тексте упоминается"), "RE_APPENDIX false positive on ordinary sentence!"
+    assert not RE_APPENDIX.match("Приложение к приказу"), "RE_APPENDIX false positive on 'Приложение к приказу'!"
+
+    # 3. Сохранение закладок через set_paragraph_text_preserve_bookmarks
+    doc_bm = Document()
+    p_bm = doc_bm.add_paragraph()
+    bm_start = OxmlElement('w:bookmarkStart')
+    bm_start.set(qn('w:id'), '1')
+    bm_start.set(qn('w:name'), '_HeadingBookmark')
+    p_bm._p.append(bm_start)
+    run_bm = p_bm.add_run("Старый заголовок")
+    bm_end = OxmlElement('w:bookmarkEnd')
+    bm_end.set(qn('w:id'), '1')
+    p_bm._p.append(bm_end)
+
+    set_paragraph_text_preserve_bookmarks(p_bm, "НОВЫЙ ЗАГОЛОВОК")
+    assert p_bm.text == "НОВЫЙ ЗАГОЛОВОК", f"Text update failed: {p_bm.text}"
+    assert safe_xpath(p_bm, './/w:bookmarkStart[@w:name="_HeadingBookmark"]'), "BookmarkStart destroyed!"
+    assert safe_xpath(p_bm, './/w:bookmarkEnd[@w:id="1"]'), "BookmarkEnd destroyed!"
+
+    # 4. apply_latin_italics с сохранением подчеркивания и закладок
+    doc_lat = Document()
+    p_lat = doc_lat.add_paragraph()
+    p_lat._p.append(bm_start)
+    r_lat = p_lat.add_run("Коэффициент k_п равен 1.5")
+    r_lat.underline = True
+    apply_latin_italics(p_lat)
+    assert safe_xpath(p_lat, './/w:bookmarkStart'), "Bookmark destroyed in apply_latin_italics!"
+    # Проверяем, что курсив применен к k_п, а подчеркивание сохранено
+    u_elms = safe_xpath(p_lat, './/w:u')
+    assert len(u_elms) > 0, "Underline w:u was lost in apply_latin_italics!"
+    i_elms = safe_xpath(p_lat, './/w:i')
+    assert len(i_elms) > 0, "Italics w:i was not applied to k_п!"
+
+    # 5. strip_leading_tabs_and_spaces сохраняет внутренние \t и поля TOC/REF
+    doc_tab = Document()
+    p_tab = doc_tab.add_paragraph("\t\tАвтор:\tИванов И.И.")
+    strip_leading_tabs_and_spaces(p_tab)
+    assert p_tab.text == "Автор:\tИванов И.И.", f"Internal tab was stripped! Got: {p_tab.text!r}"
+
+    # Абзац с полем TOC / fldChar не должен модифицироваться
+    p_fld = doc_tab.add_paragraph()
+    r_fld = p_fld.add_run()
+    fld_char = OxmlElement('w:fldChar')
+    fld_char.set(qn('w:fldCharType'), 'begin')
+    r_fld._r.append(fld_char)
+    strip_leading_tabs_and_spaces(p_fld)
+    assert safe_xpath(p_fld, './/w:fldChar'), "fldChar was destroyed by strip_leading_tabs_and_spaces!"
+
+    # 6. Защита отступов списков (прямых numPr и стилевых)
+    doc_list = Document()
+    doc_list.add_paragraph("ВВЕДЕНИЕ")
+    p_list_item = doc_list.add_paragraph("Пункт маркированного списка")
+    p_list_item.style = 'List Bullet'
+    # Не задаем first_line_indent руками
+    classified = analyze_document_zones(doc_list)
+    format_paragraphs(doc_list, classified)
+    # first_line_indent не должен стать 12.5 мм
+    assert p_list_item.paragraph_format.first_line_indent != Mm(12.5), (
+        f"List Bullet got first_line_indent 12.5 mm! Value: {p_list_item.paragraph_format.first_line_indent}"
+    )
+
+    # 7. replace_title_page с титулом НИР и автором
+    doc_nir = Document()
+    doc_nir.add_paragraph("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РФ")
+    doc_nir.add_paragraph("УТВЕРЖДАЮ")
+    doc_nir.add_paragraph("Директор института")
+    doc_nir.add_paragraph("ОТЧЕТ О НАУЧНО-ИССЛЕДОВАТЕЛЬСКОЙ РАБОТЕ")
+    doc_nir.add_paragraph("Красноярск 2024")
+    p_pref = doc_nir.add_paragraph("Предисловие автора к отчету")
+    doc_nir.add_paragraph("ВВЕДЕНИЕ")
+
+    replace_title_page(doc_nir, 'nir')
+    # Проверяем, что «Предисловие автора к отчету» не было удалено
+    all_text = " ".join(p.text for p in doc_nir.paragraphs)
+    assert "Предисловие автора к отчету" in all_text, "Author preface was blindly deleted during replace_title_page!"
+
+    print("✓ All regression tests passed successfully!")
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
@@ -314,6 +429,7 @@ if __name__ == "__main__":
     test_tabs_and_figure_spacers()
     test_formula_tab_protection()
     test_audit_fixes()
+    test_regressions_and_fixes()
     print("\n=======================================================")
     print("✓ ALL TESTS FOR THE RESOLVED ISSUES PASSED 100%!")
     print("=======================================================")

@@ -9,12 +9,15 @@
 7. Защищает гиперссылки, сноски, поля Word и подстрочные/надстрочные индексы (x_1, m^2)
 """
 import re
+import copy
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 
 try:
-    from .xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath
+    from .xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath, sort_rpr_elements
     from . import config as cfg
 except ImportError:
-    from sto.xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath
+    from sto.xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath, sort_rpr_elements
     from sto import config as cfg
 
 # Общепринятые технические термины и аббревиатуры
@@ -82,6 +85,8 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     text = re.sub(r'(\S)\s+[-—–]\s+', rf'\1{NBSP}– ', text)
     # Одиночное длинное тире без пробелов перед словом (например, после запятой)
     text = re.sub(r'—', '–', text)
+    # Замена маркеров жирных точек '•' на короткое тире
+    text = text.replace('•', '–')
     # Диапазоны чисел (1990–2000, 10–15, 1-10) -> короткое тире без пробелов
     text = re.sub(r'\b(\d{1,5})\s*[-—–]\s*(\d{1,5})\b', r'\1–\2', text)
 
@@ -138,7 +143,7 @@ def process_paragraph_typography(p, is_code: bool = False, is_references: bool =
     if not is_code and p.runs:
         first_run = p.runs[0]
         if first_run.text:
-            first_run.text = re.sub(r'^[-—•*]\s+', '–\u00A0', first_run.text)
+            first_run.text = re.sub(r'^\s*[-—•*]\s+', '–\u00A0', first_run.text)
 
     for run in p.runs:
         if run.text:
@@ -150,16 +155,17 @@ def process_paragraph_typography(p, is_code: bool = False, is_references: bool =
 def apply_latin_italics(paragraph):
     """
     Выделяет буквы английского алфавита курсивом по п. 7.1.5 СТО.
-    1. Токенизирует без зависимости от границы \b, поддерживая Uвх, k_п.
+    1. Токенизирует без зависимости от границы \\b, поддерживая Uвх, k_п.
     2. Автоматически распознает аббревиатуры (DNS, IP, MAC, WEB) и не курсивит их.
     3. Не курсивит латинские слова перед дефисом с кириллицей (WEB-сервер, IP-адрес).
-    4. Защищает гиперссылки, сноски, поля Word и сохраняет sub/superscript.
+    4. Защищает гиперссылки, сноски, поля Word, сохраняет sub/superscript и ПОДЧЕРКИВАНИЕ (w:u).
+    5. Заменяет runs in-place, благодаря чему закладки (<w:bookmarkStart>, <w:bookmarkEnd>) не повреждаются!
     """
     if has_drawing(paragraph) or has_omath(paragraph):
         return
 
-    # Не пересобираем runs, если в абзаце есть гиперссылки, поля, сноски, закладки или комментарии
-    if safe_xpath(paragraph, './/w:hyperlink | .//w:fldSimple | .//w:fldChar | .//w:footnoteReference | .//w:bookmarkStart | .//w:bookmarkEnd | .//w:commentRangeStart'):
+    # Защищаем абзацы с гиперссылками или полями (но НЕ пропускаем закладки!)
+    if safe_xpath(paragraph, './/w:hyperlink | .//w:fldSimple | .//w:fldChar | .//w:footnoteReference | .//w:commentRangeStart'):
         return
 
     text = paragraph.text
@@ -170,25 +176,28 @@ def apply_latin_italics(paragraph):
     if 'http://' in text or 'https://' in text or 'www.' in text:
         return
 
-    new_runs_data = []
-    has_changes = False
+    p_elm = getattr(paragraph, '_p', getattr(paragraph, '_element', None))
+    if p_elm is None:
+        return
 
-    for run in paragraph.runs:
+    for run in list(paragraph.runs):
+        r_elm = getattr(run, '_r', None)
+        if r_elm is None or r_elm.getparent() is None:
+            continue
+
+        # Пропускаем run, если он содержит поля, формулы, рисунки, сноски
+        if safe_xpath(r_elm, './/w:drawing | .//w:pict | .//w:fldChar | .//w:instrText | .//w:footnoteReference'):
+            continue
+
         r_text = run.text
-        sub = run.font.subscript
-        sup = run.font.superscript
-
         if not r_text or not re.search(r'[a-zA-Z]', r_text):
-            new_runs_data.append((r_text, run.bold, run.italic, sub, sup))
             continue
 
         # Разбиваем строго по цепочкам латиницы (даже если рядом кириллица, например Uвх, k_п)
         parts = re.split(r'([a-zA-Z][a-zA-Z0-9_]*)', r_text)
-        if len(parts) == 1:
-            new_runs_data.append((r_text, run.bold, run.italic, sub, sup))
-            continue
+        orig_rPr = r_elm.find(qn('w:rPr'))
 
-        has_changes = True
+        part_items = []
         for i, part in enumerate(parts):
             if not part:
                 continue
@@ -202,19 +211,52 @@ def apply_latin_italics(paragraph):
                 # АББРЕВИАТУРЫ (КАПС от 2 букв) и термины не курсивятся
                 is_acronym = (part.isupper() and len(part) >= 2) or (part.upper() in COMMON_TECH_TERMS) or is_hyphen_cyrillic
                 is_italic = False if is_acronym else True
-
-                new_runs_data.append((part, run.bold, is_italic, sub, sup))
+                part_items.append((part, is_italic))
             else:
-                new_runs_data.append((part, run.bold, run.italic, sub, sup))
+                part_items.append((part, run.italic))
 
-    if has_changes:
-        p_elm = getattr(paragraph, '_p', getattr(paragraph, '_element', None))
-        if p_elm is not None:
-            for r_elm in list(safe_xpath(p_elm, './w:r')):
-                p_elm.remove(r_elm)
+        # Если разбиение не привело к изменению начертания (одна часть и начертание совпадает)
+        if len(part_items) == 1 and part_items[0][1] == run.italic:
+            continue
 
-            for t_val, b_val, i_val, sub_val, sup_val in new_runs_data:
-                r = paragraph.add_run(t_val)
-                r.font.subscript = sub_val
-                r.font.superscript = sup_val
-                set_run_fonts(r, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=b_val, italic=i_val)
+        # Создаем новые элементы w:r и вставляем их перед r_elm, сохраняя исходный rPr (включая подчеркивание w:u)
+        for part, is_it in part_items:
+            new_r = OxmlElement('w:r')
+            if orig_rPr is not None:
+                new_rPr = copy.deepcopy(orig_rPr)
+            else:
+                new_rPr = OxmlElement('w:rPr')
+
+            if is_it:
+                i_elm = new_rPr.find(qn('w:i'))
+                if i_elm is None:
+                    i_elm = OxmlElement('w:i')
+                    new_rPr.append(i_elm)
+                i_elm.attrib.pop(qn('w:val'), None)
+                iCs_elm = new_rPr.find(qn('w:iCs'))
+                if iCs_elm is None:
+                    iCs_elm = OxmlElement('w:iCs')
+                    new_rPr.append(iCs_elm)
+                iCs_elm.attrib.pop(qn('w:val'), None)
+            else:
+                i_elm = new_rPr.find(qn('w:i'))
+                if i_elm is not None:
+                    new_rPr.remove(i_elm)
+                iCs_elm = new_rPr.find(qn('w:iCs'))
+                if iCs_elm is not None:
+                    new_rPr.remove(iCs_elm)
+
+            sort_rpr_elements(new_rPr)
+            new_r.append(new_rPr)
+
+            new_t = OxmlElement('w:t')
+            new_t.text = part
+            if part.startswith(' ') or part.endswith(' '):
+                new_t.set(qn('xml:space'), 'preserve')
+            new_r.append(new_t)
+
+            r_elm.addprevious(new_r)
+
+        parent = r_elm.getparent()
+        if parent is not None:
+            parent.remove(r_elm)

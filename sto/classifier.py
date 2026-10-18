@@ -127,7 +127,8 @@ def structural_title(p) -> str:
     return None
 
 
-def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType = None) -> Tuple[ParagraphType, dict]:
+def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType = None,
+                       expect_appendix_status: bool = False, expect_appendix_title: bool = False) -> Tuple[ParagraphType, dict]:
     """
     Классифицирует абзац и собирает метаданные с надежной фильтрацией пунктов списков
     и поддержкой многострочных пояснений к формулам (п. 7.5.5).
@@ -209,12 +210,12 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         return ParagraphType.APPENDIX_HEADING, meta
 
     # Статус приложения на отдельной строке: "(обязательное)", "(рекомендуемое)"
-    if current_zone == DocumentZone.APPENDIX and RE_APPENDIX_STATUS.match(text):
+    if current_zone == DocumentZone.APPENDIX and expect_appendix_status and RE_APPENDIX_STATUS.match(text):
         meta['status'] = text.strip()
         return ParagraphType.APPENDIX_HEADING, meta
 
-    # Заголовок приложения на отдельной строке после "ПРИЛОЖЕНИЕ Х" / статуса
-    if current_zone == DocumentZone.APPENDIX and prev_type == ParagraphType.APPENDIX_HEADING:
+    # Заголовок приложения на отдельной строке строго после "ПРИЛОЖЕНИЕ Х" / статуса
+    if current_zone == DocumentZone.APPENDIX and expect_appendix_title:
         # Если это строка без номеров подраздела и не таблица/рисунок/код
         if len(text) < 150 and not re.match(r'^[А-ЯA-Z]\.\d+', text) and not RE_TABLE_CAPTION.match(text) and not RE_FIGURE_CAPTION.match(text):
             meta['is_appendix_title'] = True
@@ -313,6 +314,8 @@ def analyze_document_zones(doc) -> List[Tuple[object, DocumentZone, ParagraphTyp
     current_zone = DocumentZone.TITLE_ASSIGNMENT
     current_appendix_letter = None
     prev_type = None
+    expect_appendix_status = False
+    expect_appendix_title = False
 
     for p in doc.paragraphs:
         text = p.text.strip()
@@ -334,20 +337,46 @@ def analyze_document_zones(doc) -> List[Tuple[object, DocumentZone, ParagraphTyp
                 current_zone = DocumentZone.APPENDIX
                 raw_l = m_app_check.group(2).upper()
                 current_appendix_letter = LATIN_TO_CYRILLIC_LOOKALIKES.get(raw_l, raw_l)
-            elif current_zone == DocumentZone.TITLE_ASSIGNMENT:
-                # Переключаемся в BODY по заголовку 1 только если есть слово "Глава/Раздел",
-                # либо стиль Heading, и это НЕ дата вида "15 мая 2026 г." или "15 октября 2026 г."
-                if RE_HEADING_1.match(text) and not re.search(r'\b20\d{2}\b', text):
+                has_status = bool(m_app_check.group(3))
+                has_title = bool(m_app_check.group(4))
+                expect_appendix_status = not has_status
+                expect_appendix_title = not has_title
+            elif current_zone in (DocumentZone.TITLE_ASSIGNMENT, DocumentZone.TOC_ABBR):
+                # Переход из TITLE_ASSIGNMENT или TOC_ABBR в BODY при обнаружении заголовка 1-го уровня
+                # Исключаем строки оглавления с многоточием и номерами страниц
+                is_toc_line = (
+                    bool(re.search(r'[\.·•…]{3,}\s*\d+\s*$', text)) or
+                    bool(re.search(r'\t\d+\s*$', text)) or
+                    'toc' in (p.style.name or '').lower() or
+                    'оглавлен' in (p.style.name or '').lower() or
+                    bool(safe_xpath(p, './/w:instrText[contains(., "TOC")]'))
+                )
+                if not is_toc_line and RE_HEADING_1.match(text) and not re.search(r'\b20\d{2}\b', text):
                     is_h_style = 'heading' in (p.style.name or '').lower() or 'заголовок' in (p.style.name or '').lower()
                     has_prefix = bool(re.match(r'^(?:Глава|Раздел)\b', text, re.IGNORECASE))
                     if is_h_style or has_prefix or text.isupper():
                         current_zone = DocumentZone.BODY
 
-        p_type, meta = classify_paragraph(p, current_zone, prev_type=prev_type)
+        p_type, meta = classify_paragraph(
+            p, current_zone, prev_type=prev_type,
+            expect_appendix_status=expect_appendix_status,
+            expect_appendix_title=expect_appendix_title
+        )
         if current_zone == DocumentZone.APPENDIX:
             meta['in_appendix'] = True
             if current_appendix_letter:
                 meta['appendix_letter'] = current_appendix_letter
+
+            if p_type == ParagraphType.APPENDIX_HEADING:
+                if meta.get('status'):
+                    expect_appendix_status = False
+                if meta.get('title') or meta.get('is_appendix_title'):
+                    expect_appendix_status = False
+                    expect_appendix_title = False
+            elif p_type != ParagraphType.EMPTY:
+                # Встретили обычный текст / формулу / таблицу в приложении - сбрасываем ожидание заголовков
+                expect_appendix_status = False
+                expect_appendix_title = False
 
         if p_type != ParagraphType.EMPTY:
             prev_type = p_type

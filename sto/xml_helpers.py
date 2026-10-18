@@ -42,19 +42,23 @@ RPR_ELEMENT_ORDER = [
     qn('w:rStyle'), qn('w:rFonts'), qn('w:b'), qn('w:bCs'), qn('w:i'), qn('w:iCs'),
     qn('w:caps'), qn('w:smallCaps'), qn('w:strike'), qn('w:dstrike'), qn('w:outline'),
     qn('w:shadow'), qn('w:emboss'), qn('w:imprint'), qn('w:noProof'), qn('w:snapToGrid'),
-    qn('w:vanish'), qn('w:color'), qn('w:spacing'), qn('w:w'), qn('w:kern'),
-    qn('w:position'), qn('w:sz'), qn('w:szCs'), qn('w:highlight'), qn('w:u'),
-    qn('w:effect'), qn('w:bdr'), qn('w:shd'), qn('w:fitText'), qn('w:vertAlign'),
-    qn('w:rtl'), qn('w:cs'), qn('w:em'), qn('w:lang'), qn('w:eastAsianLayout'),
-    qn('w:specVanish'), qn('w:oMath'), qn('w:rPrChange')
+    qn('w:vanish'), qn('w:webHidden'), qn('w:color'), qn('w:spacing'), qn('w:w'),
+    qn('w:kern'), qn('w:position'), qn('w:sz'), qn('w:szCs'), qn('w:highlight'),
+    qn('w:u'), qn('w:effect'), qn('w:bdr'), qn('w:shd'), qn('w:fitText'),
+    qn('w:vertAlign'), qn('w:rtl'), qn('w:cs'), qn('w:em'), qn('w:lang'),
+    qn('w:eastAsianLayout'), qn('w:specVanish'), qn('w:oMath'), qn('w:rPrChange')
 ]
 
 PPR_ELEMENT_ORDER = [
     qn('w:pStyle'), qn('w:keepNext'), qn('w:keepLines'), qn('w:pageBreakBefore'),
-    qn('w:framePr'), qn('w:widowControl'), qn('w:numPr'), qn('w:pBdr'), qn('w:shd'),
-    qn('w:tabs'), qn('w:suppressAutoHyphens'), qn('w:kinsoku'), qn('w:wordWrap'),
-    qn('w:spacing'), qn('w:ind'), qn('w:contextualSpacing'), qn('w:mirrorIndents'),
-    qn('w:jc'), qn('w:outlineLvl'), qn('w:rPr'), qn('w:sectPr'), qn('w:pPrChange')
+    qn('w:framePr'), qn('w:widowControl'), qn('w:numPr'), qn('w:suppressLineNumbers'),
+    qn('w:pBdr'), qn('w:shd'), qn('w:tabs'), qn('w:suppressAutoHyphens'),
+    qn('w:kinsoku'), qn('w:wordWrap'), qn('w:overflowPunct'), qn('w:topLinePunct'),
+    qn('w:autoSpaceDE'), qn('w:autoSpaceDN'), qn('w:bidi'), qn('w:adjustRightInd'),
+    qn('w:snapToGrid'), qn('w:spacing'), qn('w:ind'), qn('w:contextualSpacing'),
+    qn('w:mirrorIndents'), qn('w:suppressOverlap'), qn('w:jc'), qn('w:textDirection'),
+    qn('w:textAlignment'), qn('w:textboxTightWrap'), qn('w:outlineLvl'), qn('w:divId'),
+    qn('w:cnfStyle'), qn('w:rPr'), qn('w:sectPr'), qn('w:pPrChange')
 ]
 
 def sort_rpr_elements(rPr):
@@ -63,11 +67,15 @@ def sort_rpr_elements(rPr):
         return
     order_dict = {tag: i for i, tag in enumerate(RPR_ELEMENT_ORDER)}
     children = list(rPr)
-    sorted_children = sorted(children, key=lambda el: order_dict.get(el.tag, 999))
-    if sorted_children != children:
+    sorted_children = sorted(
+        enumerate(children),
+        key=lambda pair: order_dict.get(pair[1].tag, 500 + pair[0])
+    )
+    sorted_elms = [pair[1] for pair in sorted_children]
+    if sorted_elms != children:
         for ch in children:
             rPr.remove(ch)
-        for ch in sorted_children:
+        for ch in sorted_elms:
             rPr.append(ch)
 
 def sort_ppr_elements(pPr):
@@ -76,12 +84,63 @@ def sort_ppr_elements(pPr):
         return
     order_dict = {tag: i for i, tag in enumerate(PPR_ELEMENT_ORDER)}
     children = list(pPr)
-    sorted_children = sorted(children, key=lambda el: order_dict.get(el.tag, 999))
-    if sorted_children != children:
+    sorted_children = sorted(
+        enumerate(children),
+        key=lambda pair: order_dict.get(pair[1].tag, 500 + pair[0])
+    )
+    sorted_elms = [pair[1] for pair in sorted_children]
+    if sorted_elms != children:
         for ch in children:
             pPr.remove(ch)
-        for ch in sorted_children:
+        for ch in sorted_elms:
             pPr.append(ch)
+
+
+def set_paragraph_text_preserve_bookmarks(p, new_text: str):
+    """
+    Обновляет текст абзаца, сохраняя закладки (<w:bookmarkStart>, <w:bookmarkEnd>)
+    и прочие структурные элементы разметки Word (перекрестные ссылки).
+    Поддерживает переносы строк \\n через <w:br/>.
+    """
+    p_elm = getattr(p, '_p', getattr(p, '_element', None))
+    if p_elm is None:
+        p.text = new_text
+        return
+
+    runs = p_elm.findall(qn('w:r'))
+    if not runs:
+        first_r = OxmlElement('w:r')
+        p_elm.append(first_r)
+    else:
+        first_r = runs[0]
+
+    # Очищаем содержимое first_r (кроме rPr)
+    for ch in list(first_r):
+        if not ch.tag.endswith('rPr'):
+            first_r.remove(ch)
+
+    # Добавляем текст с поддержкой переносов строк \n
+    lines = new_text.split('\n')
+    for idx_line, line_text in enumerate(lines):
+        if idx_line > 0:
+            first_r.append(OxmlElement('w:br'))
+        t = OxmlElement('w:t')
+        t.text = line_text
+        if line_text.startswith(' ') or line_text.endswith(' '):
+            t.set(qn('xml:space'), 'preserve')
+        first_r.append(t)
+
+    # В остальных runs удаляем текст и табуляции, но сохраняем структурные элементы
+    for other_r in runs[1:]:
+        for t in list(other_r.findall(qn('w:t'))):
+            other_r.remove(t)
+        for tab in list(other_r.findall(qn('w:tab'))):
+            other_r.remove(tab)
+        for br in list(other_r.findall(qn('w:br'))):
+            other_r.remove(br)
+        remaining = [c for c in other_r if not c.tag.endswith('rPr')]
+        if not remaining:
+            p_elm.remove(other_r)
 
 
 def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_MAIN,
@@ -221,16 +280,15 @@ def set_style_outline_level(style, level: int):
 
 def enable_update_fields_on_open(doc):
     """
-    Включает <w:updateFields w:val="true"/> в settings.xml, чтобы Word/LibreOffice
-    автоматически обновляли TOC и поля при открытии документа даже без COM (п. 3.4).
+    Удаляет <w:updateFields/> из settings.xml (если был добавлен ранее),
+    чтобы MS Word не показывал назойливое модальное окно при каждом открытии файла.
+    Все поля обновляются через Word COM.
     """
     try:
         settings_elm = doc.settings.element
         update_fields = settings_elm.find(qn('w:updateFields'))
-        if update_fields is None:
-            update_fields = OxmlElement('w:updateFields')
-            settings_elm.append(update_fields)
-        update_fields.set(qn('w:val'), 'true')
+        if update_fields is not None:
+            settings_elm.remove(update_fields)
     except Exception:
         pass
 
@@ -330,9 +388,10 @@ def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt
 
 def strip_leading_tabs_and_spaces(paragraph):
     """
-    Удаляет ручные табуляции (\t, <w:tab/>) и паразитные ведущие пробелы в начале абзаца,
-    предотвращая суммирование с абзацным отступом first_line_indent.
-    Защищает формулы OMML (m:oMath) и не удаляет разделительный табулятор номера формулы.
+    Удаляет только ведущие ручные табуляции (<w:tab/>) и ведущие пробелы в начале абзаца,
+    до первого осмысленного символа текста.
+    Бережно сохраняет табуляции внутри текста (например 'Автор:\tИванов'), поля (TOC, REF, fldChar, instrText)
+    и формулы OMML (m:oMath).
     """
     if paragraph is None:
         return
@@ -341,54 +400,44 @@ def strip_leading_tabs_and_spaces(paragraph):
         return
 
     try:
-        # Проверяем, не начинается ли абзац с математического блока (OMML)
+        # Проверяем, не начинается ли абзац с математического блока (OMML) или поля
         first_content = None
         for child in p_elm:
             if not child.tag.endswith('pPr'):
                 first_content = child
                 break
 
-        if first_content is not None and ('oMath' in first_content.tag):
+        if first_content is not None and ('oMath' in first_content.tag or first_content.tag.endswith('fldSimple')):
             return
 
-        # 1. Удаляем ведущие элементы <w:tab/> непосредственно в w:p
+        # 1. Удаляем ведущие <w:tab/> непосредственно под w:p (до первого run)
         for child in list(p_elm):
             if child.tag.endswith('pPr'):
                 continue
             if child.tag.endswith('tab'):
                 p_elm.remove(child)
             elif child.tag.endswith('r'):
-                # Внутри первого run удаляем <w:tab/> если они предшествуют тексту
-                for t_child in list(child):
-                    if t_child.tag.endswith('tab'):
-                        child.remove(t_child)
-                t_nodes = child.findall(qn('w:t'))
-                r_text = "".join(t.text or "" for t in t_nodes)
-                if not r_text.strip() and not child.findall(qn('w:drawing')) and not child.findall(qn('w:pict')):
-                    # Пустой run после удаления tab
-                    p_elm.remove(child)
-                    continue
-                else:
-                    for t in t_nodes:
-                        if t.text:
-                            t.text = t.text.lstrip('\t ')
-                    break
+                break
             else:
-                break
+                return
 
-        # 2. Очищаем leading \t и пробелы в runs объекта docx
-        for r in paragraph.runs:
-            if not r.text:
-                continue
-            # Защита: если run следует за блоком формулы oMath, не трогаем табулятор
-            prev = r._r.getprevious()
-            if prev is not None and ('oMath' in prev.tag or 'oMathPara' in prev.tag):
-                break
-            cleaned = r.text.lstrip('\t ')
-            if cleaned != r.text:
-                r.text = cleaned
-            if r.text.strip():
-                break
+        # 2. Обходим runs в начале абзаца
+        for r in p_elm.findall(qn('w:r')):
+            # Если run содержит поля или формулы/рисунки в начале абзаца - не трогаем!
+            if (r.find(qn('w:fldChar')) is not None or 
+                r.find(qn('w:instrText')) is not None or 
+                r.find(qn('w:drawing')) is not None or 
+                r.find(qn('w:pict')) is not None or 
+                'oMath' in str(r.tag)):
+                return
+
+            for ch in list(r):
+                if ch.tag == qn('w:tab'):
+                    r.remove(ch)  # только ведущие, до первого текста
+                elif ch.tag == qn('w:t'):
+                    ch.text = (ch.text or '').lstrip(' \t')
+                    if ch.text:
+                        return  # первый реальный текст найден - прекращаем обработку
     except Exception:
         pass
 
