@@ -272,6 +272,8 @@ def interactive_mode():
     print("   [10] Расчетно-графическая работа / РГР (rgr)")
     print("   [11] Эссе (esse)")
     print("   [12] Лабораторная / практическая работа (lab)")
+    print("   [13] ВКР СПО (дипломный проект / работа) (spo)")
+    print("   [14] Научный доклад об основных результатах НКР (nkr)")
     print("   [0] Без валидации структуры по типам / общее оформление")
 
     type_mapping = {
@@ -287,12 +289,14 @@ def interactive_mode():
         '10': 'rgr',
         '11': 'esse',
         '12': 'lab',
+        '13': 'spo',
+        '14': 'nkr',
         '0': None,
         '': None
     }
 
     try:
-        t_choice = input("   Ваш выбор [0-12, по умолчанию 0]: ").strip()
+        t_choice = input("   Ваш выбор [0-14, по умолчанию 0]: ").strip()
     except (KeyboardInterrupt, EOFError):
         return
     work_type = type_mapping.get(t_choice, None)
@@ -400,7 +404,7 @@ def main():
         return
 
     VALID_TYPES = [
-        'bachelor', 'master', 'specialist', 'kp', 'kr',
+        'bachelor', 'master', 'specialist', 'spo', 'nkr', 'kp', 'kr',
         'report', 'practice', 'nir', 'referat', 'control',
         'rgr', 'esse', 'lab', 'prac'
     ]

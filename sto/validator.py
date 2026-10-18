@@ -27,7 +27,7 @@ try:
         RE_FIGURE_CAPTION,
         RE_APPENDIX
     )
-    from .xml_helpers import safe_xpath
+    from .xml_helpers import safe_xpath, has_omath, has_drawing
 except ImportError:
     from sto.config import (
         BANNED_PRONOUNS_PATTERN,
@@ -39,7 +39,7 @@ except ImportError:
         RE_FIGURE_CAPTION,
         RE_APPENDIX
     )
-    from sto.xml_helpers import safe_xpath
+    from sto.xml_helpers import safe_xpath, has_omath, has_drawing
 
 
 class NormocontrolReport:
@@ -255,6 +255,66 @@ def extract_citation_sources(text: str) -> set:
     return sources
 
 
+def check_numbering_continuity(items: list, item_name: str, sto_clause: str, report: NormocontrolReport):
+    """
+    Проверяет непрерывность и отсутствие дубликатов в нумерации элементов
+    (разделов, таблиц, рисунков, формул) по стандарту СТО 7.5.04–2019.
+    Поддерживает как сквозную (1, 2, 3), так и составную/приложенческую (1.1, 1.2, А.1) нумерацию.
+    """
+    if not items:
+        return
+
+    groups: Dict[str, List[Tuple[int, str]]] = {}
+    for num_str in items:
+        if not num_str:
+            continue
+        num_clean = str(num_str).strip()
+        m_hier = re.match(r'^([А-ЯЁA-Z]|\d+)\.(\d+)$', num_clean)
+        if m_hier:
+            pfx, idx = m_hier.group(1), int(m_hier.group(2))
+        else:
+            m_int = re.match(r'^(\d+)$', num_clean)
+            if m_int:
+                pfx, idx = "", int(m_int.group(1))
+            else:
+                continue
+
+        if pfx not in groups:
+            groups[pfx] = []
+        groups[pfx].append((idx, num_clean))
+
+    for pfx, seq in groups.items():
+        if not seq:
+            continue
+        first_idx, first_str = seq[0]
+        if first_idx != 1:
+            if pfx:
+                report.add_warning(
+                    f"Нумерация {item_name} (префикс «{pfx}») начинается с {first_str} вместо 1 (СТО п. {sto_clause})"
+                )
+            else:
+                report.add_warning(
+                    f"Нумерация {item_name} начинается с {first_str} вместо 1 (СТО п. {sto_clause})"
+                )
+
+        for i in range(1, len(seq)):
+            prev_idx, prev_str = seq[i - 1]
+            curr_idx, curr_str = seq[i]
+            if curr_idx == prev_idx:
+                report.add_warning(
+                    f"{item_name} {curr_str}: обнаружен дубликат номера (СТО п. {sto_clause})"
+                )
+            elif curr_idx > prev_idx + 1:
+                missing = [f"{pfx}.{m}" if pfx else str(m) for m in range(prev_idx + 1, curr_idx)]
+                report.add_warning(
+                    f"{item_name} {curr_str}: нарушена непрерывность нумерации, пропущен(ы) номер(а) {', '.join(missing)} (СТО п. {sto_clause})"
+                )
+            elif curr_idx < prev_idx:
+                report.add_warning(
+                    f"{item_name} {curr_str}: нарушен порядок нумерации, следует после {prev_str} (СТО п. {sto_clause})"
+                )
+
+
 def validate_document(doc, classified_items: list, work_type: Optional[str] = None) -> NormocontrolReport:
     """
     Выполняет комплексную проверку исходного состояния документа:
@@ -300,6 +360,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     table_numbers = []
     figure_numbers = []
+    formula_numbers = []
+    section_numbers = []
     appendix_letters = []
     full_text_corpus = []
     cited_sources = set()
@@ -382,6 +444,11 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         # 2. Проверка заголовков и подписей на запрещенные сокращения и точки в конце
         if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
+            if p_type.value == "HEADING_1" and zone.value == "BODY":
+                m_h1 = re.match(r'^(?:Глава|Раздел)?\s*(\d+)', text, re.IGNORECASE)
+                if m_h1:
+                    section_numbers.append(m_h1.group(1))
+
             for abbr_pattern in FORBIDDEN_TITLE_ABBREVIATIONS:
                 if re.search(abbr_pattern, text, re.IGNORECASE):
                     report.add_error(
@@ -405,11 +472,12 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         # Проверка формул, идущих подряд без текста (СТО п. 7.5.8), и нумерации в Приложениях (СТО п. 7.5.4)
         if p_type.value == "FORMULA":
-            if zone.value == "APPENDIX" or meta.get('in_appendix'):
-                app_let = meta.get('appendix_letter')
-                m_fnum = re.search(r'\(([^)]+)\)\s*$', text)
-                if m_fnum:
-                    f_num = m_fnum.group(1).strip()
+            m_fnum = re.search(r'\(([^)]+)\)\s*$', text)
+            if m_fnum:
+                f_num = m_fnum.group(1).strip()
+                formula_numbers.append(f_num)
+                if zone.value == "APPENDIX" or meta.get('in_appendix'):
+                    app_let = meta.get('appendix_letter')
                     if app_let and not f_num.startswith(f"{app_let}."):
                         report.add_warning(
                             f"Строка {idx}: Формула ({f_num}) находится в Приложении {app_let}, "
@@ -471,14 +539,14 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         )
 
         elif p_type.value == "APPENDIX_HEADING":
-            report.stats['appendices_count'] += 1
             letter = meta.get('letter', '')
             if letter:
+                report.stats['appendices_count'] += 1
                 appendix_letters.append(letter)
-            if letter and letter not in VALID_APPENDIX_LETTERS:
-                report.add_error(
-                    f"Приложение '{letter}': недопустимая буква! СТО п. 7.10.2 исключает буквы Ё, З, Й, О, Ч, Ъ, Ы, Ь"
-                )
+                if letter not in VALID_APPENDIX_LETTERS:
+                    report.add_error(
+                        f"Приложение '{letter}': недопустимая буква! СТО п. 7.10.2 исключает буквы Ё, З, Й, О, Ч, Ъ, Ы, Ь"
+                    )
 
         # Подсчет и проверка источников в списке литературы (п. 7.8, 7.9, Приложение Т)
         if zone.value == "REFERENCES" and p_type.value != "STRUCTURAL_HEADING":
@@ -533,6 +601,19 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 if body_oxml.index(table._element) < first_body_idx:
                     continue
             body_tables_count += 1
+            # Проверка нумерованных формул внутри таблиц (СТО п. 7.5.3: формулы в таблицах не нумеруются)
+            for row in table.rows:
+                for cell in row.cells:
+                    for p_cell in cell.paragraphs:
+                        c_txt = p_cell.text.strip()
+                        if not c_txt:
+                            continue
+                        m_f = re.search(r'\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\)\s*$', c_txt)
+                        if m_f and (has_omath(p_cell) or re.search(r'[=+\-*/<>^~]', c_txt)):
+                            report.add_warning(
+                                f"В ячейке таблицы обнаружена нумерованная формула «{c_txt}» "
+                                f"(СТО п. 7.5.3: формулы внутри таблиц не нумеруются)"
+                            )
 
         if body_tables_count > report.stats['tables_count']:
             report.stats['tables_count'] = body_tables_count
@@ -592,6 +673,12 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 f"На Рисунок {f_num} не найдена ссылка в тексте документа (СТО п. 7.7.7 требует: «...в соответствии с рисунком {f_num}»)"
             )
 
+    # Проверка непрерывности и отсутствия дубликатов в нумерации (п. 7.4.11, 7.5.2, 7.6.5, 7.7.2 СТО)
+    check_numbering_continuity(section_numbers, "Раздел", "7.4.11", report)
+    check_numbering_continuity(table_numbers, "Таблица", "7.6.5", report)
+    check_numbering_continuity(figure_numbers, "Рисунок", "7.7.2", report)
+    check_numbering_continuity(formula_numbers, "Формула", "7.5.2", report)
+
     # Проверка ссылок на библиографические источники (п. 7.8.2 СТО)
     if report.stats['sources_count'] > 0:
         bad_refs = [n for n in cited_sources if n > report.stats['sources_count']]
@@ -642,6 +729,110 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 f"Объем раздела «ВВЕДЕНИЕ» составляет всего {intro_paragraphs_count} абз. "
                 f"(по п. 6.6 СТО рекомендуемый объем введения — 2–4 страницы, обычно не менее 6–8 абзацев)"
             )
+
+    # Проверка структуры Аннотации (СТО п. 6.3.3–6.3.6)
+    annot_items = []
+    in_annot = False
+    for p_item, z_item, pt_item, m_item in classified_items:
+        if pt_item.value == "STRUCTURAL_HEADING":
+            t_upper = m_item.get('title', '').upper()
+            if 'АННОТАЦИЯ' in t_upper or 'ABSTRACT' in t_upper:
+                in_annot = True
+                continue
+            elif in_annot:
+                break
+        elif in_annot:
+            if z_item.value in ("BODY", "REFERENCES", "APPENDIX"):
+                break
+            annot_items.append((p_item, pt_item))
+
+    if annot_items:
+        kw_found = False
+        for p_item, pt_item in annot_items:
+            t = p_item.text.strip()
+            if not t:
+                continue
+
+            # Запрет рисунков, таблиц, формул в аннотации (СТО п. 6.3.4)
+            if pt_item.value in ("FIGURE_CAPTION", "TABLE_CAPTION", "FORMULA", "DRAWING_WITH_CAPTION") or \
+               has_drawing(p_item) or has_omath(p_item):
+                report.add_warning("В Аннотации обнаружены рисунки, таблицы или формулы (СТО п. 6.3.4: в тексте аннотации не допускается приводить рисунки, таблицы, формулы)")
+
+            # Запрет ссылок на литературу вида [N] (СТО п. 6.3.4)
+            if re.search(r'\[\d+(?:[,\s–-]+\d+)*\]', t):
+                report.add_warning(
+                    f"В Аннотации обнаружена ссылка на литературу «{t[:40]}...» "
+                    "(СТО п. 6.3.4: в тексте аннотации не допускаются ссылки на использованные источники)"
+                )
+
+            # Проверка ключевых слов (СТО п. 6.3.5)
+            m_kw = re.search(r'ключевые\s+слова\s*[:—–-]?\s*(.*)', t, re.IGNORECASE)
+            if m_kw:
+                kw_found = True
+                kw_str = m_kw.group(1).strip().rstrip('.')
+                if kw_str:
+                    keywords = [w.strip() for w in re.split(r'[,;]', kw_str) if w.strip()]
+                    if len(keywords) < 5 or len(keywords) > 10:
+                        report.add_warning(
+                            f"В Аннотации приведено {len(keywords)} ключевых слов "
+                            f"(СТО п. 6.3.5: приводят от 5 до 10 ключевых слов через запятую)"
+                        )
+                    cap_words = [w for w in keywords if w and w[0].isupper() and not w.isupper() and len(w) > 2]
+                    if len(cap_words) >= 3:
+                        report.add_warning(
+                            f"Ключевые слова в Аннотации ({', '.join(cap_words[:3])}...) написаны с прописной буквы "
+                            "(СТО п. 6.3.5: ключевые слова приводят строчными буквами)"
+                        )
+
+        if not kw_found and any(p.text.strip() for p, _ in annot_items):
+            report.add_warning("В Аннотации не найдена обязательная строка «Ключевые слова: ...» (СТО п. 6.3.5)")
+
+    # Проверка Перечня сокращений (СТО п. 6.5.1, 6.5.4, 7.3.3)
+    abbr_items = []
+    in_abbr = False
+    for p_item, z_item, pt_item, m_item in classified_items:
+        if pt_item.value == "STRUCTURAL_HEADING":
+            t_upper = m_item.get('title', '').upper()
+            if any(k in t_upper for k in ['СОКРАЩЕНИЙ', 'ОБОЗНАЧЕНИЙ', 'УСЛОВНЫХ']):
+                in_abbr = True
+                continue
+            elif in_abbr:
+                break
+        elif in_abbr:
+            if z_item.value in ("BODY", "REFERENCES", "APPENDIX"):
+                break
+            abbr_items.append(p_item)
+
+    if abbr_items:
+        abbr_lines = [p.text.strip() for p in abbr_items if p.text.strip()]
+        if 0 < len(abbr_lines) < 3:
+            report.add_warning(
+                f"В Перечне сокращений всего {len(abbr_lines)} элемента(ов) "
+                f"(СТО п. 6.5.3: перечень составляют при наличии не менее 3 сокращений/обозначений)"
+            )
+
+        abbr_keys = []
+        for line in abbr_lines:
+            if line.endswith(('.', ';', ',')):
+                report.add_warning(
+                    f"Строка перечня сокращений «{line[:40]}...» заканчивается знаком препинания "
+                    "(СТО п. 7.3.3: строки перечня располагаются без знаков препинания в конце)"
+                )
+            parts = re.split(r'[-—–\t:]', line, maxsplit=1)
+            if parts and parts[0].strip():
+                abbr_keys.append(parts[0].strip())
+
+        def russian_sort_key(s):
+            return s.upper().replace('Ё', 'Е\u0301')
+
+        for i in range(1, len(abbr_keys)):
+            prev_k = abbr_keys[i - 1]
+            curr_k = abbr_keys[i]
+            if russian_sort_key(curr_k) < russian_sort_key(prev_k):
+                report.add_warning(
+                    f"Нарушен алфавитный порядок в Перечне сокращений: «{curr_k}» следует после «{prev_k}» (СТО п. 6.5.4)"
+                )
+                break
 
     # 5. Проверка структуры работы по Таблице 5.1 СТО
     if work_type and work_type in REQUIRED_STRUCTURE_BY_WORK_TYPE:

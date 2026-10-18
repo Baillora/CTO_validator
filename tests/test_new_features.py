@@ -16,10 +16,10 @@ if hasattr(sys.stdout, 'reconfigure'):
     except Exception:
         pass
 
-from sto.formatter import process_docx_document
+from sto.formatter import process_docx_document, configure_document_styles, format_tables, format_paragraphs, replace_title_page
 from sto.validator import check_reference_in_text, validate_document
 from sto.classifier import analyze_document_zones
-from sto.xml_helpers import add_page_number_to_footer, strip_leading_tabs_and_spaces
+from sto.xml_helpers import add_page_number_to_footer, strip_leading_tabs_and_spaces, normalize_numbering_bullet_markers, format_footnotes_xml
 
 def test_references():
     print("=== TEST 1: IN-TEXT REFERENCES ===")
@@ -176,7 +176,7 @@ def test_tabs_and_figure_spacers():
 
     # Check figure caption spacing
     paragraphs = list(res_doc.paragraphs)
-    cap_idx = next(i for i, p in enumerate(paragraphs) if "Рисунок 1 – Архитектура" in p.text)
+    cap_idx = next(i for i, p in enumerate(paragraphs) if "Рисунок 1" in p.text and "Архитектура" in p.text)
     p_cap_res = paragraphs[cap_idx]
     assert p_cap_res.paragraph_format.space_before.pt == 0, f"space_before not 0 pt: {p_cap_res.paragraph_format.space_before.pt}"
     assert p_cap_res.paragraph_format.space_after.pt == 0, f"space_after not 0 pt: {p_cap_res.paragraph_format.space_after.pt}"
@@ -421,6 +421,121 @@ def test_regressions_and_fixes():
     print("✓ All regression tests passed successfully!")
 
 
+def test_part2_features():
+    print("\n=== TEST 9: PART 2 STO FEATURES & VALIDATIONS ===")
+
+    # 1. Стили TOC 1..3 и Footnote Text
+    doc_styles = Document()
+    configure_document_styles(doc_styles)
+    for toc_name in ['TOC 1', 'TOC 2', 'TOC 3', 'Footnote Text']:
+        s = doc_styles.styles[toc_name]
+        assert s.font.name == 'Liberation Serif', f"{toc_name} font is not Liberation Serif!"
+        if 'TOC' in toc_name:
+            assert s.font.size.pt == 14.0, f"{toc_name} size is not 14 pt!"
+        else:
+            assert s.font.size.pt == 10.0, f"{toc_name} size is not 10 pt!"
+    print("  ✓ TOC 1..3 and Footnote Text styles configured correctly")
+
+    # 2. Таблицы: двухэтажная шапка, tblHeader, двойная линия, удаление точек и латинский курсив
+    doc_tbl = Document()
+    doc_tbl.add_paragraph("ВВЕДЕНИЕ")
+    table = doc_tbl.add_table(rows=3, cols=2)
+    table.rows[0].cells[0].text = "Наименование параметра."
+    table.rows[0].cells[1].text = "Значение X."
+    table.rows[1].cells[0].text = "подзаголовок граф."
+    table.rows[1].cells[1].text = "U_in."
+    table.rows[2].cells[0].text = "параметр 1"
+    table.rows[2].cells[1].text = "RAM 16 GB, U_out = 5 V."
+
+    # Имитируем двухэтажную шапку через gridSpan
+    tcPr0 = table.rows[0].cells[0]._tc.get_or_add_tcPr()
+    gridSpan = OxmlElement('w:gridSpan')
+    gridSpan.set(qn('w:val'), '1')
+    tcPr0.append(gridSpan)
+    # Помечаем 2-ю строку tblHeader
+    table.rows[1]._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+
+    format_tables(doc_tbl)
+
+    # Проверяем tblHeader на обеих строках
+    assert table.rows[0]._tr.get_or_add_trPr().find(qn('w:tblHeader')) is not None, "Row 0 missing tblHeader!"
+    assert table.rows[1]._tr.get_or_add_trPr().find(qn('w:tblHeader')) is not None, "Row 1 missing tblHeader!"
+    # Проверяем удаление точек в шапке
+    assert not table.rows[0].cells[0].text.endswith('.'), "Trailing dot not stripped from header row 0!"
+    assert not table.rows[1].cells[0].text.endswith('.'), "Trailing dot not stripped from header row 1!"
+    assert table.rows[0].cells[0].text[0].isupper(), "Header row 0 cell not capitalized!"
+    # Проверяем курсив латиницы в ячейках
+    italics_found = any(r.italic for row in table.rows for cell in row.cells for p in cell.paragraphs for r in p.runs if 'U_in' in r.text or 'X' in r.text or 'U_out' in r.text)
+    assert italics_found, "Latin variable was not italicized in table!"
+    print("  ✓ Multi-story table header & latin italics verified")
+
+    # 3. Валидатор: формулы в таблицах (СТО п. 7.5.3)
+    doc_tf = Document()
+    doc_tf.add_paragraph("ВВЕДЕНИЕ")
+    t_f = doc_tf.add_table(rows=2, cols=2)
+    t_f.rows[0].cells[0].text = "Шапка 1"
+    t_f.rows[0].cells[1].text = "Шапка 2"
+    t_f.rows[1].cells[0].text = "Формула в таблице"
+    t_f.rows[1].cells[1].text = "y = a + b (1)"
+    classified_tf = analyze_document_zones(doc_tf)
+    rep_tf = validate_document(doc_tf, classified_tf, work_type="kp")
+    assert any("формулы внутри таблиц не нумеруются" in w for w in rep_tf.warnings), "Formula in table warning missing!"
+    print("  ✓ Numbered formula in table validation verified")
+
+    # 4. Валидатор: непрерывность нумерации (пропуски и дубликаты)
+    doc_cont = Document()
+    doc_cont.add_paragraph("ВВЕДЕНИЕ")
+    doc_cont.add_paragraph("1 ОСНОВНАЯ ЧАСТЬ")
+    doc_cont.add_paragraph("Таблица 1 – Данные первые")
+    doc_cont.add_paragraph("Таблица 1 – Данные дубликат")
+    doc_cont.add_paragraph("Таблица 3 – Данные с пропуском номера 2")
+    doc_cont.add_paragraph("Рисунок 1 – График 1")
+    doc_cont.add_paragraph("Рисунок 3 – График с пропуском")
+    doc_cont.add_paragraph("y = x (1)")
+    doc_cont.add_paragraph("z = y (3)")
+    classified_cont = analyze_document_zones(doc_cont)
+    rep_cont = validate_document(doc_cont, classified_cont, work_type="kp")
+    assert any("дубликат номера" in w and "Таблица 1" in w for w in rep_cont.warnings), "Duplicate table warning missing!"
+    assert any("пропущен(ы) номер(а) 2" in w and "Таблица 3" in w for w in rep_cont.warnings), "Gap table warning missing!"
+    assert any("пропущен(ы) номер(а) 2" in w and "Рисунок 3" in w for w in rep_cont.warnings), "Gap figure warning missing!"
+    assert any("пропущен(ы) номер(а) 2" in w and "Формула 3" in w for w in rep_cont.warnings), "Gap formula warning missing!"
+    print("  ✓ Numbering continuity validation verified")
+
+    # 5. Валидатор: Аннотация (ключевые слова и запрещенные элементы)
+    doc_annot = Document()
+    doc_annot.add_paragraph("АННОТАЦИЯ")
+    doc_annot.add_paragraph("Аннотация содержит ссылку [1] и рисунок.")
+    doc_annot.add_paragraph("Рисунок 1 – Недопустимый рисунок в аннотации")
+    doc_annot.add_paragraph("Ключевые слова: Первое, Второе, Третье.")  # всего 3 слова и с большой буквы
+    doc_annot.add_paragraph("ВВЕДЕНИЕ")
+    classified_annot = analyze_document_zones(doc_annot)
+    rep_annot = validate_document(doc_annot, classified_annot, work_type="bachelor")
+    assert any("ссылка на литературу" in w for w in rep_annot.warnings), "Annotation reference warning missing!"
+    assert any("рисунки, таблицы или формулы" in w for w in rep_annot.warnings), "Annotation figure warning missing!"
+    assert any("приведено 3 ключевых слов" in w for w in rep_annot.warnings), "Annotation keywords count warning missing!"
+    assert any("написаны с прописной буквы" in w for w in rep_annot.warnings), "Annotation keywords lowercase warning missing!"
+    print("  ✓ Annotation structure & keywords validation verified")
+
+    # 6. Валидатор: Перечень сокращений (количество, точки в конце, алфавитный порядок)
+    doc_abbr = Document()
+    doc_abbr.add_paragraph("ПЕРЕЧЕНЬ СОКРАЩЕНИЙ")
+    doc_abbr.add_paragraph("ЯМР – Ядерный магнитный резонанс;")  # Я идет до А, нарушая алфавит, и точка с запятой в конце
+    doc_abbr.add_paragraph("АЦП – Аналого-цифровой преобразователь.")  # точка в конце
+    doc_abbr.add_paragraph("ВВЕДЕНИЕ")
+    classified_abbr = analyze_document_zones(doc_abbr)
+    rep_abbr = validate_document(doc_abbr, classified_abbr, work_type="bachelor")
+    assert any("всего 2 элемента(ов)" in w for w in rep_abbr.warnings), "Abbreviation count warning missing!"
+    assert any("заканчивается знаком препинания" in w for w in rep_abbr.warnings), "Abbreviation punctuation warning missing!"
+    assert any("Нарушен алфавитный порядок" in w for w in rep_abbr.warnings), "Abbreviation alphabetical order warning missing!"
+    print("  ✓ Abbreviations list validation verified")
+
+    # 7. Нормализация списков и сносок
+    doc_bullet = Document()
+    normalize_numbering_bullet_markers(doc_bullet)
+    format_footnotes_xml(doc_bullet)
+    print("  ✓ normalize_numbering_bullet_markers and format_footnotes_xml execution verified")
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
@@ -430,6 +545,7 @@ if __name__ == "__main__":
     test_formula_tab_protection()
     test_audit_fixes()
     test_regressions_and_fixes()
+    test_part2_features()
     print("\n=======================================================")
     print("✓ ALL TESTS FOR THE RESOLVED ISSUES PASSED 100%!")
     print("=======================================================")

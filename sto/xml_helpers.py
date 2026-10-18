@@ -367,17 +367,18 @@ def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt
     if szCs_p is None:
         szCs_p = OxmlElement('w:szCs')
         rPr_p.append(szCs_p)
-    szCs_p.set(qn('w:val'), half_points)
+    sort_rpr_elements(rPr_p)
+    sort_ppr_elements(pPr)
 
-    # Добавляем само поле fldSimple с вложенным rPr
+    # Добавляем само поле fldSimple с вложенным rPr (по схеме CT_RPr: color идет до sz/szCs)
     fld_xml = (
         f'<w:fldSimple {nsdecls("w")} w:instr="PAGE">'
         f'  <w:r>'
         f'    <w:rPr>'
         f'      <w:rFonts w:ascii="{font_name}" w:hAnsi="{font_name}" w:cs="{font_name}" w:eastAsia="{font_name}"/>'
+        f'      <w:color w:val="000000"/>'
         f'      <w:sz w:val="{half_points}"/>'
         f'      <w:szCs w:val="{half_points}"/>'
-        f'      <w:color w:val="000000"/>'
         f'    </w:rPr>'
         f'    <w:t>1</w:t>'
         f'  </w:r>'
@@ -467,6 +468,9 @@ def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM):
     if tabs is None:
         tabs = OxmlElement('w:tabs')
         pPr.append(tabs)
+    else:
+        for child in list(tabs):
+            tabs.remove(child)
 
     pos_dxa = str(int(position_mm * 56.7))
     tab = OxmlElement('w:tab')
@@ -476,17 +480,50 @@ def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM):
     sort_ppr_elements(pPr)
 
 
-def set_table_borders_and_styling(table):
+def detect_header_row_count(table) -> int:
+    """
+    Определяет количество строк шапки таблицы (1 или 2).
+    Двухэтажная шапка (2 строки) определяется наличием:
+    - w:tblHeader на 2-й строке
+    - объединенных ячеек по вертикали (w:vMerge) между 1-й и 2-й строками
+    - объединенных ячеек по горизонтали (w:gridSpan) в 1-й строке при общей высоте >= 3 строк
+    """
+    if table is None or len(table.rows) < 2:
+        return 1
+
+    # Если на второй строке явно прописан tblHeader
+    trPr1 = table.rows[1]._tr.get_or_add_trPr()
+    if trPr1.find(qn('w:tblHeader')) is not None:
+        return 2
+
+    # Проверяем наличие vMerge или gridSpan в первой строке (при условии, что строк >= 3)
+    if len(table.rows) >= 3:
+        for cell in table.rows[0].cells:
+            tcPr = cell._tc.get_or_add_tcPr()
+            if tcPr.find(qn('w:gridSpan')) is not None or tcPr.find(qn('w:vMerge')) is not None:
+                return 2
+        for cell in table.rows[1].cells:
+            tcPr = cell._tc.get_or_add_tcPr()
+            if tcPr.find(qn('w:vMerge')) is not None:
+                return 2
+
+    return 1
+
+
+def set_table_borders_and_styling(table, header_rows_count: int = None):
     """
     Полное оформление таблицы по СТО 7.5.04–2019 (п. 7.6.6 и Рисунок 1):
     1. Рамка таблицы: замкнутый контур (слева, справа, сверху, снизу - одинарная линия 0.5 pt)
     2. Внутренние линии: вертикальные и горизонтальные разделители (0.5 pt)
-    3. Двойная линия под шапкой (только если строк > 1): w:val="double" w:sz="6"
+    3. Двойная линия под шапкой (только если строк > header_rows_count): w:val="double" w:sz="6"
     4. Поля ячеек (отступы текста от границ)
     5. Повтор шапки (w:tblHeader) и запрет разрыва строк (w:cantSplit)
     """
     if table is None or getattr(table, '_tbl', None) is None:
         return
+
+    if header_rows_count is None:
+        header_rows_count = detect_header_row_count(table)
 
     tblPr = table._tbl.tblPr
 
@@ -519,18 +556,18 @@ def set_table_borders_and_styling(table):
         m_el.set(qn('w:w'), dxa_val)
         m_el.set(qn('w:type'), 'dxa')
 
-    # 3. Настройка строк: w:cantSplit на всех, w:tblHeader на первой
+    # 3. Настройка строк: w:cantSplit на всех, w:tblHeader на строках шапки
     for idx, row in enumerate(table.rows):
         trPr = row._tr.get_or_add_trPr()
         if trPr.find(qn('w:cantSplit')) is None:
             trPr.append(OxmlElement('w:cantSplit'))
-        if idx == 0 and trPr.find(qn('w:tblHeader')) is None:
+        if idx < header_rows_count and trPr.find(qn('w:tblHeader')) is None:
             trPr.append(OxmlElement('w:tblHeader'))
 
-    # 4. Двойная линия строго под первой строкой (шапкой) таблицы ТОЛЬКО если в таблице > 1 строки!
-    if len(table.rows) > 1:
-        header_row = table.rows[0]
-        for cell in header_row.cells:
+    # 4. Двойная линия строго под последней строкой шапки ТОЛЬКО если в таблице > header_rows_count строк!
+    if len(table.rows) > header_rows_count:
+        last_header_row = table.rows[header_rows_count - 1]
+        for cell in last_header_row.cells:
             tcPr = cell._tc.get_or_add_tcPr()
             tcBorders = tcPr.find(qn('w:tcBorders'))
             if tcBorders is None:
@@ -591,3 +628,73 @@ def has_omath(paragraph) -> bool:
 def has_drawing(paragraph) -> bool:
     """Проверяет наличие рисунков в абзаце."""
     return bool(safe_xpath(paragraph, './/w:drawing | .//w:pict'))
+
+
+def normalize_numbering_bullet_markers(doc):
+    """
+    Заменяет стандартные символы маркеров Word (•, o, ■) в word/numbering.xml
+    на каноническое короткое тире '–' гарнитурой Liberation Serif по п. 7.4.12 СТО.
+    """
+    try:
+        num_part = getattr(doc.part, 'numbering_part', None)
+        if num_part is None:
+            return
+        num_elm = getattr(num_part, 'element', None)
+        if num_elm is None:
+            return
+        for lvl in num_elm.findall('.//' + qn('w:lvl')):
+            num_fmt = lvl.find(qn('w:numFmt'))
+            if num_fmt is not None and num_fmt.get(qn('w:val')) == 'bullet':
+                lvl_text = lvl.find(qn('w:lvlText'))
+                if lvl_text is not None:
+                    lvl_text.set(qn('w:val'), '–')
+                rPr = lvl.find(qn('w:rPr'))
+                if rPr is None:
+                    rPr = OxmlElement('w:rPr')
+                    lvl.append(rPr)
+                rFonts = rPr.find(qn('w:rFonts'))
+                if rFonts is None:
+                    rFonts = OxmlElement('w:rFonts')
+                    rPr.append(rFonts)
+                rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
+                rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
+                rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
+                sort_rpr_elements(rPr)
+    except Exception:
+        pass
+
+
+def format_footnotes_xml(doc):
+    """
+    Приводит подстрочные сноски в word/footnotes.xml к гарнитуре Liberation Serif 10 pt (п. 7.8.3 СТО).
+    """
+    try:
+        for rel in doc.part.rels.values():
+            if 'footnotes' in str(rel.reltype):
+                fn_part = rel.target_part
+                fn_elm = fn_part.element
+                for r in fn_elm.findall('.//' + qn('w:r')):
+                    rPr = r.find(qn('w:rPr'))
+                    if rPr is None:
+                        rPr = OxmlElement('w:rPr')
+                        r.insert(0, rPr)
+                    rFonts = rPr.find(qn('w:rFonts'))
+                    if rFonts is None:
+                        rFonts = OxmlElement('w:rFonts')
+                        rPr.append(rFonts)
+                    rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
+                    rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
+                    rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
+                    sz = rPr.find(qn('w:sz'))
+                    if sz is None:
+                        sz = OxmlElement('w:sz')
+                        rPr.append(sz)
+                    sz.set(qn('w:val'), '20')  # 10 pt = 20 half-points
+                    szCs = rPr.find(qn('w:szCs'))
+                    if szCs is None:
+                        szCs = OxmlElement('w:szCs')
+                        rPr.append(szCs)
+                    szCs.set(qn('w:val'), '20')
+                    sort_rpr_elements(rPr)
+    except Exception:
+        pass

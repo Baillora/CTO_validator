@@ -33,6 +33,7 @@ try:
         suppress_hyphens,
         add_right_tab_stop,
         set_table_borders_and_styling,
+        detect_header_row_count,
         set_table_width,
         remove_paragraph,
         has_drawing,
@@ -43,10 +44,12 @@ try:
         set_style_outline_level,
         enable_update_fields_on_open,
         strip_leading_tabs_and_spaces,
-        set_paragraph_text_preserve_bookmarks
+        set_paragraph_text_preserve_bookmarks,
+        normalize_numbering_bullet_markers,
+        format_footnotes_xml
     )
     from .classifier import analyze_document_zones, DocumentZone, ParagraphType
-    from .typography import process_paragraph_typography, apply_latin_italics
+    from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text
     from .validator import validate_document
 except ImportError:
     from sto import config as cfg
@@ -57,6 +60,7 @@ except ImportError:
         suppress_hyphens,
         add_right_tab_stop,
         set_table_borders_and_styling,
+        detect_header_row_count,
         set_table_width,
         remove_paragraph,
         has_drawing,
@@ -67,10 +71,12 @@ except ImportError:
         set_style_outline_level,
         enable_update_fields_on_open,
         strip_leading_tabs_and_spaces,
-        set_paragraph_text_preserve_bookmarks
+        set_paragraph_text_preserve_bookmarks,
+        normalize_numbering_bullet_markers,
+        format_footnotes_xml
     )
     from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
-    from sto.typography import process_paragraph_typography, apply_latin_italics
+    from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text
     from sto.validator import validate_document
 
 
@@ -81,6 +87,10 @@ STYLE_ALIASES = {
     'Heading 3': ['Heading 3', 'Заголовок 3', 'heading 3', 'heading3', 'Heading3'],
     'Footer': ['Footer', 'Нижний колонтитул', 'footer'],
     'Header': ['Header', 'Верхний колонтитул', 'header'],
+    'TOC 1': ['TOC 1', 'Оглавление 1', 'toc 1', 'TOC1', 'toc1'],
+    'TOC 2': ['TOC 2', 'Оглавление 2', 'toc 2', 'TOC2', 'toc2'],
+    'TOC 3': ['TOC 3', 'Оглавление 3', 'toc 3', 'TOC3', 'toc3'],
+    'Footnote Text': ['Footnote Text', 'Текст сноски', 'footnote text', 'FootnoteText'],
 }
 
 
@@ -203,6 +213,40 @@ def configure_document_styles(doc: Document):
     pf3.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf3.keep_with_next = True
 
+    # 6. Стили Оглавления TOC 1, TOC 2, TOC 3 (п. 6.4.1, 6.4.3 СТО, Приложение С)
+    # Шрифт Liberation Serif 14 pt, одинарный интервал, без отступов до/после
+    for toc_name, left_ind_mm in [('TOC 1', 0), ('TOC 2', 5.0), ('TOC 3', 10.0)]:
+        try:
+            s_toc = get_or_create_style(doc, toc_name)
+            clear_style_borders(s_toc)
+            s_toc.font.name = cfg.PRIMARY_FONT
+            s_toc.font.size = Pt(cfg.FONT_SIZE_MAIN)
+            s_toc.font.color.rgb = RGBColor(0, 0, 0)
+            pf_toc = s_toc.paragraph_format
+            pf_toc.line_spacing = 1.0
+            pf_toc.space_before = Pt(0)
+            pf_toc.space_after = Pt(0)
+            pf_toc.left_indent = Mm(left_ind_mm)
+            pf_toc.first_line_indent = Mm(0)
+        except Exception:
+            pass
+
+    # 7. Стиль сносок Footnote Text (п. 7.8.3 СТО: 10 pt, одинарный интервал)
+    try:
+        s_fn = get_or_create_style(doc, 'Footnote Text')
+        clear_style_borders(s_fn)
+        s_fn.font.name = cfg.PRIMARY_FONT
+        s_fn.font.size = Pt(10.0)
+        s_fn.font.color.rgb = RGBColor(0, 0, 0)
+        pf_fn = s_fn.paragraph_format
+        pf_fn.line_spacing = 1.0
+        pf_fn.space_before = Pt(0)
+        pf_fn.space_after = Pt(0)
+        pf_fn.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+        pf_fn.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    except Exception:
+        pass
+
 
 def setup_page_geometry_and_footers(doc: Document):
     """
@@ -294,13 +338,14 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
 
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
             set_table_width(table, cfg.CONTENT_WIDTH_MM)
-            set_table_borders_and_styling(table)
+            header_rows_count = detect_header_row_count(table)
+            set_table_borders_and_styling(table, header_rows_count=header_rows_count)
 
             num_cols = len(table.columns) if table.columns else (len(table.rows[0].cells) if table.rows else 0)
             cell_size = cfg.FONT_SIZE_TABLE_MIN if (shrink_tables or num_cols >= 6) else cfg.FONT_SIZE_TABLE_CONTENT
 
             for row_idx, row in enumerate(table.rows):
-                is_header = (row_idx == 0)
+                is_header = (row_idx < header_rows_count)
                 for cell in row.cells:
                     for p in cell.paragraphs:
                         clear_paragraph_borders(p)
@@ -311,10 +356,12 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
 
                         if is_header:
                             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                            # Очистка точки в конце и обеспечение первой заглавной буквы (п. 7.6.8 СТО)
+                            # Очистка точки в конце заголовков/подзаголовков граф (п. 7.6.8 СТО)
                             c_text = p.text.strip().rstrip('.')
-                            if c_text:
+                            if row_idx == 0 and c_text:
                                 p.text = c_text[0].upper() + c_text[1:]
+                            elif c_text:
+                                p.text = c_text
 
                         cell_bold = True if (is_header and keep_table_header_bold) else False
                         for run in p.runs:
@@ -325,6 +372,8 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                                 bold=cell_bold,
                                 color_hex='000000'
                             )
+                        # Курсив для латинских обозначений внутри ячеек таблиц (п. 7.6.11 СТО)
+                        apply_latin_italics(p)
         except Exception as t_err:
             print(f"[!] Предупреждение при форматировании таблицы: {t_err}")
 
@@ -538,7 +587,8 @@ def format_paragraphs(doc: Document, classified_items: list):
                             c_num = m_c.group(1)
                             c_title = m_c.group(2).strip().rstrip('.')
                             c_title = re.sub(r'^(?:(?:Рисунок|Рис\.)\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', c_title, flags=re.IGNORECASE).strip()
-                            run.text = f"Рисунок {c_num} – {c_title}"
+                            c_title = clean_run_text(c_title)
+                            run.text = clean_run_text(f"Рисунок {c_num} – {c_title}")
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False)
 
                 if idx in insert_empty_after:
@@ -574,7 +624,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # СТРУКТУРНЫЕ ЗАГОЛОВКИ (ВВЕДЕНИЕ, ЗАКЛЮЧЕНИЕ, АННОТАЦИЯ...)
             if p_type == ParagraphType.STRUCTURAL_HEADING:
-                clean_text = meta.get('title', p.text.strip()).upper()
+                clean_text = clean_run_text(meta.get('title', p.text.strip())).upper()
                 current_structural_name = clean_text
                 set_paragraph_text_preserve_bookmarks(p, clean_text)
                 p.style = get_or_create_style(doc, 'Heading 1')
@@ -599,7 +649,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # ЗАГОЛОВОК 1 УРОВНЯ (1 НАИМЕНОВАНИЕ)
             if p_type == ParagraphType.HEADING_1:
-                clean_text = meta.get('clean_title', p.text.strip()).upper()
+                clean_text = clean_run_text(meta.get('clean_title', p.text.strip())).upper()
                 set_paragraph_text_preserve_bookmarks(p, clean_text)
                 p.style = get_or_create_style(doc, 'Heading 1')
                 suppress_hyphens(p)
@@ -615,7 +665,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # ЗАГОЛОВОК 2 УРОВНЯ (1.1 Наименование или А.1)
             if p_type == ParagraphType.HEADING_2:
-                clean_text = meta.get('clean_title', p.text.strip())
+                clean_text = clean_run_text(meta.get('clean_title', p.text.strip()))
                 set_paragraph_text_preserve_bookmarks(p, clean_text)
                 p.style = get_or_create_style(doc, 'Heading 2')
                 suppress_hyphens(p)
@@ -630,7 +680,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # ЗАГОЛОВОК 3 УРОВНЯ (1.1.1 Наименование или А.1.1, п. 6.1: обычное начертание, НЕ ЖИРНЫЙ)
             if p_type == ParagraphType.HEADING_3:
-                clean_text = meta.get('clean_title', p.text.strip())
+                clean_text = clean_run_text(meta.get('clean_title', p.text.strip()))
                 set_paragraph_text_preserve_bookmarks(p, clean_text)
                 p.style = get_or_create_style(doc, 'Heading 3')
                 suppress_hyphens(p)
@@ -652,21 +702,25 @@ def format_paragraphs(doc: Document, classified_items: list):
                 if letter:
                     app_text = f"ПРИЛОЖЕНИЕ {letter}"
                     if status:
-                        app_text += f"\n{status}"
+                        app_text += f"\n{clean_run_text(status)}"
                     if meta.get('title'):
-                        app_text += f"\n{meta['title']}"
+                        app_text += f"\n{clean_run_text(meta['title'])}"
                     set_paragraph_text_preserve_bookmarks(p, app_text)
                     p.paragraph_format.page_break_before = True
                     p.paragraph_format.space_before = Pt(24)
                     p.paragraph_format.space_after = Pt(12)
                     bold_flag = True
                 elif status:
-                    set_paragraph_text_preserve_bookmarks(p, status)
+                    set_paragraph_text_preserve_bookmarks(p, clean_run_text(status))
+                    p.style = get_or_create_style(doc, 'Normal')
+                    p.paragraph_format.page_break_before = False
                     p.paragraph_format.space_before = Pt(0)
                     p.paragraph_format.space_after = Pt(12)
-                    bold_flag = True  # СТО: статус приложения оформляется полужирным шрифтом
+                    bold_flag = False  # СТО п. 7.10.3: статус (обязательное) печатается обычным шрифтом
                 elif is_title:
-                    set_paragraph_text_preserve_bookmarks(p, meta.get('title', p.text.strip()))
+                    set_paragraph_text_preserve_bookmarks(p, clean_run_text(meta.get('title', p.text.strip())))
+                    p.style = get_or_create_style(doc, 'Normal')
+                    p.paragraph_format.page_break_before = False
                     p.paragraph_format.space_before = Pt(0)
                     p.paragraph_format.space_after = Pt(12)
                     bold_flag = True
@@ -689,7 +743,9 @@ def format_paragraphs(doc: Document, classified_items: list):
                 title = meta.get('title', '').strip().rstrip('.')
                 # Очистка title от дублирования префиксов (Таблица 1.1 - Таблица 1.1 Название)
                 title = re.sub(r'^(?:Таблица\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', title, flags=re.IGNORECASE).strip()
-                set_paragraph_text_preserve_bookmarks(p, f"{prefix} – {title}")
+                title = clean_run_text(title)
+                caption_text = clean_run_text(f"{prefix} – {title}")
+                set_paragraph_text_preserve_bookmarks(p, caption_text)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
@@ -728,7 +784,9 @@ def format_paragraphs(doc: Document, classified_items: list):
                 title = re.sub(r'^(?:(?:Рисунок|Рис\.)\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', title, flags=re.IGNORECASE).strip()
                 # СТО п. 7.7.3: наименование рисунка без кавычек
                 title = re.sub(r'^[«"“„](.*?)[»"”]$', r'\1', title).strip()
-                set_paragraph_text_preserve_bookmarks(p, f"Рисунок {number} – {title}")
+                title = clean_run_text(title)
+                caption_text = clean_run_text(f"Рисунок {number} – {title}")
+                set_paragraph_text_preserve_bookmarks(p, caption_text)
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
@@ -803,8 +861,11 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # ЗОНА СОКРАЩЕНИЙ И АННОТАЦИИ В TOC_ABBR
             if zone == DocumentZone.TOC_ABBR:
-                if any(k in current_structural_name for k in ['СОКРАЩЕНИЙ', 'ОБОЗНАЧЕНИЙ']) and (' – ' in p.text or ' - ' in p.text):
-                    # Перечень сокращений (п. 7.3.3: столбец без отступа слева)
+                if any(k in current_structural_name for k in ['СОКРАЩЕНИЙ', 'ОБОЗНАЧЕНИЙ']) and (' – ' in p.text or ' - ' in p.text or '\t' in p.text):
+                    # Перечень сокращений (п. 7.3.3: столбец без отступа слева и без знаков препинания в конце строки)
+                    t_clean = p.text.rstrip(' .;')
+                    if t_clean != p.text:
+                        set_paragraph_text_preserve_bookmarks(p, t_clean)
                     p.paragraph_format.first_line_indent = Mm(0)
                     p.paragraph_format.line_spacing = 1.0
                     p.paragraph_format.space_before = Pt(0)
@@ -832,6 +893,18 @@ def format_paragraphs(doc: Document, classified_items: list):
                             cur_b = run.bold if run.bold is not None else False
                             set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=cur_b)
                         continue
+
+                # Раздел СОДЕРЖАНИЕ / ОГЛАВЛЕНИЕ и поля TOC (п. 6.4 СТО: сохраняем иерархию отступов)
+                is_toc_section = any(k in current_structural_name for k in ['СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ']) or \
+                                 'toc' in (getattr(p.style, 'name', '') or '').lower() or \
+                                 bool(safe_xpath(p, './/w:fldSimple[contains(@w:instr, "TOC")] | .//w:instrText[contains(., "TOC")]'))
+                if is_toc_section:
+                    p.paragraph_format.line_spacing = 1.0
+                    p.paragraph_format.space_before = Pt(0)
+                    p.paragraph_format.space_after = Pt(0)
+                    for run in p.runs:
+                        set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold)
+                    continue
 
             # ЗОНА ЛИТЕРАТУРЫ (п. 7.9.2: абзацный отступ 1.25 см)
             if zone == DocumentZone.REFERENCES:
@@ -912,9 +985,13 @@ def replace_title_page(doc: Document, template_type: str):
         from sto.classifier import structural_title
 
     year_idx = -1
-    for i, p in enumerate(doc.paragraphs):
-        t = p.text.strip().upper()
-        if re.search(r'\b(19\d\d|20\d\d)\b', t) and len(t) < 60 and i >= 2:
+    for i, p in enumerate(doc.paragraphs[:35]):
+        t = p.text.strip()
+        t_upper = t.upper()
+        if re.search(r'\bЗАДАНИЕ\b', t_upper) or structural_title(p) is not None:
+            break
+        # Город и год внизу титульного листа (например "Красноярск 2024", "г. Красноярск, 2026 г.", "Красноярск – 20__")
+        if re.search(r'^\s*(?:г\.\s*)?[А-ЯЁа-яё\-]{3,}\b.*?\b(?:19\d\d|20\d\d|20_{1,4})\b', t, re.IGNORECASE) and len(t) < 60 and i >= 2:
             year_idx = i
             break
 
@@ -1141,7 +1218,11 @@ def process_docx_document(
     # 7. Форматирование абзацев по зонам + удаление паразитных пустых строк
     format_paragraphs(doc, classified_items)
 
-    # 8. Сохранение результата
+    # 8. Нормализация списков (короткое тире –) и сносок (10 pt) по п. 7.4.12, 7.8.3 СТО
+    normalize_numbering_bullet_markers(doc)
+    format_footnotes_xml(doc)
+
+    # 9. Сохранение результата
     out_dir = os.path.dirname(os.path.abspath(output_path))
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)

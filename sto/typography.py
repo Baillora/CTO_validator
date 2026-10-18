@@ -100,7 +100,8 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     # Раздельная обработка начала строки и внутри текста с фиксированным lookbehind шириной 1 символ
     prep_words = r'([вксуоиаб]|не|ни|но|на|по|из|за|от|до|во|ко|со|об|при|для|под|над|без)'
     text = re.sub(rf'^{prep_words}\s+', rf'\1{NBSP}', text, flags=re.IGNORECASE)
-    text = re.sub(rf'(?<=[\s\u00A0«"\(\[\{{]){prep_words}\s+', rf'\1{NBSP}', text, flags=re.IGNORECASE)
+    for _ in range(2):
+        text = re.sub(rf'(?<=[\s\u00A0«"\(\[\{{]){prep_words}\s+', rf'\1{NBSP}', text, flags=re.IGNORECASE)
 
     # 4. Нормализация кавычек: Word часто ставит парные "умные" кавычки “...” и „...“,
     # приводим их к базовым кавычкам, затем конвертируем в канонические «...» с защитой дюймов (24", 3.5")
