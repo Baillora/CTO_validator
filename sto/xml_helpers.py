@@ -38,11 +38,58 @@ def safe_xpath(element, query: str):
         return []
 
 
+RPR_ELEMENT_ORDER = [
+    qn('w:rStyle'), qn('w:rFonts'), qn('w:b'), qn('w:bCs'), qn('w:i'), qn('w:iCs'),
+    qn('w:caps'), qn('w:smallCaps'), qn('w:strike'), qn('w:dstrike'), qn('w:outline'),
+    qn('w:shadow'), qn('w:emboss'), qn('w:imprint'), qn('w:noProof'), qn('w:snapToGrid'),
+    qn('w:vanish'), qn('w:color'), qn('w:spacing'), qn('w:w'), qn('w:kern'),
+    qn('w:position'), qn('w:sz'), qn('w:szCs'), qn('w:highlight'), qn('w:u'),
+    qn('w:effect'), qn('w:bdr'), qn('w:shd'), qn('w:fitText'), qn('w:vertAlign'),
+    qn('w:rtl'), qn('w:cs'), qn('w:em'), qn('w:lang'), qn('w:eastAsianLayout'),
+    qn('w:specVanish'), qn('w:oMath'), qn('w:rPrChange')
+]
+
+PPR_ELEMENT_ORDER = [
+    qn('w:pStyle'), qn('w:keepNext'), qn('w:keepLines'), qn('w:pageBreakBefore'),
+    qn('w:framePr'), qn('w:widowControl'), qn('w:numPr'), qn('w:pBdr'), qn('w:shd'),
+    qn('w:tabs'), qn('w:suppressAutoHyphens'), qn('w:kinsoku'), qn('w:wordWrap'),
+    qn('w:spacing'), qn('w:ind'), qn('w:contextualSpacing'), qn('w:mirrorIndents'),
+    qn('w:jc'), qn('w:outlineLvl'), qn('w:rPr'), qn('w:sectPr'), qn('w:pPrChange')
+]
+
+def sort_rpr_elements(rPr):
+    """Сортирует дочерние элементы rPr строго по схеме OOXML (CT_RPr)."""
+    if rPr is None or len(rPr) <= 1:
+        return
+    order_dict = {tag: i for i, tag in enumerate(RPR_ELEMENT_ORDER)}
+    children = list(rPr)
+    sorted_children = sorted(children, key=lambda el: order_dict.get(el.tag, 999))
+    if sorted_children != children:
+        for ch in children:
+            rPr.remove(ch)
+        for ch in sorted_children:
+            rPr.append(ch)
+
+def sort_ppr_elements(pPr):
+    """Сортирует дочерние элементы pPr строго по схеме OOXML (CT_PPr)."""
+    if pPr is None or len(pPr) <= 1:
+        return
+    order_dict = {tag: i for i, tag in enumerate(PPR_ELEMENT_ORDER)}
+    children = list(pPr)
+    sorted_children = sorted(children, key=lambda el: order_dict.get(el.tag, 999))
+    if sorted_children != children:
+        for ch in children:
+            pPr.remove(ch)
+        for ch in sorted_children:
+            pPr.append(ch)
+
+
 def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_MAIN,
                   bold: bool = None, italic: bool = None, color_hex: str = '000000'):
     """
     Принудительно прописывает шрифт во все семейства WordprocessingML:
     ascii, hAnsi, cs (Complex Scripts / кириллица), eastAsia.
+    Гарантирует 100% соблюдение последовательности элементов схемы OOXML (CT_RPr).
     """
     if run is None or getattr(run, '_r', None) is None:
         return
@@ -54,35 +101,13 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
         rFonts = rPr.find(qn('w:rFonts'))
         if rFonts is None:
             rFonts = OxmlElement('w:rFonts')
-            rPr.insert(0, rFonts)
+            rPr.append(rFonts)
         rFonts.set(qn('w:ascii'), font_name)
         rFonts.set(qn('w:hAnsi'), font_name)
         rFonts.set(qn('w:cs'), font_name)
         rFonts.set(qn('w:eastAsia'), font_name)
 
-        # 2. Размер кегля в полупунктах (12 pt = 24, 14 pt = 28)
-        half_points = str(int(size_pt * 2))
-        sz = rPr.find(qn('w:sz'))
-        if sz is None:
-            sz = OxmlElement('w:sz')
-            rPr.append(sz)
-        sz.set(qn('w:val'), half_points)
-
-        szCs = rPr.find(qn('w:szCs'))
-        if szCs is None:
-            szCs = OxmlElement('w:szCs')
-            rPr.append(szCs)
-        szCs.set(qn('w:val'), half_points)
-
-        # 3. Цвет шрифта
-        if color_hex:
-            color = rPr.find(qn('w:color'))
-            if color is None:
-                color = OxmlElement('w:color')
-                rPr.append(color)
-            color.set(qn('w:val'), color_hex)
-
-        # 4. Полужирный
+        # 2. Полужирный
         if bold is not None:
             b = rPr.find(qn('w:b'))
             bCs = rPr.find(qn('w:bCs'))
@@ -97,7 +122,7 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
                 if bCs is not None:
                     rPr.remove(bCs)
 
-        # 5. Курсив
+        # 3. Курсив
         if italic is not None:
             i = rPr.find(qn('w:i'))
             iCs = rPr.find(qn('w:iCs'))
@@ -111,6 +136,31 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
                     rPr.remove(i)
                 if iCs is not None:
                     rPr.remove(iCs)
+
+        # 4. Цвет шрифта (w:color идет ДО w:sz по схеме OOXML)
+        if color_hex:
+            color = rPr.find(qn('w:color'))
+            if color is None:
+                color = OxmlElement('w:color')
+                rPr.append(color)
+            color.set(qn('w:val'), color_hex)
+
+        # 5. Размер кегля в полупунктах (w:sz, w:szCs идут ПОСЛЕ w:color)
+        half_points = str(int(size_pt * 2))
+        sz = rPr.find(qn('w:sz'))
+        if sz is None:
+            sz = OxmlElement('w:sz')
+            rPr.append(sz)
+        sz.set(qn('w:val'), half_points)
+
+        szCs = rPr.find(qn('w:szCs'))
+        if szCs is None:
+            szCs = OxmlElement('w:szCs')
+            rPr.append(szCs)
+        szCs.set(qn('w:val'), half_points)
+
+        # Финальная сортировка элементов rPr по схеме
+        sort_rpr_elements(rPr)
     except Exception:
         pass
 
@@ -346,17 +396,20 @@ def strip_leading_tabs_and_spaces(paragraph):
 def suppress_hyphens(paragraph):
     """
     Запрещает автоматический перенос слов в абзаце (п. 6.1, 7.4.5 СТО для заголовков).
+    Соблюдает порядок элементов схемы OOXML (CT_PPr).
     """
     if paragraph is None or getattr(paragraph, '_p', None) is None:
         return
     pPr = paragraph._p.get_or_add_pPr()
     if pPr.find(qn('w:suppressAutoHyphens')) is None:
         pPr.append(OxmlElement('w:suppressAutoHyphens'))
+    sort_ppr_elements(pPr)
 
 
 def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM):
     """
     Добавляет правый табулятор на позицию 170 мм для выравнивания номера формулы.
+    Строго соблюдает последовательность элементов схемы OOXML (CT_PPr: w:tabs идет перед w:spacing и w:jc).
     """
     if paragraph is None or getattr(paragraph, '_p', None) is None:
         return
@@ -371,6 +424,7 @@ def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM):
     tab.set(qn('w:val'), 'right')
     tab.set(qn('w:pos'), pos_dxa)
     tabs.append(tab)
+    sort_ppr_elements(pPr)
 
 
 def set_table_borders_and_styling(table):
@@ -462,12 +516,21 @@ def set_table_width(table, width_mm: float = cfg.CONTENT_WIDTH_MM):
 def remove_paragraph(paragraph):
     """
     Безопасно удаляет абзац из документа Word.
+    НИ В КОЕМ СЛУЧАЕ не удаляет абзац, если в нем содержится w:sectPr (разрыв секции)
+    или элементы полей Word (w:fldSimple, w:fldChar, w:instrText).
     """
     if paragraph is None:
         return
     p = getattr(paragraph, '_element', None)
-    if p is not None and p.getparent() is not None:
-        p.getparent().remove(p)
+    if p is None or p.getparent() is None:
+        return
+    # Защита разрыва секции: удаление абзаца уничтожит секцию и альбомную/A3 ориентацию
+    if safe_xpath(p, './/w:sectPr'):
+        return
+    # Защита полей Word (TOC, автооглавление, PAGE и т.д.)
+    if safe_xpath(p, './/w:fldSimple | .//w:fldChar | .//w:instrText'):
+        return
+    p.getparent().remove(p)
     paragraph._p = paragraph._element = None
 
 

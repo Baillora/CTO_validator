@@ -42,7 +42,7 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     if not text or is_code:
         return text
 
-    # Временно защищаем URL, email, ISBN и ГОСТ плейсхолдерами, чтобы не ломать дефисы внутри них
+    # Временно защищаем URL, email, ISBN, даты, коды ТУ и ГОСТ плейсхолдерами, чтобы не ломать дефисы внутри них
     saved_tokens = []
     def _save_token(m):
         saved_tokens.append(m.group(0))
@@ -50,10 +50,13 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
 
     # URL and email
     text = re.sub(r'(?:https?://|www\.)\S+|\S+@\S+', _save_token, text)
-    # ISBN (e.g. ISBN 978-5-86438-123-4 or ISBN: 978-5-...)
-    text = re.sub(r'\bISBN(?:-1[03])?:?\s*[\d\-X]{10,25}\b', _save_token, text, flags=re.IGNORECASE)
-    # Номера стандартов ГОСТ (например, ГОСТ 7.5.04–2019, ГОСТ Р 7.0.5-2008)
-    text = re.sub(r'\bГОСТ(?:\s+Р)?\s+[\d\.\-]+(?:–\d+)?\b', _save_token, text, flags=re.IGNORECASE)
+    # Даты вида 2026-10-18 (ISO) и 18.10.2026, чтобы не превращать дефис в тире (2026–10-18)
+    text = re.sub(r'\b\d{4}-\d{2}-\d{2}\b', _save_token, text)
+    text = re.sub(r'\b\d{2}\.\d{2}\.\d{4}\b', _save_token, text)
+    # Коды ТУ, ГОСТ, СТО, ОСТ, СНиП (например: ТУ 3-1234, ГОСТ 2.105-95, СТО 7.5.04-2019)
+    text = re.sub(r'\b(?:ТУ|ГОСТ|СТО|ОСТ|СНиП|СП)\s+[\d\.\-]+(?:[–\-]\d+)?\b', _save_token, text, flags=re.IGNORECASE)
+    # ISBN and ISSN (e.g. ISBN 978-5-86438-123-4 or ISBN: 978-5-...)
+    text = re.sub(r'\b(?:ISBN|ISSN)(?:-1[03])?:?\s*[\d\-X]{10,25}\b', _save_token, text, flags=re.IGNORECASE)
 
     NBSP = '\u00A0'
 
@@ -89,13 +92,15 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     text = re.sub(r'\b(рис\.|табл\.|г\.|гг\.|п\.|пп\.)\s+(\d+)', rf'\1{NBSP}\2', text)
 
     # Привязка висячих одно- и двухбуквенных предлогов и союзов (п. 7.4.5 СТО)
-    text = re.sub(
-        r'(^|\s)([ВвКкСсУуОоИиАа]|Н[оеи]|н[оеи]|Н[а]|н[а]|П[о]|п[о]|И[з]|и[з]|З[а]|з[а]|О[т]|о[т]|Д[о]|д[о])\s+',
-        rf'\1\2{NBSP}',
-        text
-    )
+    # Раздельная обработка начала строки и внутри текста с фиксированным lookbehind шириной 1 символ
+    prep_words = r'([вксуоиаб]|не|ни|но|на|по|из|за|от|до|во|ко|со|об|при|для|под|над|без)'
+    text = re.sub(rf'^{prep_words}\s+', rf'\1{NBSP}', text, flags=re.IGNORECASE)
+    text = re.sub(rf'(?<=[\s\u00A0«"\(\[\{{]){prep_words}\s+', rf'\1{NBSP}', text, flags=re.IGNORECASE)
 
-    # 4. Парные кавычки "..." -> «...» с защитой дюймов (24", 3.5")
+    # 4. Нормализация кавычек: Word часто ставит парные "умные" кавычки “...” и „...“,
+    # приводим их к базовым кавычкам, затем конвертируем в канонические «...» с защитой дюймов (24", 3.5")
+    text = text.replace('“', '"').replace('”', '"').replace('„', '"')
+
     if in_quotes_state is not None:
         chars = list(text)
         for i, ch in enumerate(chars):
@@ -153,8 +158,8 @@ def apply_latin_italics(paragraph):
     if has_drawing(paragraph) or has_omath(paragraph):
         return
 
-    # Не пересобираем runs, если в абзаце есть гиперссылки, поля или сноски
-    if safe_xpath(paragraph, './/w:hyperlink | .//w:fldSimple | .//w:fldChar | .//w:footnoteReference'):
+    # Не пересобираем runs, если в абзаце есть гиперссылки, поля, сноски, закладки или комментарии
+    if safe_xpath(paragraph, './/w:hyperlink | .//w:fldSimple | .//w:fldChar | .//w:footnoteReference | .//w:bookmarkStart | .//w:bookmarkEnd | .//w:commentRangeStart'):
         return
 
     text = paragraph.text

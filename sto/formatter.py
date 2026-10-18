@@ -18,6 +18,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.style import WD_STYLE_TYPE
+from docx.enum.section import WD_ORIENT
 from docx.shared import Mm, Pt, RGBColor
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -204,10 +205,26 @@ def setup_page_geometry_and_footers(doc: Document):
     """
     Устанавливает размеры листа A4, поля по СТО (25/15/20/20 мм)
     и нижний колонтитул со сквозным номером страницы 12 pt (скрыт на 1-й странице).
+    Бережно сохраняет альбомную ориентацию и листы формата А3 (п. 7.1.1 СТО).
     """
     for section in doc.sections:
-        section.page_width = Mm(cfg.PAGE_WIDTH_MM)
-        section.page_height = Mm(cfg.PAGE_HEIGHT_MM)
+        is_landscape = (section.orientation == WD_ORIENT.LANDSCAPE) or (section.page_width > section.page_height)
+        is_a3 = (section.page_width.mm > 350.0 or section.page_height.mm > 350.0)
+
+        if is_a3:
+            if is_landscape:
+                section.page_width = Mm(420.0)
+                section.page_height = Mm(297.0)
+            else:
+                section.page_width = Mm(297.0)
+                section.page_height = Mm(420.0)
+        elif is_landscape:
+            section.page_width = Mm(297.0)
+            section.page_height = Mm(210.0)
+        else:
+            section.page_width = Mm(cfg.PAGE_WIDTH_MM)
+            section.page_height = Mm(cfg.PAGE_HEIGHT_MM)
+
         section.left_margin = Mm(cfg.MARGIN_LEFT_MM)
         section.right_margin = Mm(cfg.MARGIN_RIGHT_MM)
         section.top_margin = Mm(cfg.MARGIN_TOP_MM)
@@ -237,10 +254,16 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
     """
     # Находим первый структурный заголовок основного текста
     first_body_elm = None
+    try:
+        from .classifier import structural_title
+    except ImportError:
+        from sto.classifier import structural_title
+
     for p in doc.paragraphs:
         t_upper = p.text.strip().upper()
-        if any(h in t_upper for h in ['ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT']) or \
-           re.match(r'^(?:Глава\s*)?[1-9]\.?\s+[А-ЯЁ]', t_upper):
+        st = structural_title(p)
+        if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT') or \
+           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
             first_body_elm = p._element
             break
 
@@ -425,6 +448,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
         prev_block_end = end_idx
 
+    current_structural_name = ""
     for idx, (p, zone, p_type, meta) in enumerate(classified_items):
         try:
             # Очистка артефактных границ абзацев (w:pBdr)
@@ -609,19 +633,42 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # ПРИЛОЖЕНИЕ (п. 7.10.2, 7.10.3)
             if p_type == ParagraphType.APPENDIX_HEADING:
-                letter = meta.get('letter', 'А')
-                app_text = f"ПРИЛОЖЕНИЕ {letter}"
-                if meta.get('title'):
-                    app_text += f"\n{meta['title']}"
-                p.text = app_text
+                letter = meta.get('letter')
+                status = meta.get('status', '')
+                is_title = meta.get('is_appendix_title', False)
+
+                if letter:
+                    app_text = f"ПРИЛОЖЕНИЕ {letter}"
+                    if status:
+                        app_text += f"\n{status}"
+                    if meta.get('title'):
+                        app_text += f"\n{meta['title']}"
+                    p.text = app_text
+                    p.paragraph_format.page_break_before = True
+                    p.paragraph_format.space_before = Pt(24)
+                    p.paragraph_format.space_after = Pt(12)
+                    bold_flag = True
+                elif status:
+                    p.text = status
+                    p.paragraph_format.space_before = Pt(0)
+                    p.paragraph_format.space_after = Pt(12)
+                    bold_flag = False
+                elif is_title:
+                    p.text = meta.get('title', p.text.strip())
+                    p.paragraph_format.space_before = Pt(0)
+                    p.paragraph_format.space_after = Pt(12)
+                    bold_flag = True
+                else:
+                    p.paragraph_format.space_before = Pt(24)
+                    p.paragraph_format.space_after = Pt(12)
+                    bold_flag = True
+
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
-                p.paragraph_format.space_before = Pt(24)
-                p.paragraph_format.space_after = Pt(12)
-                p.paragraph_format.page_break_before = True
+                p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.keep_with_next = True
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=bold_flag)
                 continue
 
             # ПОДПИСЬ ТАБЛИЦЫ (п. 1.4, 7.6.3: 12 pt, 0 cm отступ, 0 pt до/после, по ширине, keep_with_next=True, bold=False)
@@ -667,6 +714,8 @@ def format_paragraphs(doc: Document, classified_items: list):
                 title = meta.get('title', '').strip().rstrip('.')
                 # Очистка title от дублирования префиксов (Рисунок 1 – Рисунок 1 – Название)
                 title = re.sub(r'^(?:(?:Рисунок|Рис\.)\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', title, flags=re.IGNORECASE).strip()
+                # СТО п. 7.7.3: наименование рисунка без кавычек
+                title = re.sub(r'^[«"“„](.*?)[»"”]$', r'\1', title).strip()
                 p.text = f"Рисунок {number} – {title}"
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -740,16 +789,37 @@ def format_paragraphs(doc: Document, classified_items: list):
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
                 continue
 
-            # ЗОНА СОКРАЩЕНИЙ (п. 7.3.3: столбец без отступа слева)
-            if zone == DocumentZone.TOC_ABBR and (' – ' in p.text or ' - ' in p.text):
-                p.paragraph_format.first_line_indent = Mm(0)
-                p.paragraph_format.line_spacing = 1.0
-                p.paragraph_format.space_before = Pt(0)
-                p.paragraph_format.space_after = Pt(0)
-                p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
-                continue
+            # ЗОНА СОКРАЩЕНИЙ И АННОТАЦИИ В TOC_ABBR
+            if zone == DocumentZone.TOC_ABBR:
+                if any(k in current_structural_name for k in ['СОКРАЩЕНИЙ', 'ОБОЗНАЧЕНИЙ']) and (' – ' in p.text or ' - ' in p.text):
+                    # Перечень сокращений (п. 7.3.3: столбец без отступа слева)
+                    p.paragraph_format.first_line_indent = Mm(0)
+                    p.paragraph_format.line_spacing = 1.0
+                    p.paragraph_format.space_before = Pt(0)
+                    p.paragraph_format.space_after = Pt(0)
+                    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                    for run in p.runs:
+                        set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
+                    continue
+
+                if current_structural_name in ('АННОТАЦИЯ', 'ABSTRACT'):
+                    t_str = p.text.strip()
+                    t_lower = t_str.lower()
+                    # Шапка аннотации (п. 6.3.2): строки вида «...к выпускной...», тема в кавычках, ФИО автора
+                    is_header_meta = any(k in t_lower for k in ['к выпускной', 'к бакалаврской', 'к магистерской', 'к дипломн', 'к курсов']) or \
+                                     (t_str.startswith(('«', '"', '“')) and t_str.endswith(('»', '"', '”')) and len(t_str) < 150) or \
+                                     (p.runs and all(r.bold for r in p.runs if r.text.strip()) and len(t_str) < 100)
+
+                    if is_header_meta:
+                        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p.paragraph_format.first_line_indent = Mm(0)
+                        p.paragraph_format.line_spacing = 1.0
+                        p.paragraph_format.space_before = Pt(0)
+                        p.paragraph_format.space_after = Pt(6)
+                        for run in p.runs:
+                            cur_b = run.bold if run.bold is not None else False
+                            set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=cur_b)
+                        continue
 
             # ЗОНА ЛИТЕРАТУРЫ (п. 7.9.2: абзацный отступ 1.25 см)
             if zone == DocumentZone.REFERENCES:
@@ -772,7 +842,11 @@ def format_paragraphs(doc: Document, classified_items: list):
             p.paragraph_format.line_spacing = 1.0
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
-            p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+            if safe_xpath(p, './/w:numPr'):
+                # Для списков Word сохраняем висячий отступ и не навязываем first_line_indent 12.5 мм
+                p.paragraph_format.first_line_indent = Mm(0)
+            else:
+                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
             for run in p.runs:
@@ -813,28 +887,50 @@ def replace_title_page(doc: Document, template_type: str):
     if not tpl_doc.paragraphs:
         return
 
-    # Находим первый структурный элемент основного текста
-    body_idx = 0
-    first_body_p = None
+    # Ищем границу титульного листа:
+    # 1. Бланк задания (СТО п. 5.7: подшивается после титульного листа, его удалять нельзя!)
+    # 2. Первый разрыв страницы после шапки титула (>= 4 абзацев)
+    # 3. Первый структурный заголовок (АННОТАЦИЯ, СОДЕРЖАНИЕ, ВВЕДЕНИЕ...)
+    first_kept_p = None
+    try:
+        from .classifier import structural_title
+    except ImportError:
+        from sto.classifier import structural_title
+
     for i, p in enumerate(doc.paragraphs):
-        text = p.text.strip().upper()
-        if any(h in text for h in ['ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT']) or \
-           re.match(r'^(?:Глава\s*)?[1-9]\.?\s+[А-ЯЁ]', text):
-            body_idx = i
-            first_body_p = p
+        t = p.text.strip().upper()
+        # Проверяем, не начинается ли здесь бланк задания
+        if re.search(r'\bЗАДАНИЕ\b', t) and any(w in t for w in ['КВАЛИФИКАЦИОННУЮ', 'ВКР', 'РАБОТУ', 'ПРОЕКТ', 'ДИПЛОМН', 'ТЕМА']):
+            first_kept_p = p
+            break
+        if 'УТВЕРЖДАЮ' in t and any(w in t for w in ['ЗАВЕДУЮЩИЙ', 'КАФЕДРОЙ', 'ДИРЕКТОР', 'РУКОВОДИТЕЛЬ']):
+            first_kept_p = p
+            break
+        # Проверяем структурный заголовок через строгий structural_title
+        st = structural_title(p)
+        if st is not None:
+            first_kept_p = p
+            break
+        if re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t):
+            first_kept_p = p
+            break
+        # Проверяем разрыв страницы в конце титула
+        if i >= 4 and (safe_xpath(p, './/w:br[@w:type="page"]') or p.paragraph_format.page_break_before):
+            if i + 1 < len(doc.paragraphs):
+                first_kept_p = doc.paragraphs[i + 1]
             break
 
-    if body_idx == 0:
+    if first_kept_p is None:
         body_idx = min(12, len(doc.paragraphs))
-        first_body_p = doc.paragraphs[body_idx] if body_idx < len(doc.paragraphs) else None
+        first_kept_p = doc.paragraphs[body_idx] if body_idx < len(doc.paragraphs) else None
 
-    first_body_elm = first_body_p._element if first_body_p is not None else None
+    first_kept_elm = first_kept_p._element if first_kept_p is not None else None
     body_elm = doc._body._element
 
-    # Удаляем ВСЕ старые параграфы (<w:p>) и таблицы (<w:tbl>) титульного листа
-    if first_body_elm is not None and first_body_elm in body_elm:
+    # Удаляем параграфы (<w:p>) и таблицы (<w:tbl>) ТОЛЬКО титульного листа (до границы)
+    if first_kept_elm is not None and first_kept_elm in body_elm:
         for child in list(body_elm):
-            if child == first_body_elm:
+            if child == first_kept_elm:
                 break
             if child.tag.endswith('p') or child.tag.endswith('tbl'):
                 body_elm.remove(child)
@@ -844,19 +940,19 @@ def replace_title_page(doc: Document, template_type: str):
                 continue
             body_elm.remove(child)
 
-    # Вставляем элементы шаблона перед первым элементом основного текста
+    # Вставляем элементы шаблона перед первым сохраненным элементом
     for tpl_child in tpl_doc._body._element:
         if tpl_child.tag.endswith('sectPr'):
             continue
         new_child = copy.deepcopy(tpl_child)
-        if first_body_elm is not None and first_body_elm in body_elm:
-            first_body_elm.addprevious(new_child)
+        if first_kept_elm is not None and first_kept_elm in body_elm:
+            first_kept_elm.addprevious(new_child)
         else:
             body_elm.append(new_child)
 
     # Первый абзац после титульного листа начинается с новой страницы (п. 7.2 СТО)
-    if first_body_p is not None:
-        first_body_p.paragraph_format.page_break_before = True
+    if first_kept_p is not None:
+        first_kept_p.paragraph_format.page_break_before = True
 
 
 def update_document_via_word_com(docx_path: str) -> bool:

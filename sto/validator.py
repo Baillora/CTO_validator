@@ -82,7 +82,13 @@ class NormocontrolReport:
         lines.append("-" * 70)
 
         if not self.errors and not self.warnings and not self.auto_fixed:
-            lines.append("[OK] Замечаний нормоконтроля не обнаружено. Документ оформлен идеально!")
+            lines.append("[OK] Замечаний нормоконтроля не обнаружено. Оформление полностью соответствует требованиям СТО 7.5.04–2019!")
+        elif not self.errors and not self.warnings:
+            lines.append("[OK] Оформление приведено в соответствие со стандартом СТО 7.5.04–2019 (ручных доработок не требуется).")
+            if self.auto_fixed:
+                lines.append(f"\nАвтоматически исправлено скриптом ({len(self.auto_fixed)}):")
+                for fix in self.auto_fixed:
+                    lines.append(f"  [✓] {fix}")
         else:
             if self.errors:
                 lines.append(f"Критические несоответствия стандарту ({len(self.errors)}):")
@@ -138,7 +144,9 @@ def check_number_in_tokens(num: str, text_seg: str) -> bool:
                 pass
         # Одиночный токен
         tok = part.split()[0].rstrip('.,;()[]') if part.split() else ''
-        if tok == num or part.rstrip('.,;()[]') == num:
+        tok_num = re.sub(r'-[а-яА-Я]+$', '', tok)
+        clean_part = re.sub(r'-[а-яА-Я]+$', '', part.rstrip('.,;()[]'))
+        if tok == num or tok_num == num or clean_part == num:
             return True
     return False
 
@@ -152,13 +160,13 @@ def check_reference_in_text(item_type: str, num: str, text: str) -> Tuple[str, O
     - ('INVERTED', match): найдена инверсия 'N рисунке' или 'N таблице' (включая перечисления)
     - ('NOT_FOUND', None): ссылка не найдена вообще
     """
-    num_pat = r'(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)'
+    num_pat = r'(?:\d+(?:\.\d+)?(?:-[а-яА-Я]{1,2})?|[А-ЯA-Z]\.\d+)'
     sep_all = r'(?:\s*[,;]\s*|\s+и\s+|\s*[-–—]\s*)'
     sep_singular = r'(?:\s+и\s+|\s*[-–—]\s*)'
 
     if item_type == 'fig':
         plural_word = r'рисунк(?:ах|ами|ам|ов|и)'
-        any_word = r'рисунк[а-я]*'
+        any_word = r'(?:рисунок|рисунк[а-я]*)'
         abbr = 'рис'
     else:
         plural_word = r'таблиц(?:ах|ами|ам)?'
@@ -242,6 +250,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     figure_numbers = []
     appendix_letters = []
     full_text_corpus = []
+    cited_sources = set()
+    saw_foreign_source = False
+    foreign_order_warned = False
     title_consecutive_empty = 0
     max_title_consecutive_empty = 0
 
@@ -314,6 +325,29 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         f"(гомоглиф: смесь кириллицы и латиницы, возможная попытка обхода антиплагиата)"
                     )
 
+            # Сбор ссылок на источники в квадратных скобках вида [1], [1, 2], [1-3] (СТО п. 7.8.2)
+            for m_cite in re.finditer(r'\[\s*([\d\s,–—-]+)\s*\]', text):
+                cite_str = m_cite.group(1)
+                for part in re.split(r'[,;]', cite_str):
+                    part = part.strip()
+                    if not part:
+                        continue
+                    m_rng = re.match(r'^(\d+)\s*[-–—]\s*(\d+)$', part)
+                    if m_rng:
+                        try:
+                            s, e = int(m_rng.group(1)), int(m_rng.group(2))
+                            if s <= e and e - s <= 200:
+                                cited_sources.update(range(s, e + 1))
+                        except ValueError:
+                            pass
+                    else:
+                        m_single = re.match(r'^(\d+)$', part)
+                        if m_single:
+                            try:
+                                cited_sources.add(int(m_single.group(1)))
+                            except ValueError:
+                                pass
+
         # 2. Проверка заголовков и подписей на запрещенные сокращения и точки в конце
         if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
             for abbr_pattern in FORBIDDEN_TITLE_ABBREVIATIONS:
@@ -337,8 +371,19 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         f"Строка {idx} ('{text[:50]}...'): точка в конце заголовка (СТО п. 7.4.4, 7.4.9: заголовки без точки в конце) — автоматически удалена"
                     )
 
-        # Проверка формул, идущих подряд без текста (СТО п. 7.5.8)
+        # Проверка формул, идущих подряд без текста (СТО п. 7.5.8), и нумерации в Приложениях (СТО п. 7.5.4)
         if p_type.value == "FORMULA":
+            if zone.value == "APPENDIX" or meta.get('in_appendix'):
+                app_let = meta.get('appendix_letter')
+                m_fnum = re.search(r'\(([^)]+)\)\s*$', text)
+                if m_fnum:
+                    f_num = m_fnum.group(1).strip()
+                    if app_let and not f_num.startswith(f"{app_let}."):
+                        report.add_warning(
+                            f"Строка {idx}: Формула ({f_num}) находится в Приложении {app_let}, "
+                            f"но не содержит обозначения приложения (СТО п. 7.5.4 требует нумерацию вида «({app_let}.1)»)"
+                        )
+
             next_p_type = None
             for next_i in range(idx, len(classified_items)):
                 cand_p, cand_z, cand_pt, cand_m = classified_items[next_i]
@@ -417,6 +462,20 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         f"рекомендуется указать дату обращения / режим доступа (СТО Приложение Т, примеры Т.3, Т.4)"
                     )
 
+            # Проверка порядка иностранных источников (СТО п. 7.9.4: сначала на русском, затем на иностранных языках)
+            clean_entry = re.sub(r'^\s*(?:\d+[\.\)]|\(?\d+\)|[-•*])\s*', '', text).strip()
+            cyr_count = len(re.findall(r'[а-яёА-ЯЁ]', clean_entry))
+            lat_count = len(re.findall(r'[a-zA-Z]', clean_entry))
+            if lat_count > 5 and cyr_count == 0:
+                saw_foreign_source = True
+            elif saw_foreign_source and cyr_count > 5 and cyr_count > lat_count:
+                if not foreign_order_warned:
+                    report.add_warning(
+                        "В Списке использованных источников обнаружены русскоязычные источники после иностранных "
+                        "(СТО п. 7.9.4: иностранные источники должны располагаться в конце списка, после русскоязычных)"
+                    )
+                    foreign_order_warned = True
+
     # Проверка титульного листа на избыточные пустые строки
     if max_title_consecutive_empty >= 3:
         report.add_warning(
@@ -425,15 +484,44 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             "вместо множественных пустых строк (Enter)"
         )
 
-    # Учет таблиц из объектной модели
-    if len(doc.tables) > report.stats['tables_count']:
+    # Учет таблиц из объектной модели (исключая таблицы титульного листа и бланка задания)
+    first_body_idx = None
+    body_elm = getattr(doc, '_body', None)
+    if body_elm is not None:
+        body_oxml = body_elm._element
+        for p_item, z_item, _, _ in classified_items:
+            if z_item.value in ("TOC_ABBR", "BODY", "REFERENCES", "APPENDIX"):
+                if p_item._p in body_oxml:
+                    first_body_idx = body_oxml.index(p_item._p)
+                    break
+
+        body_tables_count = 0
+        for table in doc.tables:
+            if first_body_idx is not None and table._element in body_oxml:
+                if body_oxml.index(table._element) < first_body_idx:
+                    continue
+            body_tables_count += 1
+
+        if body_tables_count > report.stats['tables_count']:
+            report.stats['tables_count'] = body_tables_count
+    elif len(doc.tables) > report.stats['tables_count']:
         report.stats['tables_count'] = len(doc.tables)
 
     # 4. Проверка обязательных ссылок в тексте (п. 7.6.7, 7.7.7)
-    all_text = " ".join(full_text_corpus)
+    # Исключаем сами подписи таблиц/рисунков и титульный лист, чтобы исключить самосрабатывание
+    text_corpus_for_refs = []
+    for p_item, z_item, pt_item, _ in classified_items:
+        if z_item.value == "TITLE_ASSIGNMENT":
+            continue
+        if pt_item.value in ("TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
+            continue
+        p_t = p_item.text.strip()
+        if p_t:
+            text_corpus_for_refs.append(p_t)
+    ref_search_text = " ".join(text_corpus_for_refs)
 
     for t_num in table_numbers:
-        status, match_text = check_reference_in_text('tab', t_num, all_text)
+        status, match_text = check_reference_in_text('tab', t_num, ref_search_text)
         if status == 'VALID':
             pass
         elif status == 'ABBREVIATION':
@@ -453,7 +541,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             )
 
     for f_num in figure_numbers:
-        status, match_text = check_reference_in_text('fig', f_num, all_text)
+        status, match_text = check_reference_in_text('fig', f_num, ref_search_text)
         if status == 'VALID':
             pass
         elif status == 'ABBREVIATION':
@@ -470,6 +558,20 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         else:
             report.add_warning(
                 f"На Рисунок {f_num} не найдена ссылка в тексте документа (СТО п. 7.7.7 требует: «...в соответствии с рисунком {f_num}»)"
+            )
+
+    # Проверка ссылок на библиографические источники (п. 7.8.2 СТО)
+    if report.stats['sources_count'] > 0:
+        bad_refs = [n for n in cited_sources if n > report.stats['sources_count']]
+        if bad_refs:
+            report.add_error(
+                f"В тексте документа обнаружена ссылка на несуществующий источник [{', '.join(str(n) for n in sorted(bad_refs))}], "
+                f"но в Списке использованных источников всего {report.stats['sources_count']} наим. (битая ссылка)"
+            )
+        elif not cited_sources and report.stats['paragraphs_count'] > 10:
+            report.add_warning(
+                "В тексте документа не обнаружено ссылок на источники в квадратных скобках вида [N] "
+                "(СТО п. 7.8.2: ссылки на использованные источники в тексте обязательны)"
             )
 
     # Проверка ссылок на приложения в тексте (СТО п. 7.10.2)

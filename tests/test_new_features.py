@@ -232,6 +232,80 @@ def test_formula_tab_protection():
     print("✓ Formula tab protection and regular tab stripping verified!")
 
 
+def test_audit_fixes():
+    print("\n=== TEST 7: AUDIT BUGS AND FIXES ===")
+    from sto.classifier import structural_title, classify_paragraph, ParagraphType, DocumentZone, analyze_document_zones
+    from sto.typography import clean_run_text
+    from sto.xml_helpers import remove_paragraph
+    from sto.validator import validate_document
+    from docx.oxml import parse_xml, OxmlElement
+
+    # 1. Structural title sentence filtering
+    doc_t = Document()
+    p1 = doc_t.add_paragraph("Содержание и количество разделов определяются заданием.")
+    p2 = doc_t.add_paragraph("Выводы имеют практическую значимость и могут быть использованы.")
+    p3 = doc_t.add_paragraph("Выводы по главе 1")
+    p4 = doc_t.add_paragraph("ВВЕДЕНИЕ")
+    p5 = doc_t.add_paragraph("Введение ..... 3")
+
+    assert structural_title(p1) is None, f"p1 was falsely detected as structural title: {structural_title(p1)}"
+    assert structural_title(p2) is None, f"p2 was falsely detected as structural title: {structural_title(p2)}"
+    assert structural_title(p3) is None, f"p3 was falsely detected as structural title: {structural_title(p3)}"
+    assert structural_title(p4) == "ВВЕДЕНИЕ", f"p4 was not detected as ВВЕДЕНИЕ: {structural_title(p4)}"
+    assert structural_title(p5) is None, f"Manual TOC p5 was falsely detected as structural title: {structural_title(p5)}"
+
+    # 2. Formula text classification
+    doc_f = Document()
+    p_f1 = doc_f.add_paragraph("Расчет проводится по формуле (1)")
+    p_f2 = doc_f.add_paragraph("y = a * x + b   (1)")
+    pt1, _ = classify_paragraph(p_f1, DocumentZone.BODY)
+    pt2, _ = classify_paragraph(p_f2, DocumentZone.BODY)
+    assert pt1 != ParagraphType.FORMULA, "p_f1 was falsely classified as FORMULA"
+    assert pt2 == ParagraphType.FORMULA, "p_f2 was not classified as FORMULA"
+
+    # 3. Section break protection in remove_paragraph
+    doc_s = Document()
+    p_sect = doc_s.add_paragraph()
+    sectPr = OxmlElement('w:sectPr')
+    p_sect._p.get_or_add_pPr().append(sectPr)
+    remove_paragraph(p_sect)
+    # The paragraph element must still be in the document tree because it holds w:sectPr
+    assert p_sect._p in doc_s._body._element, "Empty paragraph with w:sectPr was deleted!"
+
+    # 4. Typography smart quotes and ISO date protection
+    raw_text = 'Дата испытания: 2026-10-18. Использованы приборы “Альфа” и „Бета“.'
+    cleaned = clean_run_text(raw_text, in_quotes_state=[False])
+    assert "2026-10-18" in cleaned, f"ISO date was corrupted! Got: {cleaned}"
+    assert "«Альфа»" in cleaned, f"Smart quotes “...” not converted to «...»! Got: {cleaned}"
+    assert "«Бета»" in cleaned, f"Smart quotes „...“ not converted to «...»! Got: {cleaned}"
+
+    # 5. Table reference self-matching exclusion and out-of-range citations
+    doc_val = Document()
+    doc_val.add_paragraph("ВВЕДЕНИЕ")
+    doc_val.add_paragraph("В работе получены важные результаты по формуле [99].")
+    doc_val.add_paragraph("Таблица 1 – Результаты расчетов")
+    doc_val.add_paragraph("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ")
+    doc_val.add_paragraph("1. Smith J. Quantum optics. 2020.")
+    doc_val.add_paragraph("2. Иванов И. И. Теория поля. 2021.")
+
+    classified = analyze_document_zones(doc_val)
+    report = validate_document(doc_val, classified, work_type='bachelor')
+
+    # Table 1 has no in-text reference: warning must be triggered (no self-matching on caption)
+    has_tab_warn = any("На Таблицу 1 не найдена ссылка" in w for w in report.warnings)
+    assert has_tab_warn, "Missing table reference warning was not triggered (caption self-matched!)"
+
+    # Citation [99] exceeds sources_count (2): critical error must be triggered
+    has_broken_cite = any("несуществующий источник [99]" in e or "[99]" in e for e in report.errors)
+    assert has_broken_cite, "Broken reference [99] was not flagged as error!"
+
+    # Russian source after foreign source: warning must be triggered
+    has_foreign_order = any("иностранные источники должны располагаться в конце" in w for w in report.warnings)
+    assert has_foreign_order, "Foreign source ordering warning was not triggered!"
+
+    print("✓ Audit edge cases verified: structural titles, formulas, sectPr, typography, citations, captions!")
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
@@ -239,6 +313,7 @@ if __name__ == "__main__":
     test_footer_cleanup()
     test_tabs_and_figure_spacers()
     test_formula_tab_protection()
+    test_audit_fixes()
     print("\n=======================================================")
     print("✓ ALL TESTS FOR THE RESOLVED ISSUES PASSED 100%!")
     print("=======================================================")

@@ -22,6 +22,7 @@ try:
         RE_TABLE_CAPTION,
         RE_FIGURE_CAPTION,
         RE_APPENDIX,
+        RE_APPENDIX_STATUS,
         VALID_APPENDIX_LETTERS,
         CODE_FONTS
     )
@@ -37,6 +38,7 @@ except ImportError:
         RE_TABLE_CAPTION,
         RE_FIGURE_CAPTION,
         RE_APPENDIX,
+        RE_APPENDIX_STATUS,
         VALID_APPENDIX_LETTERS,
         CODE_FONTS
     )
@@ -99,6 +101,32 @@ def is_code_block(paragraph) -> bool:
     return False
 
 
+def structural_title(p) -> str:
+    """
+    Проверяет, является ли абзац строгим структурным заголовком.
+    Исключает строки оглавления, предложения, начинающиеся со служебных слов,
+    и строки стилей TOC.
+    """
+    if p is None:
+        return None
+    text = p.text.strip()
+    if not text:
+        return None
+    style = (getattr(p.style, 'name', '') or '').lower()
+    if any(k in style for k in ['toc', 'оглавление', 'содержание']):
+        return None
+    # Исключаем строки оглавления с отточием, табуляцией или номером страницы в конце
+    if re.search(r'(\t|\.{3,}|…|\.\s\.\s\.)\s*\d+\s*$', text):
+        return None
+    # Исключаем строки, заканчивающиеся двоеточием или точкой с запятой
+    if text.endswith((':', ';')):
+        return None
+    m = RE_STRUCTURAL_HEADINGS.match(text)
+    if m:
+        return m.group(1).upper()
+    return None
+
+
 def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType = None) -> Tuple[ParagraphType, dict]:
     """
     Классифицирует абзац и собирает метаданные с надежной фильтрацией пунктов списков
@@ -108,6 +136,10 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     meta = {}
 
     if not text and not has_drawing(p) and not has_omath(p):
+        # Защита: абзацы, содержащие разрывы секций (w:sectPr) или поля Word (w:fldSimple, w:fldChar, w:instrText),
+        # НЕ должны классифицироваться как EMPTY, чтобы не быть удаленными из документа!
+        if safe_xpath(p, './/w:sectPr | .//w:fldSimple | .//w:fldChar | .//w:instrText'):
+            return ParagraphType.NORMAL_TEXT, meta
         return ParagraphType.EMPTY, meta
 
     # 1. Листинги кода защищаются первыми
@@ -126,8 +158,14 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     if has_omath(p):
         return ParagraphType.FORMULA, meta
 
-    if re.search(r'\(\s*(?:\d+(?:\.\d+)?|[А-Я]\.\d+)\s*\)$', text) and len(text) < 100:
-        return ParagraphType.FORMULA, meta
+    # Текстовая формула: должна оканчиваться номером в скобках, содержать математические символы
+    # и не более 2 кириллических слов (исключает ложные срабатывания на фразах "...по формуле (1)")
+    m_f_num = re.search(r'\(\s*(?:\d+(?:\.\d+)?|[А-Я]\.\d+)\s*\)$', text)
+    if m_f_num and len(text) < 120:
+        cyr_words = re.findall(r'[а-яёА-ЯЁ]{3,}', text)
+        has_math_op = any(op in text for op in ['=', '≈', '≠', '≤', '≥', '±', '+', '−', '*', '×', '/', '^', '∑', '∫', '√'])
+        if len(cyr_words) <= 2 and has_math_op:
+            return ParagraphType.FORMULA, meta
 
     # 4. Пояснение к формуле (СТО п. 7.5.5: со слова 'где', а также последующие строки вида "n – плотность;")
     if re.match(r'^где\b', text, re.IGNORECASE):
@@ -166,8 +204,22 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         letter = LATIN_TO_CYRILLIC_LOOKALIKES.get(raw_letter, raw_letter)
         meta['letter'] = letter
         meta['is_valid_letter'] = letter in VALID_APPENDIX_LETTERS
-        meta['title'] = m_app.group(3) or m_app.group(4) or m_app.group(5) or ""
+        meta['status'] = (m_app.group(3) or "").strip()
+        meta['title'] = (m_app.group(4) or "").strip()
         return ParagraphType.APPENDIX_HEADING, meta
+
+    # Статус приложения на отдельной строке: "(обязательное)", "(рекомендуемое)"
+    if current_zone == DocumentZone.APPENDIX and RE_APPENDIX_STATUS.match(text):
+        meta['status'] = text.strip()
+        return ParagraphType.APPENDIX_HEADING, meta
+
+    # Заголовок приложения на отдельной строке после "ПРИЛОЖЕНИЕ Х" / статуса
+    if current_zone == DocumentZone.APPENDIX and prev_type == ParagraphType.APPENDIX_HEADING:
+        # Если это строка без номеров подраздела и не таблица/рисунок/код
+        if len(text) < 150 and not re.match(r'^[А-ЯA-Z]\.\d+', text) and not RE_TABLE_CAPTION.match(text) and not RE_FIGURE_CAPTION.match(text):
+            meta['is_appendix_title'] = True
+            meta['title'] = text
+            return ParagraphType.APPENDIX_HEADING, meta
 
     # Подразделы внутри приложений (п. 7.10.5: А.1, Б.1.1)
     if current_zone == DocumentZone.APPENDIX:
@@ -192,9 +244,9 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             return ParagraphType.HEADING_3, meta
 
     # 8. Структурные заголовки (ВВЕДЕНИЕ, ЗАКЛЮЧЕНИЕ, СПИСОК...)
-    m_struct = RE_STRUCTURAL_HEADINGS.match(text)
-    if m_struct and len(text.splitlines()[0]) < 80:
-        meta['title'] = m_struct.group(1).upper()
+    st_title = structural_title(p)
+    if st_title:
+        meta['title'] = st_title
         return ParagraphType.STRUCTURAL_HEADING, meta
 
     # 9. Заголовки разделов / глав (СТРОГО ТОЛЬКО В ZONE_BODY)
@@ -266,15 +318,15 @@ def analyze_document_zones(doc) -> List[Tuple[object, DocumentZone, ParagraphTyp
         text = p.text.strip()
 
         # Логика перехода между зонами
-        if RE_STRUCTURAL_HEADINGS.match(text):
-            heading_upper = text.upper()
-            if any(k in heading_upper for k in ['АННОТАЦИЯ', 'ABSTRACT', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'ПЕРЕЧЕНЬ СОКРАЩЕНИЙ']):
+        st = structural_title(p)
+        if st:
+            if any(k in st for k in ['АННОТАЦИЯ', 'ABSTRACT', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'ПЕРЕЧЕНЬ СОКРАЩЕНИЙ', 'ПЕРЕЧЕНЬ УСЛОВНЫХ']):
                 current_zone = DocumentZone.TOC_ABBR
-            elif any(k in heading_upper for k in ['ВВЕДЕНИЕ']):
+            elif any(k in st for k in ['ВВЕДЕНИЕ']):
                 current_zone = DocumentZone.BODY
-            elif any(k in heading_upper for k in ['СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ', 'СПИСОК ЛИТЕРАТУРЫ']):
+            elif any(k in st for k in ['СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ', 'СПИСОК ЛИТЕРАТУРЫ', 'БИБЛИОГРАФИЧЕСКИЙ СПИСОК']):
                 current_zone = DocumentZone.REFERENCES
-            elif any(k in heading_upper for k in ['ЗАКЛЮЧЕНИЕ']):
+            elif any(k in st for k in ['ЗАКЛЮЧЕНИЕ', 'ВЫВОДЫ', 'ВЫВОД']):
                 current_zone = DocumentZone.BODY
         else:
             m_app_check = RE_APPENDIX.match(text)
