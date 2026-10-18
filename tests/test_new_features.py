@@ -645,7 +645,7 @@ def test_fresh_5_bugs_and_part2_improvements():
     assert "ВВЕДЕНИЕ" in all_txt and "Текст введения..." in all_txt, "replace_title_page failed on document!"
     print("  ✓ replace_title_page: strict city + year regex verified (order header not misidentified)")
 
-    # 5. Image width clamping
+    # 5. Image width clamping (namespace-agnostic)
     doc_img = Document()
     p_img = doc_img.add_paragraph()
     extent_xml = parse_xml(
@@ -661,16 +661,39 @@ def test_fresh_5_bugs_and_part2_improvements():
     )
     p_img._p.append(extent_xml)
     clamp_drawing_width(p_img, max_width_mm=170.0)
-    ext_res = safe_xpath(p_img._p, './/wp:extent')[0]
+    ext_res = safe_xpath(p_img._p, './/*[local-name()="extent"]')[0]
     assert ext_res.get('cx') == '6120000', f"Image cx was not clamped to 6120000 EMU! Got {ext_res.get('cx')}"
     assert ext_res.get('cy') == '3060000', f"Image cy was not scaled down proportionally! Got {ext_res.get('cy')}"
-    a_ext_res = safe_xpath(p_img._p, './/a:ext')[0]
+    a_ext_res = safe_xpath(p_img._p, './/*[local-name()="ext"]')[0]
     assert a_ext_res.get('cx') == '6120000', "a:ext cx was not updated!"
-    print("  ✓ clamp_drawing_width: proportional scaling down to 170 mm verified")
 
-    # 6. Level 4 Headings (1.1.1.1, п. 7.4.11 СТО: italics, not bold, 12.5 mm indent)
+    # Test namespace independence with custom prefix
+    p_img2 = doc_img.add_paragraph()
+    extent_xml2 = parse_xml(
+        r'<custom_wp:anchor xmlns:custom_wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+        r'xmlns:custom_a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        r'  <custom_wp:extent cx="8000000" cy="4000000"/>'
+        r'  <custom_a:graphic>'
+        r'    <custom_a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        r'      <custom_a:xfrm><custom_a:ext cx="8000000" cy="4000000"/></custom_a:xfrm>'
+        r'    </custom_a:graphicData>'
+        r'  </custom_a:graphic>'
+        r'</custom_wp:anchor>'
+    )
+    p_img2._p.append(extent_xml2)
+    clamp_drawing_width(p_img2, max_width_mm=170.0)
+    ext_res2 = safe_xpath(p_img2._p, './/*[local-name()="extent"]')[0]
+    assert ext_res2.get('cx') == '6120000', "Image with custom prefix was not clamped!"
+    assert ext_res2.get('cy') == '3060000', "Image with custom prefix height was not scaled!"
+    print("  ✓ clamp_drawing_width: proportional scaling down to 170 mm & namespace-independence verified")
+
+    # 6. Level 4 Headings (1.1.1.1, п. 7.4.11 СТО: italics, not bold, 12.5 mm indent, excluded from TOC & outlineLvl)
     doc_h4 = Document()
     configure_document_styles(doc_h4)
+    s_h4 = doc_h4.styles['Heading 4']
+    assert not safe_xpath(s_h4._element, './/w:outlineLvl'), "Heading 4 style must not have outlineLvl (excluded from TOC per п. 7.4.11 СТО)!"
+    assert 'TOC 4' not in [s.name for s in doc_h4.styles], "TOC 4 style must not be configured!"
+
     doc_h4.add_paragraph("ВВЕДЕНИЕ")
     p_h4 = doc_h4.add_paragraph("1.1.1.1 Архитектурный паттерн микросервисов")
     pt4, meta4 = classify_paragraph(p_h4, DocumentZone.BODY)
@@ -684,7 +707,8 @@ def test_fresh_5_bugs_and_part2_improvements():
     assert abs(p_h4_res.paragraph_format.first_line_indent.mm - 12.5) < 0.1, "Heading 4 indent not 12.5 mm!"
     assert all(r.italic for r in p_h4_res.runs if r.text.strip()), "Heading 4 not in italics!"
     assert not any(r.bold for r in p_h4_res.runs if r.text.strip()), "Heading 4 was erroneously bolded!"
-    print("  ✓ Level 4 headings: classification and styling (italics, not bold, 12.5 mm indent) verified")
+    assert not safe_xpath(p_h4_res._p, './/w:outlineLvl'), "Heading 4 paragraph must not have outlineLvl!"
+    print("  ✓ Level 4 headings: styling (italics, not bold, 12.5 mm indent) and TOC exclusion (no outlineLvl) verified")
 
     # 7. Unused bibliography warning
     doc_bib = Document()

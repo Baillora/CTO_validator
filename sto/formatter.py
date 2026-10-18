@@ -215,10 +215,10 @@ def configure_document_styles(doc: Document):
     pf3.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf3.keep_with_next = True
 
-    # 5b. Heading 4 (Заголовки пунктов 4-го уровня, п. 7.4.11 СТО: 14 pt, курсив, НЕ жирный, outlineLvl=3)
+    # 5b. Heading 4 (Заголовки пунктов 4-го уровня, п. 7.4.11 СТО: 14 pt, курсив, НЕ жирный, без outlineLvl, не входит в TOC)
     s_h4 = get_or_create_style(doc, 'Heading 4')
     clear_style_borders(s_h4)
-    set_style_outline_level(s_h4, 3)
+    set_style_outline_level(s_h4, None)
     s_h4.font.name = cfg.PRIMARY_FONT
     s_h4.font.size = Pt(cfg.FONT_SIZE_MAIN)
     s_h4.font.bold = False
@@ -232,9 +232,9 @@ def configure_document_styles(doc: Document):
     pf4.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf4.keep_with_next = True
 
-    # 6. Стили Оглавления TOC 1, TOC 2, TOC 3, TOC 4 (п. 6.4.1, 6.4.3 СТО, Приложение С)
+    # 6. Стили Оглавления TOC 1, TOC 2, TOC 3 (п. 6.4.1, 6.4.3 СТО, Приложение С)
     # Шрифт Liberation Serif 14 pt, одинарный интервал, без отступов до/после
-    for toc_name, left_ind_mm in [('TOC 1', 0), ('TOC 2', 5.0), ('TOC 3', 10.0), ('TOC 4', 15.0)]:
+    for toc_name, left_ind_mm in [('TOC 1', 0), ('TOC 2', 5.0), ('TOC 3', 10.0)]:
         try:
             s_toc = get_or_create_style(doc, toc_name)
             clear_style_borders(s_toc)
@@ -729,6 +729,11 @@ def format_paragraphs(doc: Document, classified_items: list):
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.keep_with_next = True
+                p_pPr = getattr(p._p, 'pPr', None)
+                if p_pPr is not None:
+                    ol = p_pPr.find(qn('w:outlineLvl'))
+                    if ol is not None:
+                        p_pPr.remove(ol)
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False, italic=True)
                 continue

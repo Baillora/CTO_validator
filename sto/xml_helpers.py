@@ -264,20 +264,26 @@ def clear_style_borders(style):
         pass
 
 
-def set_style_outline_level(style, level: int):
+def set_style_outline_level(style, level: int = None):
     """
     Задает уровень структуры (w:outlineLvl) для стиля (0 для Heading 1, 1 для Heading 2, 2 для Heading 3),
     чтобы в Word корректно работала панель навигации и сборка оглавления (TOC).
+    Если level is None, удаляет w:outlineLvl из стиля (например, для Heading 4 по п. 7.4.11 СТО).
     """
     if style is None or getattr(style, '_element', None) is None:
         return
     try:
         pPr = style._element.get_or_add_pPr()
         outline = pPr.find(qn('w:outlineLvl'))
+        if level is None:
+            if outline is not None:
+                pPr.remove(outline)
+            return
         if outline is None:
             outline = OxmlElement('w:outlineLvl')
             pPr.append(outline)
         outline.set(qn('w:val'), str(level))
+        sort_ppr_elements(pPr)
     except Exception:
         pass
 
@@ -775,6 +781,8 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
     """
     Масштабирует изображения, выходящие за пределы рабочей полосы (170 мм = 6120000 EMU),
     пропорционально уменьшая их ширину и высоту (п. 7.7.1 СТО).
+    Использует namespace-agnostic XPath с local-name() для устойчивости к произвольным
+    декларациям пространств имен DrawingML.
     """
     if paragraph is None:
         return
@@ -784,8 +792,8 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
 
     max_emu = int(max_width_mm * 36000)
     try:
-        # DrawingML элементы (wp:inline, wp:anchor)
-        for extent in safe_xpath(p_elm, './/wp:inline/wp:extent | .//wp:anchor/wp:extent'):
+        # DrawingML элементы (wp:inline, wp:anchor) через local-name()
+        for extent in safe_xpath(p_elm, './/*[local-name()="inline" or local-name()="anchor"]/*[local-name()="extent"]'):
             cx_str = extent.get('cx')
             cy_str = extent.get('cy')
             if cx_str and cy_str:
@@ -800,7 +808,7 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
 
                     drawing_parent = extent.getparent()
                     if drawing_parent is not None:
-                        for a_ext in safe_xpath(drawing_parent, './/a:xfrm/a:ext'):
+                        for a_ext in safe_xpath(drawing_parent, './/*[local-name()="xfrm"]/*[local-name()="ext"]'):
                             a_ext.set('cx', str(new_cx))
                             a_ext.set('cy', str(new_cy))
     except Exception:
