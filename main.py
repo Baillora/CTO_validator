@@ -9,6 +9,29 @@ import os
 import glob
 from typing import List, Dict, Any, Optional
 
+# Русификация сообщений и заголовков argparse
+_ARGPARSE_RU = {
+    'usage: ': 'Использование: ',
+    'positional arguments': 'Позиционные аргументы',
+    'options': 'Опции',
+    'optional arguments': 'Опции',
+    'show this help message and exit': 'Показать эту справку и выйти',
+    "show program's version number and exit": 'Показать версию программы и выйти',
+    'the following arguments are required: %s': 'Обязательные аргументы: %s',
+    'unrecognized arguments: %s': 'Нераспознанные аргументы: %s',
+    'invalid choice: %(value)r (choose from %(choices)s)': 'Недопустимый выбор: %(value)r (выберите из %(choices)s)',
+    'expected one argument': 'Ожидается один аргумент',
+    'expected at least one argument': 'Ожидается как минимум один аргумент',
+    'expected at most one argument': 'Ожидается не более одного аргумента',
+    '%(prog)s: error: %(message)s\n': '%(prog)s: ошибка: %(message)s\n',
+    '%(prog)s: warning: %(message)s\n': '%(prog)s: предупреждение: %(message)s\n',
+    'argument %(argument_name)s: %(message)s': 'Параметр %(argument_name)s: %(message)s',
+    'one of the arguments %s is required': 'Обязателен один из аргументов: %s',
+    'not allowed with argument %s': 'не разрешено с аргументом %s',
+}
+_orig_argparse_gettext = getattr(argparse, '_', lambda s: s)
+argparse._ = lambda s: _ARGPARSE_RU.get(s, _orig_argparse_gettext(s))
+
 # Гарантируем корректный импорт пакета sto при запуске из любого каталога
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
@@ -413,7 +436,13 @@ def main():
 
     parser = argparse.ArgumentParser(
         prog="sto",
-        description=f"Автоматическое форматирование DOCX документов по стандарту СТО 7.5.04–2019 v{__version__} (СибГУ им. М.Ф. Решетнева)"
+        description=f"Автоматическое форматирование DOCX документов по стандарту СТО 7.5.04–2019 v{__version__} (СибГУ им. М.Ф. Решетнева)",
+        add_help=False
+    )
+    parser.add_argument(
+        "-h", "--help",
+        action="help",
+        help="Показать эту справку и выйти"
     )
     parser.add_argument(
         "--version", "-v",
