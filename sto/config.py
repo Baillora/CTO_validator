@@ -4,6 +4,9 @@
 """
 import re
 
+# Версия программы
+VERSION = '1.2.0'
+
 # Гарнитура по СТО 7.5.04–2019 (п. 7.1.2) - строго Liberation Serif по умолчанию
 PRIMARY_FONT = 'Liberation Serif'
 FALLBACK_FONT = 'PT Astra Serif'

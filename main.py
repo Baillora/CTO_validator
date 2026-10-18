@@ -14,6 +14,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from sto import __version__
 from sto.formatter import process_docx_document
 
 
@@ -126,7 +127,8 @@ def process_batch(
         print(f"\n[!] В папке '{folder_path}' не найдено файлов .docx для обработки.")
         return
 
-    print(f"\n[>] Запуск пакетной обработки (СТО 7.5.04–2019)")
+    print(f"\n[>] СТО 7.5.04–2019 Нормоконтроль и оформление v{__version__} (СибГУ)")
+    print(f"[>] Запуск пакетной обработки DOCX")
     print(f"[>] Каталог: {folder_path}")
     print(f"[>] Найдено документов: {len(docx_files)}")
     if work_type:
@@ -231,7 +233,7 @@ def interactive_mode():
 
     print("=" * 75)
     print("   СТО 7.5.04–2019: АВТОМАТИЧЕСКИЙ НОРМОКОНТРОЛЬ И ОФОРМЛЕНИЕ DOCX")
-    print("   Сибирский государственный университет науки и технологий (СибГУ)")
+    print(f"   Версия: {__version__} | СибГУ им. М.Ф. Решетнева")
     print("=" * 75)
     print("\n[ИНТЕРАКТИВНЫЙ РЕЖИМ]")
     print("Подсказка: вы можете просто перетащить файл или папку мышью в это окно.\n")
@@ -410,7 +412,14 @@ def main():
     ]
 
     parser = argparse.ArgumentParser(
-        description="Автоматическое форматирование DOCX документов по стандарту СТО 7.5.04–2019 (СибГУ им. М.Ф. Решетнева)"
+        prog="sto",
+        description=f"Автоматическое форматирование DOCX документов по стандарту СТО 7.5.04–2019 v{__version__} (СибГУ им. М.Ф. Решетнева)"
+    )
+    parser.add_argument(
+        "--version", "-v",
+        action="version",
+        version=f"sto {__version__} (СТО 7.5.04–2019 СибГУ)",
+        help="Показать версию программы и выйти"
     )
     parser.add_argument("input_path", nargs="?", default=None, help="Путь к исходному DOCX файлу или папке для пакетной обработки")
     parser.add_argument("output_path", nargs="?", default=None, help="Путь для сохранения результата (или выходная папка при пакетном режиме)")
@@ -490,7 +499,8 @@ def main():
     output_path = os.path.abspath(args.output_path) if args.output_path else f"{base}_СТО{ext}"
     report_path = args.report_file or f"{os.path.splitext(output_path)[0]}_report.txt"
 
-    print(f"\n[>] Обработка документа: {target_input}")
+    print(f"\n[>] СТО 7.5.04–2019 Нормоконтроль и оформление v{__version__} (СибГУ)")
+    print(f"[>] Обработка документа: {target_input}")
     print(f"[>] Стандарт оформления: СТО 7.5.04–2019 (СибГУ)")
     if args.type:
         print(f"[>] Валидация структуры по Таблице 5.1: {args.type}")

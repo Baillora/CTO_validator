@@ -3,9 +3,8 @@
 (Сибирский государственный университет науки и технологий имени академика М.Ф. Решетнева)
 """
 
-__version__ = "1.0.0"
-
 from .config import (
+    VERSION,
     PRIMARY_FONT,
     FALLBACK_FONT,
     PAGE_WIDTH_MM,
@@ -26,6 +25,8 @@ from .config import (
     REQUIRED_STRUCTURE_BY_WORK_TYPE,
     WORK_TYPES,
 )
+
+__version__ = VERSION
 
 from .classifier import (
     analyze_document_zones,

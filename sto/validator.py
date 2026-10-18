@@ -17,7 +17,9 @@ from typing import List, Dict, Any, Optional, Tuple
 from docx.oxml.ns import qn
 
 try:
+    from . import config as cfg
     from .config import (
+        VERSION,
         BANNED_PRONOUNS_PATTERN,
         FORBIDDEN_TITLE_ABBREVIATIONS,
         VALID_APPENDIX_LETTERS,
@@ -29,7 +31,9 @@ try:
     )
     from .xml_helpers import safe_xpath, has_omath, has_drawing
 except ImportError:
+    from sto import config as cfg
     from sto.config import (
+        VERSION,
         BANNED_PRONOUNS_PATTERN,
         FORBIDDEN_TITLE_ABBREVIATIONS,
         VALID_APPENDIX_LETTERS,
@@ -68,7 +72,7 @@ class NormocontrolReport:
     def generate_report_text(self) -> str:
         lines = []
         lines.append("=" * 70)
-        lines.append("ОТЧЕТ ПО НОРМОКОНТРОЛЮ (СТО 7.5.04–2019 / СибГУ)")
+        lines.append(f"ОТЧЕТ ПО НОРМОКОНТРОЛЮ (СТО 7.5.04–2019 / СибГУ, v{cfg.VERSION})")
         lines.append("=" * 70)
         if self.work_type and self.work_type in REQUIRED_STRUCTURE_BY_WORK_TYPE:
             w_name = REQUIRED_STRUCTURE_BY_WORK_TYPE[self.work_type]['name']
