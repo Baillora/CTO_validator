@@ -17,6 +17,7 @@ try:
         RE_HEADING_1,
         RE_HEADING_2,
         RE_HEADING_3,
+        RE_HEADING_4,
         RE_APPENDIX_HEADING_2,
         RE_APPENDIX_HEADING_3,
         RE_TABLE_CAPTION,
@@ -33,6 +34,7 @@ except ImportError:
         RE_HEADING_1,
         RE_HEADING_2,
         RE_HEADING_3,
+        RE_HEADING_4,
         RE_APPENDIX_HEADING_2,
         RE_APPENDIX_HEADING_3,
         RE_TABLE_CAPTION,
@@ -70,6 +72,7 @@ class ParagraphType(Enum):
     HEADING_1 = "HEADING_1"
     HEADING_2 = "HEADING_2"
     HEADING_3 = "HEADING_3"
+    HEADING_4 = "HEADING_4"
     APPENDIX_HEADING = "APPENDIX_HEADING"
     NORMAL_TEXT = "NORMAL_TEXT"
 
@@ -302,6 +305,17 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
                 meta['number'] = f"{m_h3.group(1)}.{m_h3.group(2)}.{m_h3.group(3)}"
                 meta['clean_title'] = f"{meta['number']} {raw_title}"
                 return ParagraphType.HEADING_3, meta
+
+            m_h4 = RE_HEADING_4.match(text)
+            if m_h4 and len(text) < 120:
+                if not is_heading_style and is_word_list:
+                    return ParagraphType.NORMAL_TEXT, meta
+                raw_title = m_h4.group(5).strip().rstrip('.')
+                if raw_title.isupper():
+                    raw_title = raw_title.capitalize()
+                meta['number'] = f"{m_h4.group(1)}.{m_h4.group(2)}.{m_h4.group(3)}.{m_h4.group(4)}"
+                meta['clean_title'] = f"{meta['number']} {raw_title}"
+                return ParagraphType.HEADING_4, meta
 
     return ParagraphType.NORMAL_TEXT, meta
 

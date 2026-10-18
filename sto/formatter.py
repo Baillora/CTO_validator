@@ -46,7 +46,8 @@ try:
         strip_leading_tabs_and_spaces,
         set_paragraph_text_preserve_bookmarks,
         normalize_numbering_bullet_markers,
-        format_footnotes_xml
+        format_footnotes_xml,
+        clamp_drawing_width
     )
     from .classifier import analyze_document_zones, DocumentZone, ParagraphType
     from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text
@@ -73,7 +74,8 @@ except ImportError:
         strip_leading_tabs_and_spaces,
         set_paragraph_text_preserve_bookmarks,
         normalize_numbering_bullet_markers,
-        format_footnotes_xml
+        format_footnotes_xml,
+        clamp_drawing_width
     )
     from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
     from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text
@@ -213,9 +215,26 @@ def configure_document_styles(doc: Document):
     pf3.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf3.keep_with_next = True
 
-    # 6. Стили Оглавления TOC 1, TOC 2, TOC 3 (п. 6.4.1, 6.4.3 СТО, Приложение С)
+    # 5b. Heading 4 (Заголовки пунктов 4-го уровня, п. 7.4.11 СТО: 14 pt, курсив, НЕ жирный, outlineLvl=3)
+    s_h4 = get_or_create_style(doc, 'Heading 4')
+    clear_style_borders(s_h4)
+    set_style_outline_level(s_h4, 3)
+    s_h4.font.name = cfg.PRIMARY_FONT
+    s_h4.font.size = Pt(cfg.FONT_SIZE_MAIN)
+    s_h4.font.bold = False
+    s_h4.font.italic = True
+    s_h4.font.color.rgb = RGBColor(0, 0, 0)
+    pf4 = s_h4.paragraph_format
+    pf4.line_spacing = 1.0
+    pf4.space_before = Pt(0)
+    pf4.space_after = Pt(0)
+    pf4.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+    pf4.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    pf4.keep_with_next = True
+
+    # 6. Стили Оглавления TOC 1, TOC 2, TOC 3, TOC 4 (п. 6.4.1, 6.4.3 СТО, Приложение С)
     # Шрифт Liberation Serif 14 pt, одинарный интервал, без отступов до/после
-    for toc_name, left_ind_mm in [('TOC 1', 0), ('TOC 2', 5.0), ('TOC 3', 10.0)]:
+    for toc_name, left_ind_mm in [('TOC 1', 0), ('TOC 2', 5.0), ('TOC 3', 10.0), ('TOC 4', 15.0)]:
         try:
             s_toc = get_or_create_style(doc, toc_name)
             clear_style_borders(s_toc)
@@ -344,9 +363,13 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
             num_cols = len(table.columns) if table.columns else (len(table.rows[0].cells) if table.rows else 0)
             cell_size = cfg.FONT_SIZE_TABLE_MIN if (shrink_tables or num_cols >= 6) else cfg.FONT_SIZE_TABLE_CONTENT
 
+            seen_tcs = set()
             for row_idx, row in enumerate(table.rows):
                 is_header = (row_idx < header_rows_count)
                 for cell in row.cells:
+                    if cell._tc in seen_tcs:
+                        continue
+                    seen_tcs.add(cell._tc)
                     for p in cell.paragraphs:
                         clear_paragraph_borders(p)
                         p.paragraph_format.line_spacing = 1.0
@@ -572,6 +595,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # Рисунок с подписью в одном абзаце (Shift+Enter)
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
+                clamp_drawing_width(p, cfg.CONTENT_WIDTH_MM)
                 if idx in insert_empty_before:
                     create_empty_spacer(p, 'before', doc)
 
@@ -597,6 +621,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # Рисунки (абзацы только с изображением)
             if has_drawing(p):
+                clamp_drawing_width(p, cfg.CONTENT_WIDTH_MM)
                 if idx in insert_empty_before:
                     create_empty_spacer(p, 'before', doc)
 
@@ -693,6 +718,21 @@ def format_paragraphs(doc: Document, classified_items: list):
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
                 continue
 
+            # ЗАГОЛОВОК 4 УРОВНЯ / ПУНКТА (1.1.1.1 Наименование, п. 7.4.11 СТО: курсив, НЕ жирный, абзацный отступ, без точки)
+            if p_type == ParagraphType.HEADING_4:
+                clean_text = clean_run_text(meta.get('clean_title', p.text.strip()))
+                set_paragraph_text_preserve_bookmarks(p, clean_text)
+                p.style = get_or_create_style(doc, 'Heading 4')
+                suppress_hyphens(p)
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(0)
+                p.paragraph_format.keep_with_next = True
+                for run in p.runs:
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False, italic=True)
+                continue
+
             # ПРИЛОЖЕНИЕ (п. 7.10.2, 7.10.3)
             if p_type == ParagraphType.APPENDIX_HEADING:
                 letter = meta.get('letter')
@@ -759,6 +799,7 @@ def format_paragraphs(doc: Document, classified_items: list):
                         ParagraphType.HEADING_1,
                         ParagraphType.HEADING_2,
                         ParagraphType.HEADING_3,
+                        ParagraphType.HEADING_4,
                         ParagraphType.STRUCTURAL_HEADING,
                         ParagraphType.APPENDIX_HEADING
                     ):
@@ -991,7 +1032,7 @@ def replace_title_page(doc: Document, template_type: str):
         if re.search(r'\bЗАДАНИЕ\b', t_upper) or structural_title(p) is not None:
             break
         # Город и год внизу титульного листа (например "Красноярск 2024", "г. Красноярск, 2026 г.", "Красноярск – 20__")
-        if re.search(r'^\s*(?:г\.\s*)?[А-ЯЁа-яё\-]{3,}\b.*?\b(?:19\d\d|20\d\d|20_{1,4})\b', t, re.IGNORECASE) and len(t) < 60 and i >= 2:
+        if re.search(r'^\s*(?:г\.\s*)?(?:Красноярск|Железногорск|Лесосибирск|[А-ЯЁ][а-яё\-]{2,15})\s*[,–\-]?\s*(?:19\d\d|20\d\d|20_{1,4})\s*(?:г\.?)?\s*$', t, re.IGNORECASE) and len(t) < 60 and i >= 2:
             year_idx = i
             break
 
@@ -1124,41 +1165,57 @@ def update_document_via_word_com(docx_path: str) -> bool:
                             break
 
                     if split_row_idx and split_row_idx <= tbl.Rows.Count:
-                        # Номер таблицы из предшествующего абзаца
-                        cap_rng = doc_com.Range(max(0, tbl.Range.Start - 500), tbl.Range.Start)
-                        m_tbl = re.search(r'Таблица\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', cap_rng.Text)
-                        tbl_num = m_tbl.group(1) if m_tbl else ""
+                        # Проверяем доступ к колонкам таблицы.
+                        # Если таблица содержит вертикально объединенные ячейки, обращение к tbl.Columns или tbl.Cell
+                        # вызывает COM-ошибку 5991 ('Cannot access individual columns...').
+                        # В таком случае безопаснее не выполнять ручной Split, полагаясь на уже выставленный
+                        # HeadingFormat = -1 (w:tblHeader), который Word автоматически корректно рендерит на каждой странице.
+                        has_uniform_cols = False
+                        try:
+                            cols_count = tbl.Columns.Count
+                            has_uniform_cols = True
+                        except Exception:
+                            has_uniform_cols = False
 
-                        is_final = (tbl.Rows(tbl.Rows.Count).Range.Information(wdActiveEndPageNumber) == tbl.Rows(split_row_idx).Range.Information(wdActiveEndPageNumber))
-                        label = f"Окончание таблицы {tbl_num}" if (is_final and tbl_num) else (f"Продолжение таблицы {tbl_num}" if tbl_num else "Продолжение таблицы")
+                        if has_uniform_cols:
+                            try:
+                                # Номер таблицы из предшествующего абзаца
+                                cap_rng = doc_com.Range(max(0, tbl.Range.Start - 500), tbl.Range.Start)
+                                m_tbl = re.search(r'Таблица\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', cap_rng.Text)
+                                tbl_num = m_tbl.group(1) if m_tbl else ""
 
-                        # Разрезаем таблицу: метод Split создает пустой абзац между tbl и tbl_next
-                        tbl_next = tbl.Split(tbl.Rows(split_row_idx))
+                                is_final = (tbl.Rows(tbl.Rows.Count).Range.Information(wdActiveEndPageNumber) == tbl.Rows(split_row_idx).Range.Information(wdActiveEndPageNumber))
+                                label = f"Окончание таблицы {tbl_num}" if (is_final and tbl_num) else (f"Продолжение таблицы {tbl_num}" if tbl_num else "Продолжение таблицы")
 
-                        # Безопасно добавляем строку шапки во вторую часть таблицы без вызова Paste()
-                        new_header = tbl_next.Rows.Add(tbl_next.Rows(1))
-                        for c in range(1, tbl.Columns.Count + 1):
-                            new_header.Cells(c).Range.Text = tbl.Cell(1, c).Range.Text.rstrip('\r\x07')
-                        new_header.HeadingFormat = -1
-                        tbl_next.Rows.AllowBreakAcrossPages = 0
-                        tbl_next.Range.ParagraphFormat.LineSpacingRule = 0
-                        tbl_next.Range.ParagraphFormat.SpaceBefore = 0
-                        tbl_next.Range.ParagraphFormat.SpaceAfter = 0
+                                # Разрезаем таблицу: метод Split создает пустой абзац между tbl и tbl_next
+                                tbl_next = tbl.Split(tbl.Rows(split_row_idx))
 
-                        # Вставляем строку «Продолжение/Окончание таблицы N» в абзац между частями таблицы
-                        mid_rng = doc_com.Range(tbl.Range.End, tbl_next.Range.Start)
-                        mid_rng.InsertBefore(label)
-                        p_cont = mid_rng.Paragraphs(1)
-                        p_cont.Range.Font.Name = cfg.PRIMARY_FONT
-                        p_cont.Range.Font.Size = cfg.FONT_SIZE_TABLE_TITLE
-                        p_cont.Range.Font.Bold = False
-                        # СТО п. 7.6.10: выравнивание надписи справа, без абзацного отступа, привязка к следующему
-                        p_cont.Alignment = 2  # wdAlignParagraphRight
-                        p_cont.Range.ParagraphFormat.FirstLineIndent = 0
-                        p_cont.Range.ParagraphFormat.LineSpacingRule = 0  # wdLineSpaceSingle
-                        p_cont.Range.ParagraphFormat.SpaceBefore = 0
-                        p_cont.Range.ParagraphFormat.SpaceAfter = 0
-                        p_cont.Range.ParagraphFormat.KeepWithNext = -1
+                                # Безопасно добавляем строку шапки во вторую часть таблицы без вызова Paste()
+                                new_header = tbl_next.Rows.Add(tbl_next.Rows(1))
+                                for c in range(1, cols_count + 1):
+                                    new_header.Cells(c).Range.Text = tbl.Cell(1, c).Range.Text.rstrip('\r\x07')
+                                new_header.HeadingFormat = -1
+                                tbl_next.Rows.AllowBreakAcrossPages = 0
+                                tbl_next.Range.ParagraphFormat.LineSpacingRule = 0
+                                tbl_next.Range.ParagraphFormat.SpaceBefore = 0
+                                tbl_next.Range.ParagraphFormat.SpaceAfter = 0
+
+                                # Вставляем строку «Продолжение/Окончание таблицы N» в абзац между частями таблицы
+                                mid_rng = doc_com.Range(tbl.Range.End, tbl_next.Range.Start)
+                                mid_rng.InsertBefore(label)
+                                p_cont = mid_rng.Paragraphs(1)
+                                p_cont.Range.Font.Name = cfg.PRIMARY_FONT
+                                p_cont.Range.Font.Size = cfg.FONT_SIZE_TABLE_TITLE
+                                p_cont.Range.Font.Bold = False
+                                # СТО п. 7.6.10: выравнивание надписи справа, без абзацного отступа, привязка к следующему
+                                p_cont.Alignment = 2  # wdAlignParagraphRight
+                                p_cont.Range.ParagraphFormat.FirstLineIndent = 0
+                                p_cont.Range.ParagraphFormat.LineSpacingRule = 0  # wdLineSpaceSingle
+                                p_cont.Range.ParagraphFormat.SpaceBefore = 0
+                                p_cont.Range.ParagraphFormat.SpaceAfter = 0
+                                p_cont.Range.ParagraphFormat.KeepWithNext = -1
+                            except Exception:
+                                pass
             except Exception:
                 pass
             t_idx += 1

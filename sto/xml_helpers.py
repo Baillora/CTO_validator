@@ -35,7 +35,11 @@ def safe_xpath(element, query: str):
     try:
         return raw_el.xpath(query)
     except Exception:
-        return []
+        try:
+            from docx.oxml.ns import nsmap
+            return raw_el.xpath(query, namespaces=nsmap)
+        except Exception:
+            return []
 
 
 RPR_ELEMENT_ORDER = [
@@ -485,26 +489,63 @@ def detect_header_row_count(table) -> int:
     Определяет количество строк шапки таблицы (1 или 2).
     Двухэтажная шапка (2 строки) определяется наличием:
     - w:tblHeader на 2-й строке
-    - объединенных ячеек по вертикали (w:vMerge) между 1-й и 2-й строками
-    - объединенных ячеек по горизонтали (w:gridSpan) в 1-й строке при общей высоте >= 3 строк
+    - объединенных ячеек по вертикали (w:vMerge continuation в строке 1),
+      связанных с наличием w:vMerge="restart" или w:gridSpan в строке 0
+    - объединенных колонок (w:gridSpan > 1) в строке 0 при высоте таблицы >= 3 строк
     """
     if table is None or len(table.rows) < 2:
         return 1
 
-    # Если на второй строке явно прописан tblHeader
+    # 1. Если на второй строке явно прописан tblHeader
     trPr1 = table.rows[1]._tr.get_or_add_trPr()
     if trPr1.find(qn('w:tblHeader')) is not None:
         return 2
 
-    # Проверяем наличие vMerge или gridSpan в первой строке (при условии, что строк >= 3)
+    # 2. Проверяем наличие двухэтажной шапки при высоте таблицы >= 3 строк
     if len(table.rows) >= 3:
+        # а) Если python-docx уже связал ячейки строки 0 и 1 (строка 1 ссылается на cell из строки 0)
+        if any(c0._tc is c1._tc for c0, c1 in zip(table.rows[0].cells, table.rows[1].cells)):
+            return 2
+
+        # б) Проверяем наличие gridSpan или vMerge в строке 0
+        row0_has_vmerge_restart = False
+        row0_has_gridspan = False
         for cell in table.rows[0].cells:
             tcPr = cell._tc.get_or_add_tcPr()
-            if tcPr.find(qn('w:gridSpan')) is not None or tcPr.find(qn('w:vMerge')) is not None:
-                return 2
-        for cell in table.rows[1].cells:
-            tcPr = cell._tc.get_or_add_tcPr()
-            if tcPr.find(qn('w:vMerge')) is not None:
+            vm = tcPr.find(qn('w:vMerge'))
+            if vm is not None:
+                val = vm.get(qn('w:val'))
+                if val in (None, 'restart'):
+                    row0_has_vmerge_restart = True
+            gs = tcPr.find(qn('w:gridSpan'))
+            if gs is not None:
+                val = gs.get(qn('w:val'))
+                try:
+                    if int(val) > 1:
+                        row0_has_gridspan = True
+                except (ValueError, TypeError):
+                    row0_has_gridspan = True
+
+        # в) Проверяем реальные XML элементы ячеек строки 1 (_tr.findall('w:tc'))
+        row1_has_vmerge_continue = False
+        for tc in table.rows[1]._tr.findall(qn('w:tc')):
+            tcPr = tc.find(qn('w:tcPr'))
+            if tcPr is not None:
+                vm = tcPr.find(qn('w:vMerge'))
+                if vm is not None:
+                    val = vm.get(qn('w:val'))
+                    # val == 'restart' — это начало объединения данных (строка 1 -> 2), НЕ продолжение шапки!
+                    if val in (None, 'continue'):
+                        row1_has_vmerge_continue = True
+
+        if row1_has_vmerge_continue and (row0_has_vmerge_restart or row0_has_gridspan):
+            return 2
+        if row0_has_gridspan and row0_has_vmerge_restart:
+            return 2
+        if row0_has_gridspan:
+            unique_tcs_0 = len(set(c._tc for c in table.rows[0].cells))
+            unique_tcs_1 = len(set(c._tc for c in table.rows[1].cells))
+            if unique_tcs_1 > unique_tcs_0:
                 return 2
 
     return 1
@@ -667,34 +708,100 @@ def normalize_numbering_bullet_markers(doc):
 def format_footnotes_xml(doc):
     """
     Приводит подстрочные сноски в word/footnotes.xml к гарнитуре Liberation Serif 10 pt (п. 7.8.3 СТО).
+    Пропускает служебные разделители (id < 1), настраивает межстрочный интервал абзаца
+    (1.0 интервал, 0 pt до/после) и сохраняет надстрочные знаки ссылок на сноски.
     """
     try:
         for rel in doc.part.rels.values():
             if 'footnotes' in str(rel.reltype):
                 fn_part = rel.target_part
                 fn_elm = fn_part.element
-                for r in fn_elm.findall('.//' + qn('w:r')):
-                    rPr = r.find(qn('w:rPr'))
-                    if rPr is None:
-                        rPr = OxmlElement('w:rPr')
-                        r.insert(0, rPr)
-                    rFonts = rPr.find(qn('w:rFonts'))
-                    if rFonts is None:
-                        rFonts = OxmlElement('w:rFonts')
-                        rPr.append(rFonts)
-                    rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
-                    rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
-                    rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
-                    sz = rPr.find(qn('w:sz'))
-                    if sz is None:
-                        sz = OxmlElement('w:sz')
-                        rPr.append(sz)
-                    sz.set(qn('w:val'), '20')  # 10 pt = 20 half-points
-                    szCs = rPr.find(qn('w:szCs'))
-                    if szCs is None:
-                        szCs = OxmlElement('w:szCs')
-                        rPr.append(szCs)
-                    szCs.set(qn('w:val'), '20')
-                    sort_rpr_elements(rPr)
+                for fn in fn_elm.findall(qn('w:footnote')):
+                    try:
+                        fn_id = int(fn.get(qn('w:id'), '0'))
+                    except (ValueError, TypeError):
+                        continue
+                    # Служебные разделители Word (id="-1" - separator, id="0" - continuationSeparator) не модифицируем
+                    if fn_id < 1:
+                        continue
+                    fn_type = fn.get(qn('w:type'))
+                    if fn_type in ('separator', 'continuationSeparator'):
+                        continue
+
+                    for p in fn.findall(qn('w:p')):
+                        pPr = p.find(qn('w:pPr'))
+                        if pPr is None:
+                            pPr = OxmlElement('w:pPr')
+                            p.insert(0, pPr)
+
+                        spacing = pPr.find(qn('w:spacing'))
+                        if spacing is None:
+                            spacing = OxmlElement('w:spacing')
+                            pPr.append(spacing)
+                        spacing.set(qn('w:before'), '0')
+                        spacing.set(qn('w:after'), '0')
+                        spacing.set(qn('w:line'), '240')
+                        spacing.set(qn('w:lineRule'), 'auto')
+                        sort_ppr_elements(pPr)
+
+                        for r in p.findall(qn('w:r')):
+                            rPr = r.find(qn('w:rPr'))
+                            if rPr is None:
+                                rPr = OxmlElement('w:rPr')
+                                r.insert(0, rPr)
+                            rFonts = rPr.find(qn('w:rFonts'))
+                            if rFonts is None:
+                                rFonts = OxmlElement('w:rFonts')
+                                rPr.append(rFonts)
+                            rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
+                            rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
+                            rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
+                            sz = rPr.find(qn('w:sz'))
+                            if sz is None:
+                                sz = OxmlElement('w:sz')
+                                rPr.append(sz)
+                            sz.set(qn('w:val'), '20')  # 10 pt = 20 half-points
+                            szCs = rPr.find(qn('w:szCs'))
+                            if szCs is None:
+                                szCs = OxmlElement('w:szCs')
+                                rPr.append(szCs)
+                            szCs.set(qn('w:val'), '20')
+                            sort_rpr_elements(rPr)
+    except Exception:
+        pass
+
+
+def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
+    """
+    Масштабирует изображения, выходящие за пределы рабочей полосы (170 мм = 6120000 EMU),
+    пропорционально уменьшая их ширину и высоту (п. 7.7.1 СТО).
+    """
+    if paragraph is None:
+        return
+    p_elm = getattr(paragraph, '_p', getattr(paragraph, '_element', None))
+    if p_elm is None:
+        return
+
+    max_emu = int(max_width_mm * 36000)
+    try:
+        # DrawingML элементы (wp:inline, wp:anchor)
+        for extent in safe_xpath(p_elm, './/wp:inline/wp:extent | .//wp:anchor/wp:extent'):
+            cx_str = extent.get('cx')
+            cy_str = extent.get('cy')
+            if cx_str and cy_str:
+                cx = int(cx_str)
+                cy = int(cy_str)
+                if cx > max_emu and cx > 0:
+                    scale = max_emu / cx
+                    new_cx = max_emu
+                    new_cy = int(cy * scale)
+                    extent.set('cx', str(new_cx))
+                    extent.set('cy', str(new_cy))
+
+                    drawing_parent = extent.getparent()
+                    if drawing_parent is not None:
+                        for a_ext in safe_xpath(drawing_parent, './/a:xfrm/a:ext'):
+                            a_ext.set('cx', str(new_cx))
+                            a_ext.set('cy', str(new_cy))
     except Exception:
         pass

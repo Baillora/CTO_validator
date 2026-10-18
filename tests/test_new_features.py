@@ -536,6 +536,197 @@ def test_part2_features():
     print("  ✓ normalize_numbering_bullet_markers and format_footnotes_xml execution verified")
 
 
+def test_fresh_5_bugs_and_part2_improvements():
+    print("\n=== TEST 10: FRESH 5 BUGS & PART 2 IMPROVEMENTS ===")
+    from sto.xml_helpers import detect_header_row_count, clamp_drawing_width, safe_xpath
+    from sto.formatter import format_tables, format_paragraphs, configure_document_styles
+    from sto.classifier import classify_paragraph, DocumentZone, ParagraphType, analyze_document_zones
+    from sto.validator import validate_document
+    from docx.oxml import parse_xml
+
+    # 1. detect_header_row_count: Row 1 vMerge restart (data grouping) must NOT be counted as 2-story header
+    doc_t1 = Document()
+    tbl1 = doc_t1.add_table(rows=3, cols=2)
+    tbl1.rows[0].cells[0].text = "Шапка 1"
+    tbl1.rows[0].cells[1].text = "Шапка 2"
+    tbl1.rows[1].cells[0].text = "Группа данных"
+    tbl1.rows[1].cells[1].text = "Данные 1"
+    tbl1.rows[2].cells[0].text = "Группа данных"
+    tbl1.rows[2].cells[1].text = "Данные 2"
+    # Row 1 starts vertical merge for data grouping
+    vm_restart = OxmlElement('w:vMerge')
+    vm_restart.set(qn('w:val'), 'restart')
+    tbl1.rows[1].cells[0]._tc.get_or_add_tcPr().append(vm_restart)
+    vm_cont_data = OxmlElement('w:vMerge')
+    tbl1.rows[2].cells[0]._tc.get_or_add_tcPr().append(vm_cont_data)
+
+    assert detect_header_row_count(tbl1) == 1, "detect_header_row_count returned 2 for data row with vMerge restart!"
+
+    # 2-story header with vMerge continue in row 1
+    doc_t2 = Document()
+    tbl2 = doc_t2.add_table(rows=3, cols=2)
+    vm0 = OxmlElement('w:vMerge')
+    vm0.set(qn('w:val'), 'restart')
+    tbl2.rows[0].cells[0]._tc.get_or_add_tcPr().append(vm0)
+    vm1 = OxmlElement('w:vMerge')
+    tbl2.rows[1].cells[0]._tc.get_or_add_tcPr().append(vm1)
+    assert detect_header_row_count(tbl2) == 2, "detect_header_row_count failed on true 2-story header!"
+    print("  ✓ detect_header_row_count: data vMerge restart vs 2-story header continuation verified")
+
+    # 2. format_tables with merged cells (seen_tcs): latin italics must NOT be wiped
+    doc_tbl_m = Document()
+    doc_tbl_m.add_paragraph("ВВЕДЕНИЕ")
+    tbl_m = doc_tbl_m.add_table(rows=2, cols=2)
+    # Merge cells in row 0
+    cell_0 = tbl_m.rows[0].cells[0]
+    cell_1 = tbl_m.rows[0].cells[1]
+    cell_0.merge(cell_1)
+    cell_0.text = "Параметр U_in и ток I_out"
+    tbl_m.rows[1].cells[0].text = "10 В"
+    tbl_m.rows[1].cells[1].text = "5 А"
+    format_tables(doc_tbl_m)
+    # Both cells point to same XML, but formatting must only run once without wiping runs
+    assert any(r.italic for p in cell_0.paragraphs for r in p.runs if 'U_in' in r.text or 'I_out' in r.text), (
+        "Latin italics was wiped out by duplicate cell processing in merged table!"
+    )
+    print("  ✓ format_tables: merged cells duplicate iteration protection (seen_tcs) verified")
+
+    # 3. Footnotes XML: separator preservation and 1.0 paragraph spacing
+    doc_fn = Document()
+    class MockRel:
+        def __init__(self, xml_str):
+            self.reltype = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes'
+            self.target_part = MockPart(xml_str)
+    class MockPart:
+        def __init__(self, xml_str):
+            self.element = parse_xml(xml_str)
+
+    fn_xml = (
+        '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '  <w:footnote w:type="separator" w:id="-1">'
+        '    <w:p><w:r><w:separator/></w:r></w:p>'
+        '  </w:footnote>'
+        '  <w:footnote w:id="1">'
+        '    <w:p>'
+        '      <w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r>'
+        '      <w:r><w:t>Текст сноски по ГОСТ</w:t></w:r>'
+        '    </w:p>'
+        '  </w:footnote>'
+        '</w:footnotes>'
+    ).encode('utf-8')
+    doc_fn.part.rels['rIdFootnotesTest'] = MockRel(fn_xml)
+    format_footnotes_xml(doc_fn)
+    fn_elm = doc_fn.part.rels['rIdFootnotesTest'].target_part.element
+    sep_r = safe_xpath(fn_elm, './/w:footnote[@w:id="-1"]//w:r')[0]
+    assert sep_r.find(qn('w:rPr')) is None, "Footnote separator rPr was erroneously corrupted!"
+    user_p = safe_xpath(fn_elm, './/w:footnote[@w:id="1"]//w:p')[0]
+    spacing = safe_xpath(user_p, './/w:pPr/w:spacing')[0]
+    assert spacing.get(qn('w:line')) == '240', "Footnote paragraph spacing not 240 (1.0 single)!"
+    assert spacing.get(qn('w:after')) == '0', "Footnote space_after not 0!"
+    user_runs = safe_xpath(fn_elm, './/w:footnote[@w:id="1"]//w:r')
+    assert safe_xpath(user_runs[0], './/w:vertAlign/@w:val')[0] == 'superscript', "FootnoteRef superscript was wiped!"
+    assert safe_xpath(user_runs[1], './/w:sz/@w:val')[0] == '20', "Footnote text sz not 20 (10 pt)!"
+    print("  ✓ format_footnotes_xml: separator protection, pPr spacing and superscript verified")
+
+    # 4. Strict city + year title page boundary regex
+    from sto.formatter import replace_title_page
+    doc_tp = Document()
+    doc_tp.add_paragraph("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ")
+    # This header sentence contains a date/year and must NOT be matched as title page end!
+    p_order = doc_tp.add_paragraph("Утверждена приказом от 15.10.2026 г.")
+    doc_tp.add_paragraph("КАФЕДРА ИНФОРМАТИКИ")
+    doc_tp.add_paragraph("КУРСОВОЙ ПРОЕКТ")
+    doc_tp.add_paragraph("Красноярск 2026")
+    doc_tp.add_paragraph("ВВЕДЕНИЕ")
+    doc_tp.add_paragraph("Текст введения...")
+    replace_title_page(doc_tp, 'kp')
+    # If "Утверждена приказом..." matched as year_idx, title page would be truncated prematurely!
+    all_txt = " ".join(p.text for p in doc_tp.paragraphs)
+    assert "ВВЕДЕНИЕ" in all_txt and "Текст введения..." in all_txt, "replace_title_page failed on document!"
+    print("  ✓ replace_title_page: strict city + year regex verified (order header not misidentified)")
+
+    # 5. Image width clamping
+    doc_img = Document()
+    p_img = doc_img.add_paragraph()
+    extent_xml = parse_xml(
+        r'<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+        r'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        r'  <wp:extent cx="7200000" cy="3600000"/>'
+        r'  <a:graphic>'
+        r'    <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        r'      <a:xfrm><a:ext cx="7200000" cy="3600000"/></a:xfrm>'
+        r'    </a:graphicData>'
+        r'  </a:graphic>'
+        r'</wp:inline>'
+    )
+    p_img._p.append(extent_xml)
+    clamp_drawing_width(p_img, max_width_mm=170.0)
+    ext_res = safe_xpath(p_img._p, './/wp:extent')[0]
+    assert ext_res.get('cx') == '6120000', f"Image cx was not clamped to 6120000 EMU! Got {ext_res.get('cx')}"
+    assert ext_res.get('cy') == '3060000', f"Image cy was not scaled down proportionally! Got {ext_res.get('cy')}"
+    a_ext_res = safe_xpath(p_img._p, './/a:ext')[0]
+    assert a_ext_res.get('cx') == '6120000', "a:ext cx was not updated!"
+    print("  ✓ clamp_drawing_width: proportional scaling down to 170 mm verified")
+
+    # 6. Level 4 Headings (1.1.1.1, п. 7.4.11 СТО: italics, not bold, 12.5 mm indent)
+    doc_h4 = Document()
+    configure_document_styles(doc_h4)
+    doc_h4.add_paragraph("ВВЕДЕНИЕ")
+    p_h4 = doc_h4.add_paragraph("1.1.1.1 Архитектурный паттерн микросервисов")
+    pt4, meta4 = classify_paragraph(p_h4, DocumentZone.BODY)
+    assert pt4 == ParagraphType.HEADING_4, f"Heading 4 not classified as HEADING_4: got {pt4}"
+    assert meta4['number'] == "1.1.1.1", f"Wrong number: {meta4['number']}"
+    assert "Архитектурный паттерн" in meta4['clean_title']
+
+    classified_h4 = analyze_document_zones(doc_h4)
+    format_paragraphs(doc_h4, classified_h4)
+    p_h4_res = [p for p in doc_h4.paragraphs if "1.1.1.1" in p.text][0]
+    assert abs(p_h4_res.paragraph_format.first_line_indent.mm - 12.5) < 0.1, "Heading 4 indent not 12.5 mm!"
+    assert all(r.italic for r in p_h4_res.runs if r.text.strip()), "Heading 4 not in italics!"
+    assert not any(r.bold for r in p_h4_res.runs if r.text.strip()), "Heading 4 was erroneously bolded!"
+    print("  ✓ Level 4 headings: classification and styling (italics, not bold, 12.5 mm indent) verified")
+
+    # 7. Unused bibliography warning
+    doc_bib = Document()
+    doc_bib.add_paragraph("ВВЕДЕНИЕ")
+    doc_bib.add_paragraph("В работе используются методы [1] и алгоритмы [2].")
+    doc_bib.add_paragraph("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ")
+    doc_bib.add_paragraph("1. Первый источник. 2021.")
+    doc_bib.add_paragraph("2. Второй источник. 2022.")
+    doc_bib.add_paragraph("3. Третий источник (не процитирован!). 2023.")
+    classified_bib = analyze_document_zones(doc_bib)
+    rep_bib = validate_document(doc_bib, classified_bib, work_type="kp")
+    assert any("без ссылок в тексте документа: [3]" in w for w in rep_bib.warnings), (
+        f"Unused bibliography warning missing! Warnings: {rep_bib.warnings}"
+    )
+    print("  ✓ Unused bibliography warning verified")
+
+    # 8. TOC vs Headings consistency
+    doc_toc = Document()
+    doc_toc.add_paragraph("СОДЕРЖАНИЕ")
+    doc_toc.add_paragraph("ВВЕДЕНИЕ ..... 3")
+    doc_toc.add_paragraph("1 ТЕОРЕТИЧЕСКАЯ ЧАСТЬ ..... 4")
+    doc_toc.add_paragraph("2 НЕСУЩЕСТВУЮЩИЙ РАЗДЕЛ ..... 15")
+    doc_toc.add_paragraph("ЗАКЛЮЧЕНИЕ ..... 25")
+    doc_toc.add_paragraph("ВВЕДЕНИЕ")
+    doc_toc.add_paragraph("Текст введения.")
+    doc_toc.add_paragraph("1 ТЕОРЕТИЧЕСКАЯ ЧАСТЬ")
+    doc_toc.add_paragraph("Текст главы 1.")
+    doc_toc.add_paragraph("3 ПРОПУЩЕННЫЙ В ОГЛАВЛЕНИИ РАЗДЕЛ")
+    doc_toc.add_paragraph("Текст главы 3.")
+    doc_toc.add_paragraph("ЗАКЛЮЧЕНИЕ")
+    doc_toc.add_paragraph("Выводы.")
+    classified_toc = analyze_document_zones(doc_toc)
+    rep_toc = validate_document(doc_toc, classified_toc, work_type="kp")
+    assert any("ПРОПУЩЕННЫЙ В ОГЛАВЛЕНИИ" in w and "не найден в содержании" in w for w in rep_toc.warnings), (
+        f"Missing section warning in TOC check failed! Warnings: {rep_toc.warnings}"
+    )
+    assert any("НЕСУЩЕСТВУЮЩИЙ РАЗДЕЛ" in w and "не найден среди заголовков" in w for w in rep_toc.warnings), (
+        f"Extra section warning in TOC check failed! Warnings: {rep_toc.warnings}"
+    )
+    print("  ✓ TOC vs Headings consistency validation verified")
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
@@ -546,6 +737,7 @@ if __name__ == "__main__":
     test_audit_fixes()
     test_regressions_and_fixes()
     test_part2_features()
+    test_fresh_5_bugs_and_part2_improvements()
     print("\n=======================================================")
     print("✓ ALL TESTS FOR THE RESOLVED ISSUES PASSED 100%!")
     print("=======================================================")

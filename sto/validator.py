@@ -369,6 +369,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     foreign_order_warned = False
     title_consecutive_empty = 0
     max_title_consecutive_empty = 0
+    manual_toc_entries = []
+    actual_headings = []
+    current_structural_name = ""
 
     for idx, (p, zone, p_type, meta) in enumerate(classified_items, start=1):
         text = p.text.strip()
@@ -442,8 +445,23 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             # Сбор ссылок на источники в квадратных скобках вида [1], [1, 2], [1-3], [1, с. 47], [2; 3, с. 40-46] (СТО п. 7.8.2)
             cited_sources.update(extract_citation_sources(text))
 
+        # Сбор пунктов ручного оглавления в зоне TOC_ABBR и заголовков документа (СТО п. 6.4.1)
+        if p_type.value == "STRUCTURAL_HEADING":
+            current_structural_name = meta.get('title', text).upper()
+
+        if zone.value == "TOC_ABBR" and any(k in current_structural_name for k in ['СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ']):
+            m_toc = re.match(r'^(.*?)(?:\t|\.{2,}|…|\.\s\.\s\.)\s*(\d+)\s*$', text)
+            if m_toc:
+                t_title = m_toc.group(1).strip()
+                if t_title and not any(k in t_title.upper() for k in ['СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ']):
+                    manual_toc_entries.append((t_title, m_toc.group(2)))
+
+        if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4", "STRUCTURAL_HEADING", "APPENDIX_HEADING"):
+            if zone.value not in ("TITLE_ASSIGNMENT", "TOC_ABBR"):
+                actual_headings.append((text, p_type.value))
+
         # 2. Проверка заголовков и подписей на запрещенные сокращения и точки в конце
-        if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
+        if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
             if p_type.value == "HEADING_1" and zone.value == "BODY":
                 m_h1 = re.match(r'^(?:Глава|Раздел)?\s*(\d+)', text, re.IGNORECASE)
                 if m_h1:
@@ -679,7 +697,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     check_numbering_continuity(figure_numbers, "Рисунок", "7.7.2", report)
     check_numbering_continuity(formula_numbers, "Формула", "7.5.2", report)
 
-    # Проверка ссылок на библиографические источники (п. 7.8.2 СТО)
+    # Проверка ссылок на библиографические источники (п. 7.8.2, 7.8.4 СТО)
     if report.stats['sources_count'] > 0:
         bad_refs = [n for n in cited_sources if n > report.stats['sources_count']]
         if bad_refs:
@@ -692,6 +710,20 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 "В тексте документа не обнаружено ссылок на источники в квадратных скобках вида [N] "
                 "(СТО п. 7.8.2: ссылки на использованные источники в тексте обязательны)"
             )
+
+        # СТО п. 6.9.1, 7.8.4: в список включают только те источники, на которые есть ссылки в тексте
+        if cited_sources:
+            unused = set(range(1, report.stats['sources_count'] + 1)) - cited_sources
+            if unused:
+                unused_sorted = sorted(unused)
+                if len(unused_sorted) <= 5:
+                    unused_str = ", ".join(f"[{u}]" for u in unused_sorted)
+                else:
+                    unused_str = f"[{unused_sorted[0]}], [{unused_sorted[1]}], ... (всего {len(unused_sorted)} наим.)"
+                report.add_warning(
+                    f"В Списке использованных источников есть источники без ссылок в тексте документа: {unused_str} "
+                    f"(СТО п. 6.9.1, 7.8.4: все включенные в список источники должны иметь ссылки в тексте)"
+                )
 
     # Проверка ссылок на приложения в тексте (СТО п. 7.10.2)
     body_paragraphs_text = [
@@ -854,7 +886,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     found_elements.add('СОДЕРЖАНИЕ')
                 if 'СПИСОК' in t and ('ИСТОЧНИК' in t or 'ЛИТЕРАТУР' in t):
                     found_elements.add('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ')
-            elif p_t.value in ("HEADING_1", "HEADING_2", "HEADING_3") and z.value == "BODY":
+            elif p_t.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4") and z.value == "BODY":
                 found_elements.add('ОСНОВНАЯ ЧАСТЬ')
             elif p_t.value == "APPENDIX_HEADING" or z.value == "APPENDIX":
                 found_elements.add('ПРИЛОЖЕНИЯ')
@@ -885,5 +917,40 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             "Для конструкторских и технологических курсовых/дипломных проектов (КП, ВКР специалитета) "
             "технического профиля СТО допускает использование основной надписи и рамок по ГОСТ 2.104 (ЕСКД)"
         )
+
+    # 8. Проверка соответствия ручного оглавления реальным заголовкам (СТО п. 6.4.1)
+    if len(manual_toc_entries) >= 2:
+        def norm_title(s: str) -> str:
+            return re.sub(r'[^а-яёa-z0-9]', '', s.lower())
+
+        toc_norms = [norm_title(t[0]) for t in manual_toc_entries]
+
+        # Проверяем основные заголовки текста (главы 1 уровня, введение, заключение, список источников)
+        for h_text, h_type in actual_headings:
+            h_norm = norm_title(h_text)
+            if not h_norm:
+                continue
+            if h_type in ("HEADING_1", "STRUCTURAL_HEADING"):
+                if any(k in h_text.upper() for k in ['АННОТАЦИЯ', 'ABSTRACT', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ']):
+                    continue
+                matched = any(h_norm == tn or h_norm in tn or tn in h_norm for tn in toc_norms)
+                if not matched:
+                    report.add_warning(
+                        f"Раздел «{h_text[:60]}» присутствует в тексте документа, но не найден в содержании "
+                        f"(СТО п. 6.4.1: содержание должно включать все разделы работы)"
+                    )
+
+        # Проверяем пункты оглавления, чтобы не было несуществующих разделов
+        doc_norms = [norm_title(h[0]) for h in actual_headings]
+        for t_title, _ in manual_toc_entries:
+            t_norm = norm_title(t_title)
+            if not t_norm:
+                continue
+            matched = any(t_norm == dn or t_norm in dn or dn in t_norm for dn in doc_norms)
+            if not matched:
+                report.add_warning(
+                    f"Пункт оглавления «{t_title[:60]}» не найден среди заголовков в тексте документа "
+                    f"(СТО п. 6.4.1: наименования в содержании должны точно соответствовать заголовкам в тексте)"
+                )
 
     return report
