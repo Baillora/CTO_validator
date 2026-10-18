@@ -5,7 +5,7 @@
 import re
 
 # Версия программы
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 
 # Гарнитура по СТО 7.5.04–2019 (п. 7.1.2) - строго Liberation Serif по умолчанию
 PRIMARY_FONT = 'Liberation Serif'

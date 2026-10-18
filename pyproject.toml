@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sto-validator"
-version = "1.2.0"
+version = "1.2.1"
 description = "Автоматический нормоконтроль и форматирование DOCX документов по стандарту СТО 7.5.04–2019 (СибГУ им. М.Ф. Решетнева)"
 authors = [
     { name = "Baillora" }

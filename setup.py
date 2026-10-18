@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="sto-validator",
-    version="1.2.0",
+    version="1.2.1",
     description="Автоматический нормоконтроль и форматирование DOCX по СТО 7.5.04–2019 (СибГУ)",
     author="Baillora",
     packages=find_packages(),
