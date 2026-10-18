@@ -25,7 +25,8 @@ try:
         RE_APPENDIX,
         RE_APPENDIX_STATUS,
         VALID_APPENDIX_LETTERS,
-        CODE_FONTS
+        CODE_FONTS,
+        LAB_HEADINGS_NAMES
     )
     from .xml_helpers import has_drawing, has_omath, safe_xpath
 except ImportError:
@@ -42,7 +43,8 @@ except ImportError:
         RE_APPENDIX,
         RE_APPENDIX_STATUS,
         VALID_APPENDIX_LETTERS,
-        CODE_FONTS
+        CODE_FONTS,
+        LAB_HEADINGS_NAMES
     )
     from sto.xml_helpers import has_drawing, has_omath, safe_xpath
 
@@ -121,10 +123,12 @@ def structural_title(p) -> str:
     # Исключаем строки оглавления с отточием, табуляцией или номером страницы в конце
     if re.search(r'(\t|\.{3,}|…|\.\s\.\s\.)\s*\d+\s*$', text):
         return None
-    # Исключаем строки, заканчивающиеся двоеточием или точкой с запятой
-    if text.endswith((':', ';')):
+    # Очищаем возможные концевые слеши, двоеточия, точки и точку с запятой в заголовке
+    # (например: "ХОД РАБОТЫ\" или "ХОД РАБОТЫ:")
+    clean_text = re.sub(r'[\s\\/.:;]+$', '', text)
+    if not clean_text:
         return None
-    m = RE_STRUCTURAL_HEADINGS.match(text)
+    m = RE_STRUCTURAL_HEADINGS.match(clean_text)
     if m:
         return m.group(1).upper()
     return None
@@ -339,22 +343,23 @@ def analyze_document_zones(doc) -> List[Tuple[object, DocumentZone, ParagraphTyp
         if st:
             if any(k in st for k in ['АННОТАЦИЯ', 'ABSTRACT', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'ПЕРЕЧЕНЬ СОКРАЩЕНИЙ', 'ПЕРЕЧЕНЬ УСЛОВНЫХ']):
                 current_zone = DocumentZone.TOC_ABBR
-            elif any(k in st for k in ['ВВЕДЕНИЕ']):
-                current_zone = DocumentZone.BODY
             elif any(k in st for k in ['СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ', 'СПИСОК ЛИТЕРАТУРЫ', 'БИБЛИОГРАФИЧЕСКИЙ СПИСОК']):
                 current_zone = DocumentZone.REFERENCES
-            elif any(k in st for k in ['ЗАКЛЮЧЕНИЕ', 'ВЫВОДЫ', 'ВЫВОД']):
+            elif any(k in st for k in ['ВВЕДЕНИЕ', 'ЗАКЛЮЧЕНИЕ', 'ВЫВОДЫ', 'ВЫВОД']) or st in LAB_HEADINGS_NAMES:
                 current_zone = DocumentZone.BODY
         else:
-            m_app_check = RE_APPENDIX.match(text)
-            if m_app_check:
-                current_zone = DocumentZone.APPENDIX
-                raw_l = m_app_check.group(2).upper()
-                current_appendix_letter = LATIN_TO_CYRILLIC_LOOKALIKES.get(raw_l, raw_l)
-                has_status = bool(m_app_check.group(3))
-                has_title = bool(m_app_check.group(4))
-                expect_appendix_status = not has_status
-                expect_appendix_title = not has_title
+            # Переход в зону APPENDIX разрешен ТОЛЬКО из основной части (BODY) или списка литературы (REFERENCES)!
+            # На титульном листе и в оглавлении надписи вроде "Приложение Л" - это отметки формы бланка по СТО, а не приложения работы!
+            if current_zone in (DocumentZone.BODY, DocumentZone.REFERENCES):
+                m_app_check = RE_APPENDIX.match(text)
+                if m_app_check:
+                    current_zone = DocumentZone.APPENDIX
+                    raw_l = m_app_check.group(2).upper()
+                    current_appendix_letter = LATIN_TO_CYRILLIC_LOOKALIKES.get(raw_l, raw_l)
+                    has_status = bool(m_app_check.group(3))
+                    has_title = bool(m_app_check.group(4))
+                    expect_appendix_status = not has_status
+                    expect_appendix_title = not has_title
             elif current_zone in (DocumentZone.TITLE_ASSIGNMENT, DocumentZone.TOC_ABBR):
                 # Переход из TITLE_ASSIGNMENT или TOC_ABBR в BODY при обнаружении заголовка 1-го уровня
                 # Исключаем строки оглавления с многоточием и номерами страниц

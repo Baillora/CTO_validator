@@ -158,7 +158,7 @@ def run_tests():
     assert h3_found, "Пункт 1.1.1 не найден"
     print("✓ Heading 3 не полужирный (14 pt regular): OK")
 
-    print("\n=== 12. ПРОВЕРКА ПОДПИСИ ТАБЛИЦЫ (0 мм отступ, 0 pt интервалы) ===")
+    print("\n=== 12. ПРОВЕРКА ПОДПИСИ ТАБЛИЦЫ (0 мм отступ, 0/0 pt интервалы, разделитель Enter) ===")
     tbl_caption_found = False
     for i, p in enumerate(doc.paragraphs):
         if p.text.strip().startswith("Таблица 1"):
@@ -166,11 +166,13 @@ def run_tests():
             assert abs(indent) < 0.1, f"Отступ подписи таблицы не 0 мм: {indent}"
             sb = p.paragraph_format.space_before.pt if p.paragraph_format.space_before else 0
             sa = p.paragraph_format.space_after.pt if p.paragraph_format.space_after else 0
-            assert abs(sb - 14.0) < 0.5, f"space_before подписи таблицы не 14 pt: {sb}"
+            assert abs(sb) < 0.1, f"space_before подписи таблицы не 0 pt: {sb}"
             assert abs(sa) < 0.1, f"space_after подписи таблицы не 0 pt: {sa}"
+            # Проверяем, что перед подписью таблицы есть пустая строка-разделитель (Enter)
+            assert i > 0 and not doc.paragraphs[i - 1].text.strip(), "Перед подписью таблицы отсутствует пустой абзац (Enter)!"
             tbl_caption_found = True
     assert tbl_caption_found, "Подпись таблицы не найдена"
-    print("✓ Геометрия подписи таблицы (0 отступ, 14 pt сверху, 0 pt снизу): OK")
+    print("✓ Геометрия подписи таблицы (0 отступ, 0/0 pt интервалы, пустой Enter перед ней): OK")
 
     print("\n=== 13. ПРОВЕРКА АННОТАЦИИ (ПО ЦЕНТРУ, 0 мм ОТСТУП) ===")
     anno_found = False

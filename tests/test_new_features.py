@@ -751,6 +751,125 @@ def test_fresh_5_bugs_and_part2_improvements():
     print("  ✓ TOC vs Headings consistency validation verified")
 
 
+def test_lab_report_fixes_and_table_spacers():
+    print("\n=== TEST 11: LAB REPORT FIXES, TITLE INDENT & TABLE SPACERS ===")
+    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
+    from sto.formatter import configure_document_styles, format_tables, format_paragraphs
+
+    doc = Document()
+    configure_document_styles(doc)
+
+    # Титульный лист лабы по Приложению Л (в углу "Приложение Л")
+    p_corner = doc.add_paragraph("Приложение Л")
+    p_rep = doc.add_paragraph("ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ № 1")
+    p_disc = doc.add_paragraph("по дисциплине Компьютерные сети")
+    p_stud = doc.add_paragraph("Студент: Иванов И.И.")
+
+    # Таблица на титульном листе (например, подписи / оценка)
+    tbl_title = doc.add_table(rows=2, cols=2)
+    tbl_title.rows[0].cells[0].paragraphs[0].text = "Проверил преподаватель:"
+    tbl_title.rows[0].cells[1].paragraphs[0].text = "Петров П.П."
+    tbl_title.rows[1].cells[0].paragraphs[0].text = "Оценка:"
+    tbl_title.rows[1].cells[1].paragraphs[0].text = "Отлично"
+
+    # Основная часть лабораторной работы
+    p_goal = doc.add_paragraph("ЦЕЛЬ РАБОТЫ")
+    p_goal_text = doc.add_paragraph("Изучить принципы построения сетей.")
+
+    # Заголовок со случайным слешем, как у пользователя в отчете: "ХОД РАБОТЫ\"
+    p_work = doc.add_paragraph("ХОД РАБОТЫ\\")
+    p_step1 = doc.add_paragraph(
+        "1) Сборка топологии сети и базовая настройка адресации конечных узлов Cisco Packet Tracer..."
+    )
+
+    # Подпись таблицы и таблица
+    p_tbl1_cap = doc.add_paragraph("Таблица 1 – Адресация сетевых узлов")
+    tbl1 = doc.add_table(rows=2, cols=2)
+    tbl1.rows[0].cells[0].paragraphs[0].text = "Узел"
+    tbl1.rows[0].cells[1].paragraphs[0].text = "IP-адрес"
+    tbl1.rows[1].cells[0].paragraphs[0].text = "PC-0"
+    tbl1.rows[1].cells[1].paragraphs[0].text = "192.168.1.10"
+
+    p_step2 = doc.add_paragraph("2) Создание виртуальных локальных сетей (VLAN) и настройка коммутаторов...")
+
+    # Вторая таблица (последний элемент работы)
+    p_tbl2_cap = doc.add_paragraph("Таблица 2 – Параметры VLAN")
+    tbl2 = doc.add_table(rows=2, cols=2)
+    tbl2.rows[0].cells[0].paragraphs[0].text = "VLAN ID"
+    tbl2.rows[0].cells[1].paragraphs[0].text = "Имя"
+    tbl2.rows[1].cells[0].paragraphs[0].text = "10"
+    tbl2.rows[1].cells[1].paragraphs[0].text = "Management"
+
+    # 1. Проверяем классификацию зон
+    classified = analyze_document_zones(doc)
+
+    # "Приложение Л" на титульном листе НЕ должно переводить документ в зону APPENDIX!
+    corner_item = next(item for item in classified if "Приложение Л" in item[0].text)
+    assert corner_item[1] == DocumentZone.TITLE_ASSIGNMENT, (
+        f"Corner 'Приложение Л' erroneously switched zone to {corner_item[1]} instead of TITLE_ASSIGNMENT!"
+    )
+
+    # "ЦЕЛЬ РАБОТЫ" должна перевести документ в зону BODY
+    goal_item = next(item for item in classified if "ЦЕЛЬ РАБОТЫ" in item[0].text)
+    assert goal_item[1] == DocumentZone.BODY, f"Goal heading zone is {goal_item[1]}, expected BODY!"
+    assert goal_item[2] == ParagraphType.STRUCTURAL_HEADING, f"Goal heading type is {goal_item[2]}!"
+
+    # "ХОД РАБОТЫ\" должен быть распознан как STRUCTURAL_HEADING без слеша
+    work_item = next(item for item in classified if "ХОД РАБОТЫ" in item[0].text)
+    assert work_item[1] == DocumentZone.BODY, f"Work heading zone is {work_item[1]}, expected BODY!"
+    assert work_item[2] == ParagraphType.STRUCTURAL_HEADING, f"Work heading type is {work_item[2]}!"
+    assert work_item[3]['title'] == "ХОД РАБОТЫ", f"Clean title is {work_item[3].get('title')}, expected 'ХОД РАБОТЫ'!"
+
+    # 2. Выполняем форматирование
+    format_tables(doc, shrink_tables=False, keep_table_header_bold=False)
+    format_paragraphs(doc, classified, work_type="lab")
+
+    # 3. Проверка отступов титульного листа (строго 0 мм, нет паразитного 1.25 см)
+    for p in [p_corner, p_rep, p_disc, p_stud]:
+        ind = p.paragraph_format.first_line_indent.mm if p.paragraph_format.first_line_indent else 0
+        assert abs(ind) < 0.1, f"Title paragraph '{p.text}' has non-zero first_line_indent: {ind} mm!"
+
+    for row in tbl_title.rows:
+        for cell in row.cells:
+            for p in cell.paragraphs:
+                ind = p.paragraph_format.first_line_indent.mm if p.paragraph_format.first_line_indent else 0
+                assert abs(ind) < 0.1, f"Title table cell '{p.text}' has non-zero first_line_indent: {ind} mm!"
+    print("  ✓ Title page and title tables: 0 mm first_line_indent verified (no 1.25 cm shift)")
+
+    # 4. Проверка заголовка "ХОД РАБОТЫ"
+    assert p_work.text == "ХОД РАБОТЫ", f"Backslash was not stripped from heading: {p_work.text!r}"
+    assert all(r.font.bold for r in p_work.runs if r.text.strip()), "Heading runs are not bold!"
+    assert p_work.paragraph_format.space_before == Pt(24), f"space_before not 24 pt: {p_work.paragraph_format.space_before}"
+    assert p_work.paragraph_format.space_after == Pt(12), f"space_after not 12 pt: {p_work.paragraph_format.space_after}"
+    assert p_work.paragraph_format.page_break_before is False, "Lab heading forced a page break!"
+    print("  ✓ 'ХОД РАБОТЫ': bold=True, 24/12 pt spacing, page_break_before=False, no backslash verified")
+
+    # 5. Проверка подписи таблицы 1 и пустых строк-разделителей (Enter)
+    paras = list(doc.paragraphs)
+    idx_cap1 = next(i for i, p in enumerate(paras) if "Таблица 1" in p.text)
+    p_cap1 = paras[idx_cap1]
+    # Перед подписью таблицы должен быть ровно 1 пустой Enter (0/0 pt)
+    p_before_cap1 = paras[idx_cap1 - 1]
+    assert not p_before_cap1.text.strip(), "No empty spacer paragraph before Table 1 caption!"
+    assert p_before_cap1.paragraph_format.space_before == Pt(0)
+    assert p_before_cap1.paragraph_format.space_after == Pt(0)
+    assert p_cap1.paragraph_format.space_before == Pt(0), f"Table caption space_before is {p_cap1.paragraph_format.space_before}, expected 0 pt!"
+    assert p_cap1.paragraph_format.space_after == Pt(0), f"Table caption space_after is {p_cap1.paragraph_format.space_after}, expected 0 pt!"
+
+    # После таблицы 1 перед p_step2 должен быть пустой Enter
+    idx_step2 = next(i for i, p in enumerate(paras) if "2) Создание" in p.text)
+    p_after_tbl1 = paras[idx_step2 - 1]
+    assert not p_after_tbl1.text.strip(), "No empty spacer paragraph between Table 1 and next paragraph!"
+    assert p_after_tbl1.paragraph_format.space_before == Pt(0)
+    assert p_after_tbl1.paragraph_format.space_after == Pt(0)
+    print("  ✓ Table 1: Enter spacer before caption (0/0 pt) & Enter spacer after table before text verified")
+
+    # 6. Проверка последней таблицы (после нее тоже должен быть Enter)
+    p_last = paras[-1]
+    assert not p_last.text.strip(), "No empty spacer paragraph after the last table in document!"
+    print("  ✓ Last table in document: Enter spacer after table verified")
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
@@ -762,6 +881,7 @@ if __name__ == "__main__":
     test_regressions_and_fixes()
     test_part2_features()
     test_fresh_5_bugs_and_part2_improvements()
+    test_lab_report_fixes_and_table_spacers()
     print("\n=======================================================")
     print("✓ ALL TESTS FOR THE RESOLVED ISSUES PASSED 100%!")
     print("=======================================================")

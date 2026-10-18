@@ -150,7 +150,7 @@ def configure_document_styles(doc: Document):
     pf_norm.line_spacing = 1.0
     pf_norm.space_before = Pt(0)
     pf_norm.space_after = Pt(0)
-    pf_norm.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+    pf_norm.first_line_indent = Mm(0)
     pf_norm.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
     # 2. Стиль Footer (строго 12 pt Liberation Serif)
@@ -347,6 +347,10 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
             # Пропускаем таблицы на титульном листе и бланке задания (п. 5.9, 7.1 СТО)
             if first_body_idx is not None and table._element in body_elm:
                 if body_elm.index(table._element) < first_body_idx:
+                    for row in table.rows:
+                        for cell in row.cells:
+                            for p in cell.paragraphs:
+                                p.paragraph_format.first_line_indent = Mm(0)
                     continue
 
             # 1. Проверяем, не является ли таблица пустой / разделителем
@@ -448,11 +452,11 @@ def create_empty_spacer(p, position: str = 'after', doc: Document = None):
     return spacer
 
 
-def format_paragraphs(doc: Document, classified_items: list):
+def format_paragraphs(doc: Document, classified_items: list, work_type: str = None):
     """
     Применяет зональное форматирование ко всем абзацам документа,
-    удаляя паразитные пустые строки с защитой нумерации списков в Word
-    и обеспечивая изоляцию рисунков ровно одним пустым абзацем (Enter) по п. 7.7 СТО.
+    удаляя паразитные пустые строки с защитой нумерации списков в Word,
+    обеспечивая изоляцию рисунков и таблиц ровно одним пустым абзацем (Enter) по п. 7.6, 7.7 СТО.
     """
     # 1. Поиск блоков «Рисунок + подпись» вне титульного листа
     # Каждый блок: (start_idx, end_idx)
@@ -526,6 +530,80 @@ def format_paragraphs(doc: Document, classified_items: list):
 
         prev_block_end = end_idx
 
+    # 2. Изоляция таблиц и подписей таблиц (п. 7.6 СТО)
+    body_elm = doc._body._element
+    first_body_p = next((item[0] for item in classified_items if item[1] != DocumentZone.TITLE_ASSIGNMENT), None)
+    first_body_idx = body_elm.index(first_body_p._element) if (first_body_p is not None and first_body_p._element in body_elm) else None
+    p_to_idx = {item[0]._element: idx for idx, item in enumerate(classified_items)}
+
+    # 2a. Изоляция подписей к таблицам (1 Enter перед подписью таблицы, если не сразу за заголовком)
+    for cap_idx, (cap_p, cap_zone, cap_pt, _) in enumerate(classified_items):
+        if cap_pt == ParagraphType.TABLE_CAPTION and cap_zone != DocumentZone.TITLE_ASSIGNMENT:
+            is_after_h = False
+            for prev_i in range(cap_idx - 1, -1, -1):
+                pt = classified_items[prev_i][2]
+                if pt == ParagraphType.EMPTY:
+                    continue
+                if pt in (
+                    ParagraphType.HEADING_1,
+                    ParagraphType.HEADING_2,
+                    ParagraphType.HEADING_3,
+                    ParagraphType.HEADING_4,
+                    ParagraphType.STRUCTURAL_HEADING,
+                    ParagraphType.APPENDIX_HEADING
+                ):
+                    is_after_h = True
+                break
+
+            if not is_after_h:
+                if cap_idx > 0 and (cap_idx - 1) in preserved_empty_spacers:
+                    pass
+                elif cap_idx > 0 and (cap_idx - 1) in insert_empty_after:
+                    pass
+                elif cap_idx > 0 and classified_items[cap_idx - 1][2] == ParagraphType.EMPTY:
+                    preserved_empty_spacers.add(cap_idx - 1)
+                else:
+                    insert_empty_before.add(cap_idx)
+
+    # 2b. Изоляция таблиц снизу: ровно 1 пустой абзац (Enter) после таблицы перед следующим текстом (п. 7.6 СТО)
+    for table in doc.tables:
+        tbl_elm = table._element
+        if tbl_elm.getparent() is not body_elm:
+            continue
+        if first_body_idx is not None and body_elm.index(tbl_elm) < first_body_idx:
+            continue
+
+        next_elm = tbl_elm.getnext()
+        if next_elm is not None and next_elm in p_to_idx:
+            next_idx = p_to_idx[next_elm]
+            if classified_items[next_idx][2] == ParagraphType.EMPTY:
+                preserved_empty_spacers.add(next_idx)
+            else:
+                insert_empty_before.add(next_idx)
+        elif next_elm is None or next_elm.tag.endswith('sectPr') or next_elm.tag.endswith('tbl'):
+            # Последняя таблица в секции/документе или две таблицы подряд
+            new_p_elm = OxmlElement('w:p')
+            tbl_elm.addnext(new_p_elm)
+            spacer = Paragraph(new_p_elm, doc)
+            try:
+                spacer.style = get_or_create_style(doc, 'Normal')
+            except Exception:
+                pass
+            spacer.paragraph_format.space_before = Pt(0)
+            spacer.paragraph_format.space_after = Pt(0)
+            spacer.paragraph_format.line_spacing = 1.0
+            spacer.paragraph_format.first_line_indent = Mm(0)
+            pPr = spacer._p.get_or_add_pPr()
+            rPr = pPr.find(qn('w:rPr'))
+            if rPr is None:
+                rPr = OxmlElement('w:rPr')
+                pPr.append(rPr)
+            sz = rPr.find(qn('w:sz'))
+            if sz is None:
+                sz = OxmlElement('w:sz')
+                rPr.append(sz)
+            sz.set(qn('w:val'), '28')
+
     current_structural_name = ""
     for idx, (p, zone, p_type, meta) in enumerate(classified_items):
         try:
@@ -583,6 +661,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # ЗОНА 1: ТИТУЛЬНЫЙ ЛИСТ И ЗАДАНИЕ
             if zone == DocumentZone.TITLE_ASSIGNMENT:
+                p.paragraph_format.first_line_indent = Mm(0)
                 for run in p.runs:
                     cur_size = run.font.size.pt if (run.font and run.font.size) else cfg.FONT_SIZE_MAIN
                     cur_bold = run.font.bold if run.font else None
@@ -593,11 +672,13 @@ def format_paragraphs(doc: Document, classified_items: list):
             if p_type not in (ParagraphType.CODE_BLOCK, ParagraphType.FORMULA):
                 strip_leading_tabs_and_spaces(p)
 
+            # Вставка пустого абзаца-разделителя (Enter) перед элементом
+            if idx in insert_empty_before:
+                create_empty_spacer(p, 'before', doc)
+
             # Рисунок с подписью в одном абзаце (Shift+Enter)
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
                 clamp_drawing_width(p, cfg.CONTENT_WIDTH_MM)
-                if idx in insert_empty_before:
-                    create_empty_spacer(p, 'before', doc)
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -622,8 +703,6 @@ def format_paragraphs(doc: Document, classified_items: list):
             # Рисунки (абзацы только с изображением)
             if has_drawing(p):
                 clamp_drawing_width(p, cfg.CONTENT_WIDTH_MM)
-                if idx in insert_empty_before:
-                    create_empty_spacer(p, 'before', doc)
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -649,7 +728,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # СТРУКТУРНЫЕ ЗАГОЛОВКИ (ВВЕДЕНИЕ, ЗАКЛЮЧЕНИЕ, АННОТАЦИЯ...)
             if p_type == ParagraphType.STRUCTURAL_HEADING:
-                clean_text = clean_run_text(meta.get('title', p.text.strip())).upper()
+                clean_text = clean_run_text(meta.get('title', p.text.strip())).upper().rstrip(' \\/.:;')
                 current_structural_name = clean_text
                 set_paragraph_text_preserve_bookmarks(p, clean_text)
                 p.style = get_or_create_style(doc, 'Heading 1')
@@ -658,7 +737,9 @@ def format_paragraphs(doc: Document, classified_items: list):
                 p.paragraph_format.space_before = Pt(24)
                 p.paragraph_format.space_after = Pt(12)
                 p.paragraph_format.keep_with_next = True
-                p.paragraph_format.page_break_before = True
+
+                is_lab_sec = (clean_text in getattr(cfg, 'LAB_HEADINGS_NAMES', set()) or (work_type and work_type in ('lab', 'prac')))
+                p.paragraph_format.page_break_before = not is_lab_sec
 
                 if clean_text in ('АННОТАЦИЯ', 'ABSTRACT'):
                     # СТО п. 6.3: АННОТАЦИЯ строго по центру, без абзацного отступа
@@ -674,7 +755,7 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # ЗАГОЛОВОК 1 УРОВНЯ (1 НАИМЕНОВАНИЕ)
             if p_type == ParagraphType.HEADING_1:
-                clean_text = clean_run_text(meta.get('clean_title', p.text.strip())).upper()
+                clean_text = clean_run_text(meta.get('clean_title', p.text.strip())).upper().rstrip(' \\/.:;')
                 set_paragraph_text_preserve_bookmarks(p, clean_text)
                 p.style = get_or_create_style(doc, 'Heading 1')
                 suppress_hyphens(p)
@@ -683,7 +764,7 @@ def format_paragraphs(doc: Document, classified_items: list):
                 p.paragraph_format.space_before = Pt(24)
                 p.paragraph_format.space_after = Pt(12)
                 p.paragraph_format.keep_with_next = True
-                p.paragraph_format.page_break_before = True
+                p.paragraph_format.page_break_before = not (work_type and work_type in ('lab', 'prac'))
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True)
                 continue
@@ -794,24 +875,7 @@ def format_paragraphs(doc: Document, classified_items: list):
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
-                # СТО п. 7.6.1, 7.6.3: отступ 14 пт от предшествующего текста задается непосредственно через space_before
-                is_after_heading = False
-                for prev_i in range(idx - 1, -1, -1):
-                    pt = classified_items[prev_i][2]
-                    if pt == ParagraphType.EMPTY:
-                        continue
-                    if pt in (
-                        ParagraphType.HEADING_1,
-                        ParagraphType.HEADING_2,
-                        ParagraphType.HEADING_3,
-                        ParagraphType.HEADING_4,
-                        ParagraphType.STRUCTURAL_HEADING,
-                        ParagraphType.APPENDIX_HEADING
-                    ):
-                        is_after_heading = True
-                    break
-
-                p.paragraph_format.space_before = Pt(0) if is_after_heading else Pt(14)
+                p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.keep_with_next = True
 
@@ -821,9 +885,6 @@ def format_paragraphs(doc: Document, classified_items: list):
 
             # ПОДПИСЬ РИСУНКА (п. 7.7.3: по центру, 12 пт, без точки, не жирный, 0/0 pt)
             if p_type == ParagraphType.FIGURE_CAPTION:
-                if idx in insert_empty_before:
-                    create_empty_spacer(p, 'before', doc)
-
                 number = meta.get('number', '1')
                 title = meta.get('title', '').strip().rstrip('.')
                 # Очистка title от дублирования префиксов (Рисунок 1 – Рисунок 1 – Название)
@@ -1278,7 +1339,7 @@ def process_docx_document(
     format_tables(doc, shrink_tables=shrink_tables, keep_table_header_bold=keep_table_header_bold)
 
     # 7. Форматирование абзацев по зонам + удаление паразитных пустых строк
-    format_paragraphs(doc, classified_items)
+    format_paragraphs(doc, classified_items, work_type=work_type)
 
     # 8. Нормализация списков (короткое тире –) и сносок (10 pt) по п. 7.4.12, 7.8.3 СТО
     normalize_numbering_bullet_markers(doc)
