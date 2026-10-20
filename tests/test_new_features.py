@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Mm, Pt
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -870,6 +871,108 @@ def test_lab_report_fixes_and_table_spacers():
     print("  ✓ Last table in document: Enter spacer after table verified")
 
 
+def test_coursework_fixes():
+    print("\n=== TEST 12: COURSEWORK AUDIT BUGS & FIXES ===")
+
+    # 1. Сшивание ранее разорванных таблиц
+    doc = Document()
+    p_intro = doc.add_paragraph("ВВЕДЕНИЕ")
+    p_cap = doc.add_paragraph("Таблица 1 – Комплектующие")
+    t1 = doc.add_table(rows=2, cols=2)
+    t1.rows[0].cells[0].text = "Код"
+    t1.rows[0].cells[1].text = "Наименование"
+    t1.rows[1].cells[0].text = "1"
+    t1.rows[1].cells[1].text = "Процессор"
+
+    p_empty = doc.add_paragraph("")
+    p_cont = doc.add_paragraph("Продолжение таблицы 1")
+
+    t2 = doc.add_table(rows=3, cols=2)
+    t2.rows[0].cells[0].text = "Код"
+    t2.rows[0].cells[1].text = "Наименование"
+    t2.rows[1].cells[0].text = "2"
+    t2.rows[1].cells[1].text = "Память"
+    t2.rows[2].cells[0].text = "3"
+    t2.rows[2].cells[1].text = "Диск"
+
+    p_next = doc.add_paragraph("Текст после таблицы")
+
+    format_tables(doc)
+    assert len(doc.tables) == 1, f"Expected 1 table after merge, got {len(doc.tables)}"
+    assert len(doc.tables[0].rows) == 4, f"Expected 4 rows (1 header + 3 data), got {len(doc.tables[0].rows)}"
+    assert doc.tables[0].rows[0].cells[0].text.strip() == "Код"
+    assert doc.tables[0].rows[1].cells[1].text.strip() == "Процессор"
+    assert doc.tables[0].rows[2].cells[1].text.strip() == "Память"
+    assert doc.tables[0].rows[3].cells[1].text.strip() == "Диск"
+    p_texts = [p.text for p in doc.paragraphs]
+    assert "Продолжение таблицы 1" not in p_texts, "Stale continuation label was not removed!"
+    print("  ✓ Split tables stitching, duplicate header removal and continuation label cleanup verified")
+
+    # 2. Защита бланка Задания и титульного листа от Normal (JUSTIFY, 1.25 см) и сброса 9 pt
+    doc_t = Document()
+    p_uni = doc_t.add_paragraph("Сибирский государственный университет")
+    p_assign = doc_t.add_paragraph("ЗАДАНИЕ НА ВЫПОЛНЕНИЕ КУРСОВОЙ РАБОТЫ")
+    p_sub = doc_t.add_paragraph()
+    r_sub = p_sub.add_run("(подпись, дата)")
+    r_sub.font.size = Pt(9.0)
+
+    t_sig = doc_t.add_table(rows=1, cols=2)
+    t_sig.rows[0].cells[0].paragraphs[0].text = "Руководитель"
+    t_sig.rows[0].cells[1].paragraphs[0].text = "________ (И.О. Фамилия)"
+
+    p_body_h = doc_t.add_paragraph("1 АНАЛИЗ ТРЕБОВАНИЙ")
+    p_body_text = doc_t.add_paragraph("Текст работы.")
+
+    from sto.formatter import protect_title_assignment_paragraphs
+    protect_title_assignment_paragraphs(doc_t)
+    configure_document_styles(doc_t)
+
+    assert p_uni.alignment != WD_ALIGN_PARAGRAPH.JUSTIFY, "Title paragraph inherited JUSTIFY!"
+    assert p_uni.paragraph_format.first_line_indent.mm == 0.0, "Title paragraph inherited first_line_indent!"
+    assert p_assign.alignment != WD_ALIGN_PARAGRAPH.JUSTIFY, "Assignment heading inherited JUSTIFY!"
+    assert p_assign.paragraph_format.first_line_indent.mm == 0.0, "Assignment heading inherited first_line_indent!"
+
+    classified = analyze_document_zones(doc_t)
+    format_paragraphs(doc_t, classified)
+
+    assert r_sub.font.size.pt == 9.0, f"Subscript font size changed: expected 9.0, got {r_sub.font.size.pt}"
+    print("  ✓ Title page and assignment blank: protected from Normal JUSTIFY, 0 mm indent & 9 pt size preserved")
+
+    # 3. Сброс паразитного left_indent и нормализация перечислений (– \u00A0)
+    doc_b = Document()
+    doc_b.add_paragraph("ВВЕДЕНИЕ")
+    p_tasks = doc_b.add_paragraph("Задачи, выполняемые в данной курсовой работе:")
+    p_tasks.paragraph_format.left_indent = Mm(17.5)
+    p_tasks.paragraph_format.right_indent = Mm(5.0)
+
+    p_dash1 = doc_b.add_paragraph("–\tанализ предметной области;")
+    p_dash1.paragraph_format.left_indent = Mm(12.5)
+
+    p_dash2 = doc_b.add_paragraph("-\tразработка архитектуры системы;")
+    p_dash2.paragraph_format.left_indent = Mm(15.0)
+
+    p_dash3 = doc_b.add_paragraph("•\tтестирование модулей программы.")
+    pPr = p_dash3._p.get_or_add_pPr()
+    numPr = OxmlElement('w:numPr')
+    pPr.append(numPr)
+
+    classified_b = analyze_document_zones(doc_b)
+    format_paragraphs(doc_b, classified_b)
+
+    assert p_tasks.paragraph_format.left_indent.mm == 0.0, f"Left indent not reset: {p_tasks.paragraph_format.left_indent.mm}"
+    assert p_tasks.paragraph_format.right_indent.mm == 0.0, f"Right indent not reset: {p_tasks.paragraph_format.right_indent.mm}"
+    assert round(p_tasks.paragraph_format.first_line_indent.mm, 1) == 12.5, "First line indent not 12.5 mm!"
+
+    for p_d in [p_dash1, p_dash2, p_dash3]:
+        assert p_d.text.startswith("–\u00A0"), f"Dash list item does not start with short dash + NBSP: {p_d.text!r}"
+        assert "\t" not in p_d.text[:4], f"Tab remains in dash list item: {p_d.text!r}"
+        assert p_d.paragraph_format.left_indent.mm == 0.0, f"List item left indent not reset: {p_d.paragraph_format.left_indent.mm}"
+        assert p_d.paragraph_format.right_indent.mm == 0.0, f"List item right indent not reset: {p_d.paragraph_format.right_indent.mm}"
+        assert round(p_d.paragraph_format.first_line_indent.mm, 1) == 12.5, "List item first line indent not 12.5 mm!"
+        assert p_d._p.pPr.find(qn('w:numPr')) is None, "numPr was not removed from bullet list item!"
+    print("  ✓ Parasitic left/right indent reset to 0 mm and dash list normalization (–\u00A0, no tabs, numPr cleared) verified")
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
@@ -882,6 +985,7 @@ if __name__ == "__main__":
     test_part2_features()
     test_fresh_5_bugs_and_part2_improvements()
     test_lab_report_fixes_and_table_spacers()
+    test_coursework_fixes()
     print("\n=======================================================")
     print("✓ ALL TESTS FOR THE RESOLVED ISSUES PASSED 100%!")
     print("=======================================================")

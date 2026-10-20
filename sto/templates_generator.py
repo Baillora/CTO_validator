@@ -245,13 +245,13 @@ def _add_standard_signatures(doc: Document, leader_role: str):
     ps1_2 = r1_sub.cells[1].paragraphs[0]
     ps1_2.alignment = WD_ALIGN_PARAGRAPH.CENTER
     ps1_2.paragraph_format.first_line_indent = Mm(0)
-    ps1_2.paragraph_format.space_after = Pt(12)
+    ps1_2.paragraph_format.space_after = Pt(6)
     set_run_fonts(ps1_2.add_run("подпись, дата"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
 
     ps1_3 = r1_sub.cells[2].paragraphs[0]
     ps1_3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     ps1_3.paragraph_format.first_line_indent = Mm(0)
-    ps1_3.paragraph_format.space_after = Pt(12)
+    ps1_3.paragraph_format.space_after = Pt(6)
     set_run_fonts(ps1_3.add_run("инициалы, фамилия"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
 
     # 2. Обучающийся
@@ -285,19 +285,19 @@ def _add_standard_signatures(doc: Document, leader_role: str):
     ps2_1 = r2_sub.cells[0].paragraphs[0]
     ps2_1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     ps2_1.paragraph_format.first_line_indent = Mm(0)
-    ps2_1.paragraph_format.space_after = Pt(12)
+    ps2_1.paragraph_format.space_after = Pt(6)
     set_run_fonts(ps2_1.add_run("номер группы, зачетной книжки"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
 
     ps2_2 = r2_sub.cells[1].paragraphs[0]
     ps2_2.alignment = WD_ALIGN_PARAGRAPH.CENTER
     ps2_2.paragraph_format.first_line_indent = Mm(0)
-    ps2_2.paragraph_format.space_after = Pt(12)
+    ps2_2.paragraph_format.space_after = Pt(6)
     set_run_fonts(ps2_2.add_run("подпись, дата"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
 
     ps2_3 = r2_sub.cells[2].paragraphs[0]
     ps2_3.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     ps2_3.paragraph_format.first_line_indent = Mm(0)
-    ps2_3.paragraph_format.space_after = Pt(12)
+    ps2_3.paragraph_format.space_after = Pt(6)
     set_run_fonts(ps2_3.add_run("инициалы, фамилия"), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
 
 
@@ -527,7 +527,7 @@ def build_title_page_doc(work_type: str, defn: dict) -> Document:
 
         p_title = doc.add_paragraph()
         p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p_title.paragraph_format.space_before = Pt(36)
+        p_title.paragraph_format.space_before = Pt(18)
         p_title.paragraph_format.space_after = Pt(12)
         p_title.paragraph_format.first_line_indent = Mm(0)
         set_run_fonts(p_title.add_run(defn['title']), font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
@@ -559,7 +559,7 @@ def build_title_page_doc(work_type: str, defn: dict) -> Document:
         p_tsub = doc.add_paragraph()
         p_tsub.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p_tsub.paragraph_format.space_before = Pt(0)
-        p_tsub.paragraph_format.space_after = Pt(48)
+        p_tsub.paragraph_format.space_after = Pt(24)
         p_tsub.paragraph_format.first_line_indent = Mm(0)
         set_run_fonts(p_tsub.add_run(defn.get('work_label', 'тема').strip('[]')), font_name=cfg.PRIMARY_FONT, size_pt=9.0)
 
@@ -569,7 +569,7 @@ def build_title_page_doc(work_type: str, defn: dict) -> Document:
     p_bottom = doc.add_paragraph()
     p_bottom.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_bottom.paragraph_format.line_spacing = 1.0
-    p_bottom.paragraph_format.space_before = Pt(36)
+    p_bottom.paragraph_format.space_before = Pt(18)
     p_bottom.paragraph_format.space_after = Pt(0)
     p_bottom.paragraph_format.first_line_indent = Mm(0)
     r_b = p_bottom.add_run("Красноярск 2026")

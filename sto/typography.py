@@ -144,7 +144,7 @@ def process_paragraph_typography(p, is_code: bool = False, is_references: bool =
     if not is_code and p.runs:
         first_run = p.runs[0]
         if first_run.text:
-            first_run.text = re.sub(r'^\s*[-—•*]\s+', '–\u00A0', first_run.text)
+            first_run.text = re.sub(r'^\s*[-–—•*][\t\s\u00A0]+', '–\u00A0', first_run.text)
 
     for run in p.runs:
         if run.text:

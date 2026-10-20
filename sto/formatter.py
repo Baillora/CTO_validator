@@ -310,7 +310,160 @@ def setup_page_geometry_and_footers(doc: Document):
             clear_footer(section.first_page_footer)
 
 
+RE_TABLE_CONTINUATION = re.compile(
+    r'^\s*(?:Продолжение|Окончание)\s+(?:таблицы|табл\.?)(?:\s+(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+))?\s*$',
+    re.IGNORECASE
+)
+
+
+def merge_split_tables(doc: Document):
+    """
+    Находит соседние таблицы, ранее разбитые автором (или Word) с надписью
+    «Продолжение/Окончание таблицы N», удаляет промежуточные надписи и дублирующиеся
+    строки шапки во второй части, сшивает строки в единую таблицу.
+    """
+    body_elm = getattr(doc._body, '_element', None)
+    if body_elm is None:
+        return
+
+    merged_any = True
+    while merged_any:
+        merged_any = False
+        children = list(body_elm)
+        i = 0
+        while i < len(children):
+            child = children[i]
+            if not child.tag.endswith('tbl'):
+                i += 1
+                continue
+
+            tbl1_elm = child
+            intermediate_p_elms = []
+            has_continuation_label = False
+            tbl2_elm = None
+
+            # Ищем следующую таблицу через пустые строки и/или «Продолжение/Окончание таблицы»
+            j = i + 1
+            while j < len(children):
+                cand = children[j]
+                if cand.tag.endswith('p'):
+                    p_txt = "".join(cand.xpath('.//w:t/text()')).strip()
+                    if not p_txt:
+                        intermediate_p_elms.append(cand)
+                        j += 1
+                    elif RE_TABLE_CONTINUATION.match(p_txt):
+                        has_continuation_label = True
+                        intermediate_p_elms.append(cand)
+                        j += 1
+                    else:
+                        break
+                elif cand.tag.endswith('tbl'):
+                    tbl2_elm = cand
+                    break
+                else:
+                    break
+
+            if tbl2_elm is not None and has_continuation_label:
+                from docx.table import Table
+                t1 = Table(tbl1_elm, doc)
+                t2 = Table(tbl2_elm, doc)
+
+                header_rows_to_skip = 0
+                if len(t1.rows) > 0 and len(t2.rows) > 0:
+                    r1_0 = [c.text.strip() for c in t1.rows[0].cells]
+                    r2_0 = [c.text.strip() for c in t2.rows[0].cells]
+                    if r1_0 == r2_0 or t2.rows[0]._tr.find(qn('w:tblHeader')) is not None:
+                        header_rows_to_skip = 1
+                        if len(t1.rows) > 1 and len(t2.rows) > 1:
+                            r1_1 = [c.text.strip() for c in t1.rows[1].cells]
+                            r2_1 = [c.text.strip() for c in t2.rows[1].cells]
+                            if r1_1 == r2_1:
+                                header_rows_to_skip = 2
+
+                t2_tr_elms = tbl2_elm.findall(qn('w:tr'))
+                for tr_elm in t2_tr_elms[header_rows_to_skip:]:
+                    tbl1_elm.append(tr_elm)
+
+                for p_elm in intermediate_p_elms:
+                    if p_elm.getparent() is body_elm:
+                        body_elm.remove(p_elm)
+
+                if tbl2_elm.getparent() is body_elm:
+                    body_elm.remove(tbl2_elm)
+
+                merged_any = True
+                break
+            else:
+                i += 1
+
+
+def protect_title_assignment_paragraphs(doc: Document):
+    """
+    Защищает абзацы и ячейки таблиц титульного листа и бланка задания от
+    наследования стиля Normal (выравнивание по ширине JUSTIFY и абзацный отступ 1.25 см),
+    фиксируя для них явное выравнивание (LEFT/CENTER/RIGHT) и отступ 0 мм.
+    """
+    first_body_elm = None
+    try:
+        from .classifier import structural_title
+    except ImportError:
+        from sto.classifier import structural_title
+
+    for p in doc.paragraphs:
+        t_upper = p.text.strip().upper()
+        st = structural_title(p)
+        if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT') or \
+           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
+            first_body_elm = p._element
+            break
+
+    body_elm = getattr(doc._body, '_element', None)
+    if body_elm is None:
+        return
+
+    first_body_idx = None
+    if first_body_elm is not None and first_body_elm in body_elm:
+        first_body_idx = body_elm.index(first_body_elm)
+
+    # 1. Защита абзацев титульного листа и задания
+    for p in doc.paragraphs:
+        if first_body_idx is not None and p._element in body_elm:
+            if body_elm.index(p._element) >= first_body_idx:
+                break
+
+        if p.alignment is None:
+            st_align = getattr(getattr(p.style, 'paragraph_format', None), 'alignment', None)
+            p.alignment = st_align if st_align is not None else WD_ALIGN_PARAGRAPH.LEFT
+
+        if p.paragraph_format.first_line_indent is None:
+            p.paragraph_format.first_line_indent = Mm(0)
+        if p.paragraph_format.left_indent is None:
+            p.paragraph_format.left_indent = Mm(0)
+        if p.paragraph_format.right_indent is None:
+            p.paragraph_format.right_indent = Mm(0)
+
+    # 2. Защита таблиц титульного листа и задания
+    for table in doc.tables:
+        if first_body_idx is not None and table._element in body_elm:
+            if body_elm.index(table._element) >= first_body_idx:
+                continue
+
+        for row in table.rows:
+            for cell in row.cells:
+                for cp in cell.paragraphs:
+                    if cp.alignment is None:
+                        cp_align = getattr(getattr(cp.style, 'paragraph_format', None), 'alignment', None)
+                        cp.alignment = cp_align if cp_align is not None else WD_ALIGN_PARAGRAPH.LEFT
+                    if cp.paragraph_format.first_line_indent is None:
+                        cp.paragraph_format.first_line_indent = Mm(0)
+                    if cp.paragraph_format.left_indent is None:
+                        cp.paragraph_format.left_indent = Mm(0)
+                    if cp.paragraph_format.right_indent is None:
+                        cp.paragraph_format.right_indent = Mm(0)
+
+
 def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_bold: bool = False):
+    merge_split_tables(doc)
     """
     Приводит все таблицы в документе к требованиям п. 7.6 СТО и Рисунка 1:
     - Удаляет пустые разделительные таблицы
@@ -607,6 +760,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
     current_structural_name = ""
     for idx, (p, zone, p_type, meta) in enumerate(classified_items):
         try:
+            if getattr(p, '_element', None) is None or p._element.getparent() is None:
+                continue
             if zone != DocumentZone.TOC_ABBR:
                 current_structural_name = ""
             if p_type == ParagraphType.STRUCTURAL_HEADING:
@@ -663,7 +818,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             if zone == DocumentZone.TITLE_ASSIGNMENT:
                 p.paragraph_format.first_line_indent = Mm(0)
                 for run in p.runs:
-                    cur_size = run.font.size.pt if (run.font and run.font.size) else cfg.FONT_SIZE_MAIN
+                    cur_size = run.font.size.pt if (run.font and run.font.size) else None
                     cur_bold = run.font.bold if run.font else None
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cur_size, bold=cur_bold)
                 continue
@@ -741,6 +896,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 is_lab_sec = (clean_text in getattr(cfg, 'LAB_HEADINGS_NAMES', set()) or (work_type and work_type in ('lab', 'prac')))
                 p.paragraph_format.page_break_before = not is_lab_sec
 
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
                 if clean_text in ('АННОТАЦИЯ', 'ABSTRACT'):
                     # СТО п. 6.3: АННОТАЦИЯ строго по центру, без абзацного отступа
                     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -760,6 +917,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 1')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.space_before = Pt(24)
                 p.paragraph_format.space_after = Pt(12)
@@ -776,6 +935,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 2')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.space_before = Pt(12)
                 p.paragraph_format.space_after = Pt(12)
@@ -791,6 +952,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 3')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
@@ -806,6 +969,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 4')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
@@ -1019,8 +1184,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
-                if safe_xpath(p, './/w:numPr'):
-                    p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
@@ -1034,6 +1199,37 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             p.paragraph_format.line_spacing = 1.0
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.left_indent = Mm(0)
+            p.paragraph_format.right_indent = Mm(0)
+
+            # СТО п. 7.4.12: нормализация перечислений (– ...)
+            # Заменяем ^[-–—•*][	\s]+ на '– ', сбрасываем <w:numPr>,
+            # выставляем first_line_indent = 1.25 см и left_indent = 0
+            m_dash_list = re.match(r'^\s*[-–—•*][\t\s\u00A0]+(.*)$', p.text, re.DOTALL)
+            if m_dash_list:
+                rest_text = m_dash_list.group(1).lstrip('\t ')
+                pPr = getattr(p._p, 'pPr', None)
+                if pPr is not None:
+                    numPr = pPr.find(qn('w:numPr'))
+                    if numPr is not None:
+                        pPr.remove(numPr)
+                for ch in list(p._p):
+                    if ch.tag.endswith('tab'):
+                        p._p.remove(ch)
+                for r in p.runs:
+                    for ch in list(r._r):
+                        if ch.tag.endswith('tab'):
+                            r._r.remove(ch)
+                set_paragraph_text_preserve_bookmarks(p, f"–\u00A0{rest_text}")
+                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                for run in p.runs:
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
+                apply_latin_italics(p)
+                continue
+
             # Для списков Word (прямых numPr и стилевых) сохраняем висячий отступ и не навязываем first_line_indent
             is_list_p = bool(safe_xpath(p, './/w:numPr')) or any(
                 k in (getattr(p.style, 'name', '') or '').lower()
@@ -1205,6 +1401,74 @@ def update_document_via_word_com(docx_path: str) -> bool:
         for toc in doc_com.TablesOfContents:
             toc.Update()
 
+        # 1b. Контроль положения строки «Красноярск 2026» внизу первой страницы титульного листа
+        try:
+            wdActiveEndPageNumber = 3
+            wdAlignParagraphCenter = 1
+            p_krsk = None
+            krsk_idx = None
+            for p_i in range(1, min(45, doc_com.Paragraphs.Count + 1)):
+                p_cand = doc_com.Paragraphs(p_i)
+                p_txt = p_cand.Range.Text.strip()
+                if re.search(r'Красноярск\s*202\d', p_txt, re.IGNORECASE) or \
+                   re.search(r'(?:Железногорск|Лесосибирск|[А-ЯЁ][а-яё\-]{2,15})\s*202\d', p_txt, re.IGNORECASE):
+                    p_krsk = p_cand
+                    krsk_idx = p_i
+                    break
+
+            if p_krsk is not None:
+                max_squeeze_attempts = 15
+                attempts = 0
+                while attempts < max_squeeze_attempts:
+                    page_num = p_krsk.Range.Information(wdActiveEndPageNumber)
+                    if page_num <= 1:
+                        break
+                    attempts += 1
+
+                    # Шаг 1: Удаляем пустые абзацы между началом документа и p_krsk
+                    deleted_empty = False
+                    for p_i in range(krsk_idx - 1, 1, -1):
+                        p_check = doc_com.Paragraphs(p_i)
+                        if not p_check.Range.Text.strip():
+                            p_check.Range.Delete()
+                            krsk_idx -= 1
+                            deleted_empty = True
+                            break
+
+                    if deleted_empty:
+                        continue
+
+                    # Шаг 2: Пропорционально поджимаем SpaceBefore и SpaceAfter
+                    squeezed_spacing = False
+                    for p_i in range(1, krsk_idx + 1):
+                        p_cur = doc_com.Paragraphs(p_i)
+                        pf = p_cur.Range.ParagraphFormat
+                        if pf.SpaceBefore > 2:
+                            pf.SpaceBefore = max(0, pf.SpaceBefore - 4)
+                            squeezed_spacing = True
+                        if pf.SpaceAfter > 2:
+                            pf.SpaceAfter = max(0, pf.SpaceAfter - 4)
+                            squeezed_spacing = True
+
+                    # Также поджимаем таблицы на титульном листе
+                    for t_i in range(1, doc_com.Tables.Count + 1):
+                        t_title = doc_com.Tables(t_i)
+                        if t_title.Range.End <= p_krsk.Range.Start:
+                            t_title.Range.ParagraphFormat.SpaceBefore = 0
+                            t_title.Range.ParagraphFormat.SpaceAfter = 0
+
+                    if not squeezed_spacing:
+                        for p_i in range(1, krsk_idx + 1):
+                            p_cur = doc_com.Paragraphs(p_i)
+                            p_cur.Range.ParagraphFormat.LineSpacingRule = 0
+                        break
+
+                p_krsk.Alignment = wdAlignParagraphCenter
+                p_krsk.Range.ParagraphFormat.FirstLineIndent = 0
+                p_krsk.Range.ParagraphFormat.SpaceAfter = 0
+        except Exception:
+            pass
+
         # 2. Многостраничные таблицы (СТО п. 7.6.4, 7.6.10)
         wdActiveEndPageNumber = 3
         t_idx = 1
@@ -1325,6 +1589,12 @@ def process_docx_document(
 
     # 2. Настройка геометрии полей и нижнего колонтитула (12 pt)
     setup_page_geometry_and_footers(doc)
+
+    # 2b. Сшивание ранее разорванных таблиц
+    merge_split_tables(doc)
+
+    # 2c. Защита параметров абзацев и таблиц титульного листа и задания от Normal
+    protect_title_assignment_paragraphs(doc)
 
     # 3. Настройка встроенных стилей Word (Liberation Serif)
     configure_document_styles(doc)

@@ -209,18 +209,19 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
             color.set(qn('w:val'), color_hex)
 
         # 5. Размер кегля в полупунктах (w:sz, w:szCs идут ПОСЛЕ w:color)
-        half_points = str(int(size_pt * 2))
-        sz = rPr.find(qn('w:sz'))
-        if sz is None:
-            sz = OxmlElement('w:sz')
-            rPr.append(sz)
-        sz.set(qn('w:val'), half_points)
+        if size_pt is not None:
+            half_points = str(int(size_pt * 2))
+            sz = rPr.find(qn('w:sz'))
+            if sz is None:
+                sz = OxmlElement('w:sz')
+                rPr.append(sz)
+            sz.set(qn('w:val'), half_points)
 
-        szCs = rPr.find(qn('w:szCs'))
-        if szCs is None:
-            szCs = OxmlElement('w:szCs')
-            rPr.append(szCs)
-        szCs.set(qn('w:val'), half_points)
+            szCs = rPr.find(qn('w:szCs'))
+            if szCs is None:
+                szCs = OxmlElement('w:szCs')
+                rPr.append(szCs)
+            szCs.set(qn('w:val'), half_points)
 
         # Финальная сортировка элементов rPr по схеме
         sort_rpr_elements(rPr)
