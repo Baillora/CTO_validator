@@ -873,13 +873,13 @@ def test_lab_report_fixes_and_table_spacers():
 
 
 
-def test_v122_features_and_regressions():
-    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.2.2, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
+def test_v130_features_and_regressions():
+    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.0, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
     from sto import __version__
     import sto.config as cfg
-    assert __version__ == '1.2.2', f"Ожидалась версия 1.2.2, получено {__version__}"
-    assert cfg.VERSION == '1.2.2', f"Ожидалась версия config.VERSION 1.2.2, получено {cfg.VERSION}"
-    print("  ✓ Версия программы успешно подтянута из файла .version: 1.2.2")
+    assert __version__ == '1.3.0', f"Ожидалась версия 1.3.0, получено {__version__}"
+    assert cfg.VERSION == '1.3.0', f"Ожидалась версия config.VERSION 1.3.0, получено {cfg.VERSION}"
+    print("  ✓ Версия программы успешно подтянута из файла .version: 1.3.0")
 
     # 1. Переход между несколькими приложениями (А -> Б -> В)
     doc_app = Document()
@@ -1304,7 +1304,7 @@ if __name__ == "__main__":
     test_fresh_5_bugs_and_part2_improvements()
     test_lab_report_fixes_and_table_spacers()
     test_coursework_fixes()
-    test_v122_features_and_regressions()
+    test_v130_features_and_regressions()
     test_bibliography_generator()
     print("\n=======================================================")
     print("✓ ВСЕ ТЕСТЫ ДЛЯ РЕАЛИЗОВАННЫХ ТРЕБОВАНИЙ ПРОЙДЕНЫ НА 100%!")
