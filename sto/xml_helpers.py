@@ -826,3 +826,30 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
                             a_ext.set('cy', str(new_cy))
     except Exception:
         pass
+
+
+def is_list_paragraph(paragraph) -> bool:
+    """
+    True, если абзац входит в список Word: нумерация задана прямо в абзаце (w:numPr)
+    либо наследуется от стиля (в том числе от базового стиля). numId=0 – список явно отключён.
+    Определение по имени стиля («list», «bullet») ненадёжно и здесь не используется.
+    """
+    p = getattr(paragraph, '_p', None)
+    if p is None:
+        return False
+    pPr = p.find(qn('w:pPr'))
+    if pPr is not None:
+        numPr = pPr.find(qn('w:numPr'))
+        if numPr is not None:
+            numId = numPr.find(qn('w:numId'))
+            return not (numId is not None and numId.get(qn('w:val')) == '0')
+    style = getattr(paragraph, 'style', None)
+    seen = 0
+    while style is not None and seen < 10:
+        s_el = getattr(style, 'element', None)
+        s_pPr = s_el.find(qn('w:pPr')) if s_el is not None else None
+        if s_pPr is not None and s_pPr.find(qn('w:numPr')) is not None:
+            return True
+        style = getattr(style, 'base_style', None)
+        seen += 1
+    return False

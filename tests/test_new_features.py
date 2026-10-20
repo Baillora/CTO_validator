@@ -873,13 +873,13 @@ def test_lab_report_fixes_and_table_spacers():
 
 
 
-def test_v130_features_and_regressions():
-    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.0, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
+def test_v131_features_and_regressions():
+    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.1, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
     from sto import __version__
     import sto.config as cfg
-    assert __version__ == '1.3.0', f"Ожидалась версия 1.3.0, получено {__version__}"
-    assert cfg.VERSION == '1.3.0', f"Ожидалась версия config.VERSION 1.3.0, получено {cfg.VERSION}"
-    print("  ✓ Версия программы успешно подтянута из файла .version: 1.3.0")
+    assert __version__ == '1.3.1', f"Ожидалась версия 1.3.1, получено {__version__}"
+    assert cfg.VERSION == '1.3.1', f"Ожидалась версия config.VERSION 1.3.1, получено {cfg.VERSION}"
+    print("  ✓ Версия программы успешно подтянута из файла .version: 1.3.1")
 
     # 1. Переход между несколькими приложениями (А -> Б -> В)
     doc_app = Document()
@@ -1291,6 +1291,90 @@ def test_bibliography_generator():
         os.remove(tmp_txt)
 
 
+def test_v131_fixes():
+    print("\n=== ТЕСТ 15: ПРОВЕРКА ФИКСОВ v1.3.1 (СПИСКИ, СШИВАНИЕ ТАБЛИЦ, ТИТУЛ, ДЕТЕКЦИЯ ЛАБ) ===")
+    from sto.xml_helpers import is_list_paragraph
+    from sto.classifier import detect_work_type_from_title, analyze_document_zones, DocumentZone
+    from sto.formatter import merge_split_tables, format_paragraphs, RE_CITY_YEAR
+
+    # 1. Проверка is_list_paragraph
+    doc_l = Document()
+    p_normal = doc_l.add_paragraph("Обычный текст")
+    assert not is_list_paragraph(p_normal), "Обычный абзац ошибочно определен как список!"
+
+    p_list = doc_l.add_paragraph("Элемент нумерованного списка")
+    pPr = p_list._p.get_or_add_pPr()
+    numPr = OxmlElement('w:numPr')
+    numId = OxmlElement('w:numId')
+    numId.set(qn('w:val'), '1')
+    numPr.append(numId)
+    pPr.append(numPr)
+    assert is_list_paragraph(p_list), "Абзац с numId=1 не распознан как список!"
+
+    # С numId=0 (отключенный список)
+    numId.set(qn('w:val'), '0')
+    assert not is_list_paragraph(p_list), "Абзац с numId=0 должен считаться НЕ списком!"
+    print("  ✓ is_list_paragraph: прямое распознавание и numId=0 проверены")
+
+    # 2. Проверка сшивания таблиц по одинаковым колонкам и повтору шапки без надписи
+    doc_tbl = Document()
+    doc_tbl.add_paragraph("ВВЕДЕНИЕ")
+    t1 = doc_tbl.add_table(rows=2, cols=3)
+    t1.rows[0].cells[0].text = "Параметр"
+    t1.rows[0].cells[1].text = "Значение"
+    t1.rows[0].cells[2].text = "Ед. изм."
+    t1.rows[1].cells[0].text = "Скорость"
+    t1.rows[1].cells[1].text = "100"
+    t1.rows[1].cells[2].text = "км/ч"
+
+    doc_tbl.add_paragraph("")  # пустой абзац между таблицами без надписи «Продолжение»
+
+    t2 = doc_tbl.add_table(rows=2, cols=3)
+    t2.rows[0].cells[0].text = "Параметр"
+    t2.rows[0].cells[1].text = "Значение"
+    t2.rows[0].cells[2].text = "Ед. изм."
+    t2.rows[1].cells[0].text = "Ускорение"
+    t2.rows[1].cells[1].text = "5"
+    t2.rows[1].cells[2].text = "м/с2"
+
+    merge_split_tables(doc_tbl)
+    assert len(doc_tbl.tables) == 1, f"Таблицы с повторяющейся шапкой не склеились (найдено {len(doc_tbl.tables)})!"
+    assert len(doc_tbl.tables[0].rows) == 3, f"Ожидалось 3 строки (1 шапка + 2 данных), получено {len(doc_tbl.tables[0].rows)}!"
+    print("  ✓ merge_split_tables: автосклейка по одинаковой шапке и столбцам подтверждена")
+
+    # 3. Проверка detect_work_type_from_title
+    doc_diploma = Document()
+    doc_diploma.add_paragraph("МИНИСТЕРСТВО НАУКИ")
+    doc_diploma.add_paragraph("ВЫПУСКНАЯ КВАЛИФИКАЦИОННАЯ РАБОТА")
+    doc_diploma.add_paragraph("ЗАДАНИЕ НА ВЫПОЛНЕНИЕ РАБОТЫ")
+    doc_diploma.add_paragraph("Консультант по практической части: доцент Петров")
+    assert detect_work_type_from_title(doc_diploma) is None, "Дипломная работа ложно определена как практическая из-за консультанта!"
+
+    doc_lab_title = Document()
+    doc_lab_title.add_paragraph("МИНИСТЕРСТВО НАУКИ")
+    doc_lab_title.add_paragraph("ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ № 3")
+    assert detect_work_type_from_title(doc_lab_title) == 'lab', "Отчет по лабораторной работе не распознан!"
+    print("  ✓ detect_work_type_from_title: защита от ложных срабатываний в бланках дипломов подтверждена")
+
+    # 4. Проверка RE_CITY_YEAR и центрирования города и года на титульном листе
+    assert RE_CITY_YEAR.match("Красноярск 2019")
+    assert RE_CITY_YEAR.match("г. Красноярск, 2024 г.")
+    assert RE_CITY_YEAR.match("Красноярск 20__")
+
+    doc_title = Document()
+    doc_title.add_paragraph("МИНИСТЕРСТВО")
+    doc_title.add_paragraph("УНИВЕРСИТЕТ")
+    p_city = doc_title.add_paragraph("Красноярск 2023")
+    p_city.paragraph_format.left_indent = Mm(15.0)
+    p_city.alignment = WD_ALIGN_PARAGRAPH.LEFT
+
+    classified = [(p, DocumentZone.TITLE_ASSIGNMENT, None, {}) for p in doc_title.paragraphs]
+    format_paragraphs(doc_title, classified)
+    assert p_city.alignment == WD_ALIGN_PARAGRAPH.CENTER, "Город и год на титульном листе не центрированы!"
+    assert p_city.paragraph_format.left_indent.mm == 0.0, "Left indent города не сброшен на 0 мм!"
+    print("  ✓ RE_CITY_YEAR: центрирование города и года на титульном листе подтверждено")
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
@@ -1304,8 +1388,9 @@ if __name__ == "__main__":
     test_fresh_5_bugs_and_part2_improvements()
     test_lab_report_fixes_and_table_spacers()
     test_coursework_fixes()
-    test_v130_features_and_regressions()
+    test_v131_features_and_regressions()
     test_bibliography_generator()
+    test_v131_fixes()
     print("\n=======================================================")
     print("✓ ВСЕ ТЕСТЫ ДЛЯ РЕАЛИЗОВАННЫХ ТРЕБОВАНИЙ ПРОЙДЕНЫ НА 100%!")
     print("=======================================================")

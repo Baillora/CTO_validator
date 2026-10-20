@@ -342,19 +342,29 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     return ParagraphType.NORMAL_TEXT, meta
 
 
+def detect_work_type_from_title(doc):
+    """
+    Тип лабораторной/практической работы определяется ТОЛЬКО по строке названия документа на титуле,
+    набранной прописными («ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ»). Слова «практической части» в бланке задания
+    курсовой работы тип не меняют.
+    """
+    for p in doc.paragraphs[:20]:
+        t = p.text.strip()
+        if t and (t.isupper() or t.startswith('ОТЧЕТ') or t.startswith('Отчет')) and len(t) < 90:
+            t_upper = t.upper()
+            if 'ЛАБОРАТОРН' in t_upper:
+                return 'lab'
+            if 'ПРАКТИЧЕСК' in t_upper and 'РАБОТ' in t_upper:
+                return 'prac'
+    return None
+
+
 def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, DocumentZone, ParagraphType, dict]]:
     """
     Разделяет весь документ на зоны и классифицирует каждый абзац с учетом контекста предыдущего.
     """
-    if work_type is None and doc.paragraphs:
-        for p_probe in doc.paragraphs[:15]:
-            t_low = p_probe.text.strip().lower()
-            if 'лабораторн' in t_low or 'приложение л' in t_low:
-                work_type = 'lab'
-                break
-            elif 'практическ' in t_low:
-                work_type = 'prac'
-                break
+    if work_type is None:
+        work_type = detect_work_type_from_title(doc)
     classified_paragraphs = []
     current_zone = DocumentZone.TITLE_ASSIGNMENT
     current_appendix_letter = None

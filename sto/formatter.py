@@ -27,6 +27,7 @@ from docx.text.paragraph import Paragraph
 try:
     from . import config as cfg
     from .xml_helpers import (
+        is_list_paragraph,
         set_run_fonts,
         add_page_number_to_footer,
         clear_footer,
@@ -55,6 +56,7 @@ try:
 except ImportError:
     from sto import config as cfg
     from sto.xml_helpers import (
+        is_list_paragraph,
         set_run_fonts,
         add_page_number_to_footer,
         clear_footer,
@@ -318,6 +320,11 @@ RE_TABLE_CONTINUATION = re.compile(
     re.IGNORECASE
 )
 
+RE_CITY_YEAR = re.compile(
+    r'^\s*(?:г\.\s*)?(?:Красноярск|Железногорск|Лесосибирск|[А-ЯЁ][а-яё\-]{2,15})\s*[,–\-]?\s*'
+    r'(?:19\d\d|20\d\d|20_{1,4})\s*(?:г\.?)?\s*$', re.IGNORECASE
+)
+
 
 def merge_split_tables(doc: Document):
     """
@@ -366,10 +373,23 @@ def merge_split_tables(doc: Document):
                 else:
                     break
 
-            if tbl2_elm is not None and has_continuation_label:
+            if tbl2_elm is not None:
                 from docx.table import Table
                 t1 = Table(tbl1_elm, doc)
                 t2 = Table(tbl2_elm, doc)
+                # Без метки сшиваем только явный перенос: то же число столбцов и повтор строки шапки.
+                # Между таблицами уже нет непустого абзаца (подписи «Таблица N»), иначе цикл выше прервался бы.
+                grid1 = tbl1_elm.find(qn('w:tblGrid'))
+                grid2 = tbl2_elm.find(qn('w:tblGrid'))
+                cols1 = len(grid1.findall(qn('w:gridCol'))) if grid1 is not None else len(t1.columns)
+                cols2 = len(grid2.findall(qn('w:gridCol'))) if grid2 is not None else len(t2.columns)
+                same_cols = (cols1 == cols2)
+                hdr_repeated = bool(t1.rows and t2.rows and
+                                    [c.text.strip() for c in t1.rows[0].cells] == [c.text.strip() for c in t2.rows[0].cells] and
+                                    any(c.text.strip() for c in t1.rows[0].cells))
+                if not (has_continuation_label or (same_cols and hdr_repeated)):
+                    i += 1
+                    continue
 
                 header_rows_to_skip = 0
                 if len(t1.rows) > 0 and len(t2.rows) > 0:
@@ -822,6 +842,11 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ЗОНА 1: ТИТУЛЬНЫЙ ЛИСТ И ЗАДАНИЕ
             if zone == DocumentZone.TITLE_ASSIGNMENT:
                 p.paragraph_format.first_line_indent = Mm(0)
+                # Город и год завершают титульный лист и всегда по центру (п. 7.1.3), в т.ч. без Word COM
+                if len(p.text.strip()) < 60 and RE_CITY_YEAR.match(p.text.strip()) and idx >= 2:
+                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    p.paragraph_format.left_indent = Mm(0)
+                    p.paragraph_format.right_indent = Mm(0)
                 for run in p.runs:
                     cur_size = run.font.size.pt if (run.font and run.font.size) else None
                     cur_bold = run.font.bold if run.font else None
@@ -1225,8 +1250,12 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             p.paragraph_format.line_spacing = 1.0
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
-            p.paragraph_format.left_indent = Mm(0)
-            p.paragraph_format.right_indent = Mm(0)
+            is_list_p = is_list_paragraph(p)
+            if not is_list_p:
+                # У пунктов списка отступы задаёт нумерация: left=0 при сохранившемся hanging
+                # вынес бы первую строку левее поля.
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
 
             # СТО п. 7.4.12: нормализация перечислений (– ...)
             # Заменяем ^[-–—•*][	\s]+ на '– ', сбрасываем <w:numPr>,
@@ -1257,10 +1286,6 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 continue
 
             # Для списков Word (прямых numPr и стилевых) сохраняем висячий отступ и не навязываем first_line_indent
-            is_list_p = bool(safe_xpath(p, './/w:numPr')) or any(
-                k in (getattr(p.style, 'name', '') or '').lower()
-                for k in ['list', 'bullet', 'список', 'перечислени']
-            )
             if not is_list_p:
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -1620,13 +1645,13 @@ def process_docx_document(
     merge_split_tables(doc)
 
     # 2c. Защита параметров абзацев и таблиц титульного листа и задания от Normal
-    protect_title_assignment_paragraphs(doc)
+    protect_title_assignment_paragraphs(doc, work_type=work_type)
 
     # 3. Настройка встроенных стилей Word (Liberation Serif)
     configure_document_styles(doc)
 
     # 4. Анализ структуры и зон документа
-    classified_items = analyze_document_zones(doc)
+    classified_items = analyze_document_zones(doc, work_type=work_type)
 
     # 5. Валидация ИСХОДНОГО состояния документа (до того, как formatter перезаписал p.text!)
     report = validate_document(doc, classified_items, work_type=work_type)
