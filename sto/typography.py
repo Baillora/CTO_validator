@@ -51,14 +51,14 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
         saved_tokens.append(m.group(0))
         return f"__TOKEN_PLACEHOLDER_{len(saved_tokens)-1}__"
 
-    # URL and email
+    # Ссылки URL и адреса электронной почты
     text = re.sub(r'(?:https?://|www\.)\S+|\S+@\S+', _save_token, text)
     # Даты вида 2026-10-18 (ISO) и 18.10.2026, чтобы не превращать дефис в тире (2026–10-18)
     text = re.sub(r'\b\d{4}-\d{2}-\d{2}\b', _save_token, text)
     text = re.sub(r'\b\d{2}\.\d{2}\.\d{4}\b', _save_token, text)
     # Коды ТУ, ГОСТ, СТО, ОСТ, СНиП (например: ТУ 3-1234, ГОСТ 2.105-95, СТО 7.5.04-2019)
     text = re.sub(r'\b(?:ТУ|ГОСТ|СТО|ОСТ|СНиП|СП)\s+[\d\.\-]+(?:[–\-]\d+)?\b', _save_token, text, flags=re.IGNORECASE)
-    # ISBN and ISSN (e.g. ISBN 978-5-86438-123-4 or ISBN: 978-5-...)
+    # Обозначения ISBN и ISSN (например, ISBN 978-5-86438-123-4 или ISBN: 978-5-...)
     text = re.sub(r'\b(?:ISBN|ISSN)(?:-1[03])?:?\s*[\d\-X]{10,25}\b', _save_token, text, flags=re.IGNORECASE)
 
     NBSP = '\u00A0'
@@ -250,11 +250,8 @@ def apply_latin_italics(paragraph):
             sort_rpr_elements(new_rPr)
             new_r.append(new_rPr)
 
-            new_t = OxmlElement('w:t')
-            new_t.text = part
-            if part.startswith(' ') or part.endswith(' '):
-                new_t.set(qn('xml:space'), 'preserve')
-            new_r.append(new_t)
+            from docx.text.run import Run
+            Run(new_r, paragraph).text = part
 
             r_elm.addprevious(new_r)
 

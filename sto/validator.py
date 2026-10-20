@@ -584,6 +584,17 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         f"рекомендуется указать дату обращения / режим доступа (СТО Приложение Т, примеры Т.3, Т.4)"
                     )
 
+            # Проверка пунктуационных разделителей библиографического описания (СТО Приложение Т, ГОСТ Р 7.0.5–2008)
+            if '//' in text and ' // ' not in text:
+                report.add_warning(
+                    f"Источник в списке литературы («{text[:50]}...»): разделитель «//» должен отделяться пробелами с обеих сторон « // » (СТО Приложение Т)"
+                )
+            if ':' in text and ' : ' not in text and not re.search(r'https?:|ISBN:|ISSN:', text, re.IGNORECASE):
+                if re.search(r'(?:[а-яёА-ЯЁa-zA-Z]|\.)\s*:\s*[а-яёА-ЯЁa-zA-Z]', text):
+                    report.add_warning(
+                        f"Источник в списке литературы («{text[:50]}...»): двоеточие в библиографическом описании должно отделяться пробелами « : » (СТО Приложение Т)"
+                    )
+
             # Проверка порядка иностранных источников (СТО п. 7.9.4: сначала на русском, затем на иностранных языках)
             clean_entry = re.sub(r'^\s*(?:\d+[\.\)]|\(?\d+\)|[-•*])\s*', '', text).strip()
             cyr_count = len(re.findall(r'[а-яёА-ЯЁ]', clean_entry))
@@ -746,9 +757,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 f"(СТО п. 7.10.2: на каждое приложение в тексте должна быть ссылка вида «...приведено в приложении {app_let}»)"
             )
 
-    # Подсчет объема Введения (СТО п. 6.6: только для крупных работ: bachelor, master, specialist, kp, kr)
-    if not work_type or work_type in ('bachelor', 'master', 'specialist', 'kp', 'kr'):
-        intro_paragraphs_count = 0
+    # Подсчет объема и содержательных элементов Введения (СТО п. 6.6)
+    if not work_type or work_type in ('bachelor', 'master', 'specialist', 'kp', 'kr', 'nkr'):
+        intro_paragraphs = []
         in_intro = False
         for p_item, z_item, pt_item, m_item in classified_items:
             if pt_item.value == "STRUCTURAL_HEADING" and 'ВВЕДЕНИЕ' in m_item.get('title', '').upper():
@@ -758,13 +769,38 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 if pt_item.value in ("STRUCTURAL_HEADING", "HEADING_1") or z_item.value in ("REFERENCES", "APPENDIX"):
                     in_intro = False
                 elif pt_item.value != "EMPTY" and p_item.text.strip():
-                    intro_paragraphs_count += 1
+                    intro_paragraphs.append(p_item.text.strip())
 
-        if 0 < intro_paragraphs_count < 6:
-            report.add_warning(
-                f"Объем раздела «ВВЕДЕНИЕ» составляет всего {intro_paragraphs_count} абз. "
-                f"(по п. 6.6 СТО рекомендуемый объем введения — 2–4 страницы, обычно не менее 6–8 абзацев)"
-            )
+        if intro_paragraphs:
+            intro_text_all = " ".join(intro_paragraphs).lower()
+            if 0 < len(intro_paragraphs) < 6:
+                report.add_warning(
+                    f"Объем раздела «ВВЕДЕНИЕ» составляет всего {len(intro_paragraphs)} абз. "
+                    f"(по п. 6.6 СТО рекомендуемый объем введения — 2–4 страницы, обычно не менее 6–8 абзацев)"
+                )
+            if 'актуальн' not in intro_text_all:
+                report.add_warning("В разделе «ВВЕДЕНИЕ» не обнаружено обоснование актуальности темы (СТО п. 6.6)")
+            if 'цель' not in intro_text_all or 'задач' not in intro_text_all:
+                report.add_warning("В разделе «ВВЕДЕНИЕ» не обнаружены формулировки цели и задач работы (СТО п. 6.6)")
+            if work_type in ('bachelor', 'master', 'specialist', 'nkr'):
+                if 'объект' not in intro_text_all or 'предмет' not in intro_text_all:
+                    report.add_warning("В разделе «ВВЕДЕНИЕ» выпускной квалификационной работы не указаны объект и предмет исследования (СТО п. 6.6)")
+
+    # Проверка объема раздела «ЗАКЛЮЧЕНИЕ» (СТО п. 6.8)
+    if work_type == 'spo':
+        concl_paragraphs_count = 0
+        in_concl = False
+        for p_item, z_item, pt_item, m_item in classified_items:
+            if pt_item.value == "STRUCTURAL_HEADING" and any(k in m_item.get('title', '').upper() for k in ['ЗАКЛЮЧЕНИЕ', 'ВЫВОДЫ', 'ВЫВОД']):
+                in_concl = True
+                continue
+            if in_concl:
+                if pt_item.value in ("STRUCTURAL_HEADING", "HEADING_1") or z_item.value in ("REFERENCES", "APPENDIX"):
+                    in_concl = False
+                elif pt_item.value != "EMPTY" and p_item.text.strip():
+                    concl_paragraphs_count += 1
+        if concl_paragraphs_count > 25:
+            report.add_warning("Объем раздела «ЗАКЛЮЧЕНИЕ» для ВКР СПО превышает 5 страниц (СТО п. 6.8)")
 
     # Проверка структуры Аннотации (СТО п. 6.3.3–6.3.6)
     annot_items = []
@@ -869,6 +905,20 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     f"Нарушен алфавитный порядок в Перечне сокращений: «{curr_k}» следует после «{prev_k}» (СТО п. 6.5.4)"
                 )
                 break
+
+        abbr_start_idx = None
+        intro_start_idx = None
+        for c_i, (_, _, pt_item, m_item) in enumerate(classified_items):
+            if pt_item.value == "STRUCTURAL_HEADING":
+                t_upper = m_item.get('title', '').upper()
+                if any(k in t_upper for k in ['СОКРАЩЕНИЙ', 'ОБОЗНАЧЕНИЙ', 'УСЛОВНЫХ']):
+                    if abbr_start_idx is None:
+                        abbr_start_idx = c_i
+                elif 'ВВЕДЕНИЕ' in t_upper:
+                    if intro_start_idx is None:
+                        intro_start_idx = c_i
+        if abbr_start_idx is not None and intro_start_idx is not None and abbr_start_idx > intro_start_idx:
+            report.add_warning("Перечень сокращений расположен после Введения (СТО п. 6.5.1: перечень сокращений размещают перед введением)")
 
     # 5. Проверка структуры работы по Таблице 5.1 СТО
     if work_type and work_type in REQUIRED_STRUCTURE_BY_WORK_TYPE:

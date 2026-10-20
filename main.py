@@ -429,7 +429,7 @@ def main():
         return
 
     VALID_TYPES = [
-        'bachelor', 'master', 'specialist', 'spo', 'nkr', 'kp', 'kr',
+        'bachelor', 'master', 'specialist', 'spo', 'spo_project', 'spo_work', 'nkr', 'kp', 'kr',
         'report', 'practice', 'nir', 'referat', 'control',
         'rgr', 'esse', 'lab', 'prac'
     ]

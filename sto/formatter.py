@@ -173,6 +173,7 @@ def configure_document_styles(doc: Document):
     s_h1.font.name = cfg.PRIMARY_FONT
     s_h1.font.size = Pt(cfg.FONT_SIZE_MAIN)
     s_h1.font.bold = True
+    s_h1.font.all_caps = True
     s_h1.font.color.rgb = RGBColor(0, 0, 0)
     pf1 = s_h1.paragraph_format
     pf1.line_spacing = 1.0
@@ -233,7 +234,8 @@ def configure_document_styles(doc: Document):
     pf4.keep_with_next = True
 
     # 6. Стили Оглавления TOC 1, TOC 2, TOC 3 (п. 6.4.1, 6.4.3 СТО, Приложение С)
-    # Шрифт Liberation Serif 14 pt, одинарный интервал, без отступов до/после
+    # Шрифт Liberation Serif 14 pt, одинарный интервал, без отступов до/после, правый табстоп с отточием на 170 мм
+    from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
     for toc_name, left_ind_mm in [('TOC 1', 0), ('TOC 2', 5.0), ('TOC 3', 10.0)]:
         try:
             s_toc = get_or_create_style(doc, toc_name)
@@ -247,6 +249,7 @@ def configure_document_styles(doc: Document):
             pf_toc.space_after = Pt(0)
             pf_toc.left_indent = Mm(left_ind_mm)
             pf_toc.first_line_indent = Mm(0)
+            pf_toc.tab_stops.add_tab_stop(Mm(170.0), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
         except Exception:
             pass
 
@@ -397,7 +400,7 @@ def merge_split_tables(doc: Document):
                 i += 1
 
 
-def protect_title_assignment_paragraphs(doc: Document):
+def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
     """
     Защищает абзацы и ячейки таблиц титульного листа и бланка задания от
     наследования стиля Normal (выравнивание по ширине JUSTIFY и абзацный отступ 1.25 см),
@@ -411,8 +414,9 @@ def protect_title_assignment_paragraphs(doc: Document):
 
     for p in doc.paragraphs:
         t_upper = p.text.strip().upper()
-        st = structural_title(p)
+        st = structural_title(p, work_type=work_type)
         if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT') or \
+           (work_type in ('lab', 'prac') and st in getattr(cfg, 'LAB_HEADINGS_NAMES', set())) or \
            re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
             first_body_elm = p._element
             break
@@ -462,7 +466,7 @@ def protect_title_assignment_paragraphs(doc: Document):
                         cp.paragraph_format.right_indent = Mm(0)
 
 
-def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_bold: bool = False):
+def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_bold: bool = False, work_type: str = None):
     merge_split_tables(doc)
     """
     Приводит все таблицы в документе к требованиям п. 7.6 СТО и Рисунка 1:
@@ -483,8 +487,9 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
 
     for p in doc.paragraphs:
         t_upper = p.text.strip().upper()
-        st = structural_title(p)
+        st = structural_title(p, work_type=work_type)
         if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT') or \
+           (work_type in ('lab', 'prac') and st in getattr(cfg, 'LAB_HEADINGS_NAMES', set())) or \
            re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
             first_body_elm = p._element
             break
@@ -912,8 +917,19 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # ЗАГОЛОВОК 1 УРОВНЯ (1 НАИМЕНОВАНИЕ)
             if p_type == ParagraphType.HEADING_1:
-                clean_text = clean_run_text(meta.get('clean_title', p.text.strip())).upper().rstrip(' \\/.:;')
-                set_paragraph_text_preserve_bookmarks(p, clean_text)
+                raw_h1_title = clean_run_text(meta.get('clean_title', p.text.strip())).rstrip(' \\/.:;')
+                # СТО п. 6.4.1: заголовок 1 в оглавлении строчными с первой прописной, а в тексте - ПРОПИСНЫМИ через w:caps
+                m_h1_text = re.match(r'^(\d+)\s+(.*)$', raw_h1_title)
+                if m_h1_text:
+                    h_num = m_h1_text.group(1)
+                    h_body = m_h1_text.group(2).strip()
+                    if h_body.isupper():
+                        h_body = h_body.capitalize()
+                    stored_title = f"{h_num} {h_body}"
+                else:
+                    stored_title = raw_h1_title.capitalize() if raw_h1_title.isupper() else raw_h1_title
+
+                set_paragraph_text_preserve_bookmarks(p, stored_title)
                 p.style = get_or_create_style(doc, 'Heading 1')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -925,7 +941,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.keep_with_next = True
                 p.paragraph_format.page_break_before = not (work_type and work_type in ('lab', 'prac'))
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True, all_caps=True)
                 continue
 
             # ЗАГОЛОВОК 2 УРОВНЯ (1.1 Наименование или А.1)
@@ -1001,13 +1017,20 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     p.paragraph_format.space_before = Pt(24)
                     p.paragraph_format.space_after = Pt(12)
                     bold_flag = True
+                    # Назначаем уровень структуры 1 (outlineLvl=0) по п. 6.4.1, 6.4.4 СТО для включения в TOC
+                    pPr = p._p.get_or_add_pPr()
+                    ol = pPr.find(qn('w:outlineLvl'))
+                    if ol is None:
+                        ol = OxmlElement('w:outlineLvl')
+                        pPr.append(ol)
+                    ol.set(qn('w:val'), '0')
                 elif status:
                     set_paragraph_text_preserve_bookmarks(p, clean_run_text(status))
                     p.style = get_or_create_style(doc, 'Normal')
                     p.paragraph_format.page_break_before = False
                     p.paragraph_format.space_before = Pt(0)
                     p.paragraph_format.space_after = Pt(12)
-                    bold_flag = False  # СТО п. 7.10.3: статус (обязательное) печатается обычным шрифтом
+                    bold_flag = True  # СТО п. 7.10.3: статус приложения печатается полужирным шрифтом
                 elif is_title:
                     set_paragraph_text_preserve_bookmarks(p, clean_run_text(meta.get('title', p.text.strip())))
                     p.style = get_or_create_style(doc, 'Normal')
@@ -1151,8 +1174,11 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     t_str = p.text.strip()
                     t_lower = t_str.lower()
                     # Шапка аннотации (п. 6.3.2): строки вида «...к выпускной...», тема в кавычках, ФИО автора
-                    is_header_meta = any(k in t_lower for k in ['к выпускной', 'к бакалаврской', 'к магистерской', 'к дипломн', 'к курсов']) or \
+                    is_fio = bool(re.match(r'^[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+){1,2}$', t_str)) or \
+                             bool(re.match(r'^[А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.?$', t_str))
+                    is_header_meta = any(k in t_lower for k in ['к выпускной', 'к бакалаврской', 'к магистерской', 'к дипломн', 'к курсов', 'к научно', 'автор', 'студент', 'выполнил', 'обучающ']) or \
                                      (t_str.startswith(('«', '"', '“')) and t_str.endswith(('»', '"', '”')) and len(t_str) < 150) or \
+                                     is_fio or \
                                      (p.runs and all(r.bold for r in p.runs if r.text.strip()) and len(t_str) < 100)
 
                     if is_header_meta:
@@ -1606,7 +1632,7 @@ def process_docx_document(
     report = validate_document(doc, classified_items, work_type=work_type)
 
     # 6. Форматирование таблиц (полная сетка + двойная линия под шапкой)
-    format_tables(doc, shrink_tables=shrink_tables, keep_table_header_bold=keep_table_header_bold)
+    format_tables(doc, shrink_tables=shrink_tables, keep_table_header_bold=keep_table_header_bold, work_type=work_type)
 
     # 7. Форматирование абзацев по зонам + удаление паразитных пустых строк
     format_paragraphs(doc, classified_items, work_type=work_type)

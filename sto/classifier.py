@@ -13,6 +13,8 @@ from typing import List, Tuple
 
 try:
     from .config import (
+        RE_STANDARD_STRUCTURAL_HEADINGS,
+        RE_LAB_HEADINGS,
         RE_STRUCTURAL_HEADINGS,
         RE_HEADING_1,
         RE_HEADING_2,
@@ -31,6 +33,8 @@ try:
     from .xml_helpers import has_drawing, has_omath, safe_xpath
 except ImportError:
     from sto.config import (
+        RE_STANDARD_STRUCTURAL_HEADINGS,
+        RE_LAB_HEADINGS,
         RE_STRUCTURAL_HEADINGS,
         RE_HEADING_1,
         RE_HEADING_2,
@@ -106,11 +110,12 @@ def is_code_block(paragraph) -> bool:
     return False
 
 
-def structural_title(p) -> str:
+def structural_title(p, work_type: str = None, in_title_assignment: bool = False) -> str:
     """
-    Проверяет, является ли абзац строгим структурным заголовком.
+    Проверяет, является ли абзац строгим структурным заголовком по стандарту СТО 7.5.04–2019.
     Исключает строки оглавления, предложения, начинающиеся со служебных слов,
-    и строки стилей TOC.
+    и строки стилей TOC. Заголовки лабораторных работ распознаются строго для work_type in ('lab', 'prac')
+    и вне титульного листа / бланка задания.
     """
     if p is None:
         return None
@@ -128,14 +133,27 @@ def structural_title(p) -> str:
     clean_text = re.sub(r'[\s\\/.:;]+$', '', text)
     if not clean_text:
         return None
-    m = RE_STRUCTURAL_HEADINGS.match(clean_text)
-    if m:
-        return m.group(1).upper()
+
+    # 1. Стандартные структурные элементы (общие для всех типов работ)
+    m_std = RE_STANDARD_STRUCTURAL_HEADINGS.match(clean_text)
+    if m_std:
+        return m_std.group(1).upper()
+
+    # 2. Заголовки разделов лабораторных и практических работ (Приложение Л)
+    # Разрешены ТОЛЬКО для типов 'lab' и 'prac'
+    if work_type in ('lab', 'prac'):
+        if in_title_assignment and clean_text.upper() in ('ЗАДАНИЕ', 'ЗАДАНИЯ'):
+            return None
+        m_lab = RE_LAB_HEADINGS.match(clean_text)
+        if m_lab:
+            return m_lab.group(1).upper()
+
     return None
 
 
 def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType = None,
-                       expect_appendix_status: bool = False, expect_appendix_title: bool = False) -> Tuple[ParagraphType, dict]:
+                       expect_appendix_status: bool = False, expect_appendix_title: bool = False,
+                       work_type: str = None) -> Tuple[ParagraphType, dict]:
     """
     Классифицирует абзац и собирает метаданные с надежной фильтрацией пунктов списков
     и поддержкой многострочных пояснений к формулам (п. 7.5.5).
@@ -252,7 +270,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             return ParagraphType.HEADING_3, meta
 
     # 8. Структурные заголовки (ВВЕДЕНИЕ, ЗАКЛЮЧЕНИЕ, СПИСОК...)
-    st_title = structural_title(p)
+    st_title = structural_title(p, work_type=work_type, in_title_assignment=(current_zone == DocumentZone.TITLE_ASSIGNMENT))
     if st_title:
         meta['title'] = st_title
         return ParagraphType.STRUCTURAL_HEADING, meta
@@ -324,10 +342,19 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     return ParagraphType.NORMAL_TEXT, meta
 
 
-def analyze_document_zones(doc) -> List[Tuple[object, DocumentZone, ParagraphType, dict]]:
+def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, DocumentZone, ParagraphType, dict]]:
     """
     Разделяет весь документ на зоны и классифицирует каждый абзац с учетом контекста предыдущего.
     """
+    if work_type is None and doc.paragraphs:
+        for p_probe in doc.paragraphs[:15]:
+            t_low = p_probe.text.strip().lower()
+            if 'лабораторн' in t_low or 'приложение л' in t_low:
+                work_type = 'lab'
+                break
+            elif 'практическ' in t_low:
+                work_type = 'prac'
+                break
     classified_paragraphs = []
     current_zone = DocumentZone.TITLE_ASSIGNMENT
     current_appendix_letter = None
@@ -339,18 +366,19 @@ def analyze_document_zones(doc) -> List[Tuple[object, DocumentZone, ParagraphTyp
         text = p.text.strip()
 
         # Логика перехода между зонами
-        st = structural_title(p)
+        in_title_assignment = (current_zone == DocumentZone.TITLE_ASSIGNMENT)
+        st = structural_title(p, work_type=work_type, in_title_assignment=in_title_assignment)
         if st:
-            if any(k in st for k in ['АННОТАЦИЯ', 'ABSTRACT', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'ПЕРЕЧЕНЬ СОКРАЩЕНИЙ', 'ПЕРЕЧЕНЬ УСЛОВНЫХ']):
+            if any(k in st for k in ['АННОТАЦИЯ', 'ABSTRACT', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'ПЕРЕЧЕНЬ СОКРАЩЕНИЙ', 'ПЕРЕЧЕНЬ УСЛОВНЫХ', 'НОРМАТИВНЫЕ ССЫЛКИ', 'ОПРЕДЕЛЕНИЯ']):
                 current_zone = DocumentZone.TOC_ABBR
             elif any(k in st for k in ['СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ', 'СПИСОК ЛИТЕРАТУРЫ', 'БИБЛИОГРАФИЧЕСКИЙ СПИСОК']):
                 current_zone = DocumentZone.REFERENCES
-            elif any(k in st for k in ['ВВЕДЕНИЕ', 'ЗАКЛЮЧЕНИЕ', 'ВЫВОДЫ', 'ВЫВОД']) or st in LAB_HEADINGS_NAMES:
+            elif any(k in st for k in ['ВВЕДЕНИЕ', 'ЗАКЛЮЧЕНИЕ', 'ВЫВОДЫ', 'ВЫВОД']) or (work_type in ('lab', 'prac') and st in LAB_HEADINGS_NAMES):
                 current_zone = DocumentZone.BODY
         else:
-            # Переход в зону APPENDIX разрешен ТОЛЬКО из основной части (BODY) или списка литературы (REFERENCES)!
+            # Переход в зону APPENDIX разрешен из BODY, REFERENCES и APPENDIX (для перехода к Б, В, Г...)!
             # На титульном листе и в оглавлении надписи вроде "Приложение Л" - это отметки формы бланка по СТО, а не приложения работы!
-            if current_zone in (DocumentZone.BODY, DocumentZone.REFERENCES):
+            if current_zone in (DocumentZone.BODY, DocumentZone.REFERENCES, DocumentZone.APPENDIX):
                 m_app_check = RE_APPENDIX.match(text)
                 if m_app_check:
                     current_zone = DocumentZone.APPENDIX
@@ -379,7 +407,8 @@ def analyze_document_zones(doc) -> List[Tuple[object, DocumentZone, ParagraphTyp
         p_type, meta = classify_paragraph(
             p, current_zone, prev_type=prev_type,
             expect_appendix_status=expect_appendix_status,
-            expect_appendix_title=expect_appendix_title
+            expect_appendix_title=expect_appendix_title,
+            work_type=work_type
         )
         if current_zone == DocumentZone.APPENDIX:
             meta['in_appendix'] = True

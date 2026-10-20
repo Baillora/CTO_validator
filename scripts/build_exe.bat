@@ -2,7 +2,7 @@
 chcp 65001 > nul
 pushd "%~dp0.."
 echo [>] Сборка автономного sto.exe через PyInstaller...
-python -m PyInstaller --noconfirm --onefile --name sto --collect-data docx --add-data "templates;templates" main.py
+python -m PyInstaller --noconfirm --onefile --name sto --collect-data docx --add-data "templates;templates" --add-data ".version;." main.py
 if %ERRORLEVEL% equ 0 (
     echo.
     echo =================================================================

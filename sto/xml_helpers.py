@@ -148,7 +148,8 @@ def set_paragraph_text_preserve_bookmarks(p, new_text: str):
 
 
 def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_MAIN,
-                  bold: bool = None, italic: bool = None, color_hex: str = '000000'):
+                  bold: bool = None, italic: bool = None, color_hex: str = '000000',
+                  all_caps: bool = None):
     """
     Принудительно прописывает шрифт во все семейства WordprocessingML:
     ascii, hAnsi, cs (Complex Scripts / кириллица), eastAsia.
@@ -222,6 +223,17 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
                 szCs = OxmlElement('w:szCs')
                 rPr.append(szCs)
             szCs.set(qn('w:val'), half_points)
+
+        # 6. Прописные буквы (w:caps) по п. 6.4.1 СТО
+        if all_caps is not None:
+            caps = rPr.find(qn('w:caps'))
+            if all_caps:
+                if caps is None:
+                    caps = OxmlElement('w:caps')
+                    rPr.append(caps)
+            else:
+                if caps is not None:
+                    rPr.remove(caps)
 
         # Финальная сортировка элементов rPr по схеме
         sort_rpr_elements(rPr)

@@ -23,7 +23,7 @@ from sto.classifier import analyze_document_zones
 from sto.xml_helpers import add_page_number_to_footer, strip_leading_tabs_and_spaces, normalize_numbering_bullet_markers, format_footnotes_xml
 
 def test_references():
-    print("=== TEST 1: IN-TEXT REFERENCES ===")
+    print("=== ТЕСТ 1: ССЫЛКИ НА РИСУНКИ И ТАБЛИЦЫ В ТЕКСТЕ ===")
     ref_tests = [
         ('fig', '3', 'Как видно на рисунках 2, 3, данные распределены...', 'VALID'),
         ('fig', '4', 'На рисунках 2–5 показаны графики.', 'VALID'),
@@ -60,11 +60,11 @@ def test_references():
         status, match_text = check_reference_in_text(item_type, num, txt)
         print(f"  {item_type} {num}: status={status}, match_text={match_text}")
         assert status == expected_status, f"Expected status {expected_status}, got {status} for {item_type} {num} in '{txt}'"
-    print("✓ Reference tests passed!")
+    print("✓ Тесты ссылок на рисунки и таблицы успешно пройдены!")
 
 
 def test_lab_structure():
-    print("\n=== TEST 2: LAB / PRAC WORK TYPE VALIDATION ===")
+    print("\n=== ТЕСТ 2: ВАЛИДАЦИЯ СТРУКТУРЫ ЛАБОРАТОРНЫХ И ПРАКТИЧЕСКИХ РАБОТ ===")
     doc = Document()
     doc.add_paragraph("МИНИСТЕРСТВО НАУКИ")
     doc.add_paragraph("ЛАБОРАТОРНАЯ РАБОТА №1")
@@ -84,11 +84,11 @@ def test_lab_structure():
     assert "ЗАКЛЮЧЕНИЕ" not in [c for c in report.errors if "ЗАКЛЮЧЕНИЕ" in c], "Missing conclusion reported for lab with ВЫВОДЫ!"
     assert "СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ" not in [c for c in report.errors if "СПИСОК" in c], "Missing sources reported for lab!"
     assert "АННОТАЦИЯ" not in txt, "Annotation template printed for lab!"
-    print("✓ Lab structure tests passed (no intro volume warning, no annotation template, ВЫВОДЫ accepted as conclusion)!")
+    print("✓ Тесты структуры лабораторных работ пройдены (нет предупреждений о малом объеме введения, ВЫВОДЫ приняты как заключение)!")
 
 
 def test_report_categories():
-    print("\n=== TEST 3: REPORT CATEGORIES (AUTO-FIXED vs CRITICAL vs MANUAL) ===")
+    print("\n=== ТЕСТ 3: КАТЕГОРИИ ОТЧЕТА (ИСПРАВЛЕНО / КРИТИЧЕСКИЕ / РУЧНЫЕ) ===")
     doc = Document()
     sec = doc.sections[0]
     sec.left_margin = Mm(30.0) # Invalid geometry
@@ -107,16 +107,16 @@ def test_report_categories():
     assert "[✓]" in txt, "Missing [✓] bullet in auto-fixed section"
     assert "поля документа" in txt.lower(), "Fields not listed in auto-fixed"
     assert "подписи таблицы" in txt.lower(), "Table caption dot not listed in auto-fixed"
-    print("✓ Report categories test passed!")
+    print("✓ Тест категорий отчета нормоконтроля успешно пройден!")
 
 
 def test_footer_cleanup():
-    print("\n=== TEST 4: FOOTER CLEANUP (DUPLICATES & SDT) ===")
+    print("\n=== ТЕСТ 4: ОЧИСТКА НИЖНЕГО КОЛОНТИТУЛА (ДУБЛИКАТЫ И SDT) ===")
     from sto.xml_helpers import clear_footer
     doc = Document()
     sec = doc.sections[0]
     footer = sec.footer
-    # Add dirty elements to footer
+    # Добавляем тестовые элементы в колонтитул
     footer.add_paragraph("Старый номер 1")
     footer.add_paragraph("Второй абзац")
     sdt_elm = OxmlElement('w:sdt')
@@ -140,11 +140,11 @@ def test_footer_cleanup():
     assert len(first_footer.paragraphs) == 1, "Expected 1 paragraph in first_footer"
     assert len(first_footer._element.xpath('.//w:sdt')) == 0, "sdt not purged from first_page_footer!"
     assert first_footer.paragraphs[0].text == "", "first_page_footer paragraph not empty!"
-    print("✓ Footer cleanup test passed (both body footer and first_page_footer purged)!")
+    print("✓ Тест очистки колонтитула пройден (очищены паразитные поля и SDT)!")
 
 
 def test_tabs_and_figure_spacers():
-    print("\n=== TEST 5: TABS STRIPPING & FIGURE SPACER ISOLATION ===")
+    print("\n=== ТЕСТ 5: УДАЛЕНИЕ НАЧАЛЬНЫХ ТАБУЛЯЦИЙ И РАЗДЕЛИТЕЛИ РИСУНКОВ ===")
     temp_dir = tempfile.mkdtemp(prefix="sto_fig_test_")
     src_path = os.path.join(temp_dir, "input.docx")
     out_path = os.path.join(temp_dir, "output.docx")
@@ -154,9 +154,9 @@ def test_tabs_and_figure_spacers():
     doc.add_paragraph("КУРСОВОЙ ПРОЕКТ")
     doc.add_page_break()
     doc.add_paragraph("Введение")
-    # Paragraph with leading manual tabs and spaces
+    # Абзац с ведущими ручными табуляциями и пробелами
     p_tab = doc.add_paragraph("\t   Текст абзаца с ручной табуляцией в начале.")
-    # Add drawing and caption without any empty lines around them
+    # Добавляем рисунок и подпись без пустых строк вокруг
     p_fig_cap = doc.add_paragraph("Рисунок 1 – Архитектура системы.")
     p_after = doc.add_paragraph("Текст после рисунка.")
     doc.add_paragraph("Заключение")
@@ -169,20 +169,20 @@ def test_tabs_and_figure_spacers():
 
     res_doc = Document(out_path)
 
-    # Check tab stripping
+    # Проверяем удаление табуляций
     p_tab_res = [p for p in res_doc.paragraphs if "Текст абзаца" in p.text][0]
     assert not p_tab_res.text.startswith("\t"), "Leading tab was not stripped!"
     assert not p_tab_res.text.startswith(" "), "Leading space was not stripped!"
     assert abs(p_tab_res.paragraph_format.first_line_indent.mm - 12.5) < 0.1, "Indentation not 12.5 mm!"
 
-    # Check figure caption spacing
+    # Проверяем интервалы подписи рисунка
     paragraphs = list(res_doc.paragraphs)
     cap_idx = next(i for i, p in enumerate(paragraphs) if "Рисунок 1" in p.text and "Архитектура" in p.text)
     p_cap_res = paragraphs[cap_idx]
     assert p_cap_res.paragraph_format.space_before.pt == 0, f"space_before not 0 pt: {p_cap_res.paragraph_format.space_before.pt}"
     assert p_cap_res.paragraph_format.space_after.pt == 0, f"space_after not 0 pt: {p_cap_res.paragraph_format.space_after.pt}"
 
-    # Check spacers before and after figure caption
+    # Проверяем абзацы-разделители до и после рисунка
     p_before = paragraphs[cap_idx - 1]
     p_after = paragraphs[cap_idx + 1]
     assert p_before.text == "", f"Preceding paragraph is not an empty spacer: '{p_before.text}'"
@@ -193,13 +193,13 @@ def test_tabs_and_figure_spacers():
     assert p_after.paragraph_format.space_before.pt == 0, "Spacer space_before not 0 pt"
     assert p_after.paragraph_format.space_after.pt == 0, "Spacer space_after not 0 pt"
 
-    # Check 14 pt font size (sz = 28) on spacers
+    # Проверяем кегль 14 пт (sz = 28) на разделителях
     sz_before = p_before._p.xpath('.//w:pPr/w:rPr/w:sz/@w:val')
     sz_after = p_after._p.xpath('.//w:pPr/w:rPr/w:sz/@w:val')
     assert '28' in sz_before, f"Preceding spacer does not have 14 pt font size (expected '28', got {sz_before})"
     assert '28' in sz_after, f"Following spacer does not have 14 pt font size (expected '28', got {sz_after})"
 
-    print("✓ Tab stripping and figure spacer tests passed (including 14 pt font size)!")
+    print("✓ Тест удаления табуляций и изоляции рисунков пройден (высота разделителя 14 пт подтверждена)!")
 
     try:
         import shutil
@@ -209,11 +209,11 @@ def test_tabs_and_figure_spacers():
 
 
 def test_formula_tab_protection():
-    print("\n=== TEST 6: FORMULA TAB AND OMML PROTECTION ===")
+    print("\n=== ТЕСТ 6: ЗАЩИТА ТАБУЛЯЦИЙ В ФОРМУЛАХ И OMML ===")
     from docx.oxml import parse_xml
     doc = Document()
     p = doc.add_paragraph()
-    # Add an OMML formula element into the paragraph
+    # Добавляем элемент формулы OMML в абзац
     m_math = parse_xml(r'<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>E = mc^2</m:t></m:r></m:oMath>')
     p._p.append(m_math)
     r = p.add_run("\t(1.1)")
@@ -221,20 +221,20 @@ def test_formula_tab_protection():
     # Call strip_leading_tabs_and_spaces
     strip_leading_tabs_and_spaces(p)
 
-    # Verify that the tab delimiter was not stripped
+    # Проверяем, что знак табуляции в формуле сохранился
     assert p.runs[0].text == "\t(1.1)", f"Formula number tab was erroneously stripped! Got: {repr(p.runs[0].text)}"
 
-    # Also test regular text paragraph to confirm tab IS stripped there
+    # Проверяем обычный абзац для подтверждения удаления табуляции
     p_reg = doc.add_paragraph()
     p_reg.add_run("\t\tОбычный текст с табуляциями")
     strip_leading_tabs_and_spaces(p_reg)
     assert p_reg.runs[0].text == "Обычный текст с табуляциями", f"Regular tab was not stripped! Got: {repr(p_reg.runs[0].text)}"
 
-    print("✓ Formula tab protection and regular tab stripping verified!")
+    print("✓ Защита табуляций в формулах и удаление в обычном тексте подтверждены!")
 
 
 def test_audit_fixes():
-    print("\n=== TEST 7: AUDIT BUGS AND FIXES ===")
+    print("\n=== ТЕСТ 7: ПРОВЕРКА ИСПРАВЛЕНИЙ ТЕХНИЧЕСКИХ ОШИБОК ===")
     from sto.classifier import structural_title, classify_paragraph, ParagraphType, DocumentZone, analyze_document_zones
     from sto.typography import clean_run_text
     from sto.xml_helpers import remove_paragraph
@@ -264,23 +264,23 @@ def test_audit_fixes():
     assert pt1 != ParagraphType.FORMULA, "p_f1 was falsely classified as FORMULA"
     assert pt2 == ParagraphType.FORMULA, "p_f2 was not classified as FORMULA"
 
-    # 3. Section break protection in remove_paragraph
+    # 3. Защита разрыва секции в remove_paragraph
     doc_s = Document()
     p_sect = doc_s.add_paragraph()
     sectPr = OxmlElement('w:sectPr')
     p_sect._p.get_or_add_pPr().append(sectPr)
     remove_paragraph(p_sect)
-    # The paragraph element must still be in the document tree because it holds w:sectPr
+    # Абзац должен оставаться в дереве документа, так как содержит w:sectPr
     assert p_sect._p in doc_s._body._element, "Empty paragraph with w:sectPr was deleted!"
 
-    # 4. Typography smart quotes and ISO date protection
+    # 4. Типографика кавычек и защита дат ISO
     raw_text = 'Дата испытания: 2026-10-18. Использованы приборы “Альфа” и „Бета“.'
     cleaned = clean_run_text(raw_text, in_quotes_state=[False])
     assert "2026-10-18" in cleaned, f"ISO date was corrupted! Got: {cleaned}"
     assert "«Альфа»" in cleaned, f"Smart quotes “...” not converted to «...»! Got: {cleaned}"
     assert "«Бета»" in cleaned, f"Smart quotes „...“ not converted to «...»! Got: {cleaned}"
 
-    # 5. Table reference self-matching exclusion and out-of-range citations
+    # 5. Исключение самосрабатывания ссылок на таблицы и проверка диапазона цитат
     doc_val = Document()
     doc_val.add_paragraph("ВВЕДЕНИЕ")
     doc_val.add_paragraph("В работе получены важные результаты по формуле [99].")
@@ -292,23 +292,23 @@ def test_audit_fixes():
     classified = analyze_document_zones(doc_val)
     report = validate_document(doc_val, classified, work_type='bachelor')
 
-    # Table 1 has no in-text reference: warning must be triggered (no self-matching on caption)
+    # На Таблицу 1 нет ссылки в тексте: должно появиться предупреждение
     has_tab_warn = any("На Таблицу 1 не найдена ссылка" in w for w in report.warnings)
     assert has_tab_warn, "Missing table reference warning was not triggered (caption self-matched!)"
 
-    # Citation [99] exceeds sources_count (2): critical error must be triggered
+    # Ссылка [99] превышает число источников (2): должна быть критическая ошибка
     has_broken_cite = any("несуществующий источник [99]" in e or "[99]" in e for e in report.errors)
     assert has_broken_cite, "Broken reference [99] was not flagged as error!"
 
-    # Russian source after foreign source: warning must be triggered
+    # Русскоязычный источник после иностранного: должно появиться предупреждение
     has_foreign_order = any("иностранные источники должны располагаться в конце" in w for w in report.warnings)
     assert has_foreign_order, "Foreign source ordering warning was not triggered!"
 
-    print("✓ Audit edge cases verified: structural titles, formulas, sectPr, typography, citations, captions!")
+    print("✓ Проверка граничных случаев подтверждена: структурные заголовки, формулы, sectPr, типографика, цитаты!")
 
 
 def test_regressions_and_fixes():
-    print("\n=== TEST 8: REGRESSIONS & FIXES VERIFICATION ===")
+    print("\n=== ТЕСТ 8: ПРОВЕРКА РЕГРЕССИЙ И ИСПРАВЛЕНИЙ ===")
     from sto.validator import extract_citation_sources
     from sto.config import RE_APPENDIX
     from sto.xml_helpers import (
@@ -419,11 +419,11 @@ def test_regressions_and_fixes():
     all_text = " ".join(p.text for p in doc_nir.paragraphs)
     assert "Предисловие автора к отчету" in all_text, "Author preface was blindly deleted during replace_title_page!"
 
-    print("✓ All regression tests passed successfully!")
+    print("✓ Все тесты регрессий успешно пройдены!")
 
 
 def test_part2_features():
-    print("\n=== TEST 9: PART 2 STO FEATURES & VALIDATIONS ===")
+    print("\n=== ТЕСТ 9: ФУНКЦИИ И ВАЛИДАЦИИ ЧАСТИ 2 СТО ===")
 
     # 1. Стили TOC 1..3 и Footnote Text
     doc_styles = Document()
@@ -435,7 +435,7 @@ def test_part2_features():
             assert s.font.size.pt == 14.0, f"{toc_name} size is not 14 pt!"
         else:
             assert s.font.size.pt == 10.0, f"{toc_name} size is not 10 pt!"
-    print("  ✓ TOC 1..3 and Footnote Text styles configured correctly")
+    print("  ✓ Стили TOC 1..3 и Footnote Text настроены корректно")
 
     # 2. Таблицы: двухэтажная шапка, tblHeader, двойная линия, удаление точек и латинский курсив
     doc_tbl = Document()
@@ -468,7 +468,7 @@ def test_part2_features():
     # Проверяем курсив латиницы в ячейках
     italics_found = any(r.italic for row in table.rows for cell in row.cells for p in cell.paragraphs for r in p.runs if 'U_in' in r.text or 'X' in r.text or 'U_out' in r.text)
     assert italics_found, "Latin variable was not italicized in table!"
-    print("  ✓ Multi-story table header & latin italics verified")
+    print("  ✓ Двухэтажные шапки таблиц и курсив латиницы подтверждены")
 
     # 3. Валидатор: формулы в таблицах (СТО п. 7.5.3)
     doc_tf = Document()
@@ -481,7 +481,7 @@ def test_part2_features():
     classified_tf = analyze_document_zones(doc_tf)
     rep_tf = validate_document(doc_tf, classified_tf, work_type="kp")
     assert any("формулы внутри таблиц не нумеруются" in w for w in rep_tf.warnings), "Formula in table warning missing!"
-    print("  ✓ Numbered formula in table validation verified")
+    print("  ✓ Валидация нумерованных формул в таблицах подтверждена")
 
     # 4. Валидатор: непрерывность нумерации (пропуски и дубликаты)
     doc_cont = Document()
@@ -500,7 +500,7 @@ def test_part2_features():
     assert any("пропущен(ы) номер(а) 2" in w and "Таблица 3" in w for w in rep_cont.warnings), "Gap table warning missing!"
     assert any("пропущен(ы) номер(а) 2" in w and "Рисунок 3" in w for w in rep_cont.warnings), "Gap figure warning missing!"
     assert any("пропущен(ы) номер(а) 2" in w and "Формула 3" in w for w in rep_cont.warnings), "Gap formula warning missing!"
-    print("  ✓ Numbering continuity validation verified")
+    print("  ✓ Проверка непрерывности нумерации подтверждена")
 
     # 5. Валидатор: Аннотация (ключевые слова и запрещенные элементы)
     doc_annot = Document()
@@ -515,7 +515,7 @@ def test_part2_features():
     assert any("рисунки, таблицы или формулы" in w for w in rep_annot.warnings), "Annotation figure warning missing!"
     assert any("приведено 3 ключевых слов" in w for w in rep_annot.warnings), "Annotation keywords count warning missing!"
     assert any("написаны с прописной буквы" in w for w in rep_annot.warnings), "Annotation keywords lowercase warning missing!"
-    print("  ✓ Annotation structure & keywords validation verified")
+    print("  ✓ Валидация структуры аннотации и ключевых слов подтверждена")
 
     # 6. Валидатор: Перечень сокращений (количество, точки в конце, алфавитный порядок)
     doc_abbr = Document()
@@ -528,24 +528,24 @@ def test_part2_features():
     assert any("всего 2 элемента(ов)" in w for w in rep_abbr.warnings), "Abbreviation count warning missing!"
     assert any("заканчивается знаком препинания" in w for w in rep_abbr.warnings), "Abbreviation punctuation warning missing!"
     assert any("Нарушен алфавитный порядок" in w for w in rep_abbr.warnings), "Abbreviation alphabetical order warning missing!"
-    print("  ✓ Abbreviations list validation verified")
+    print("  ✓ Валидация перечня сокращений подтверждена")
 
     # 7. Нормализация списков и сносок
     doc_bullet = Document()
     normalize_numbering_bullet_markers(doc_bullet)
     format_footnotes_xml(doc_bullet)
-    print("  ✓ normalize_numbering_bullet_markers and format_footnotes_xml execution verified")
+    print("  ✓ Выполнение normalize_numbering_bullet_markers и format_footnotes_xml подтверждено")
 
 
 def test_fresh_5_bugs_and_part2_improvements():
-    print("\n=== TEST 10: FRESH 5 BUGS & PART 2 IMPROVEMENTS ===")
+    print("\n=== ТЕСТ 10: ПРОВЕРКА 5 ТОНКИХ БАГОВ И УЛУЧШЕНИЙ ===")
     from sto.xml_helpers import detect_header_row_count, clamp_drawing_width, safe_xpath
     from sto.formatter import format_tables, format_paragraphs, configure_document_styles
     from sto.classifier import classify_paragraph, DocumentZone, ParagraphType, analyze_document_zones
     from sto.validator import validate_document
     from docx.oxml import parse_xml
 
-    # 1. detect_header_row_count: Row 1 vMerge restart (data grouping) must NOT be counted as 2-story header
+    # 1. detect_header_row_count: строка 1 с перезапуском vMerge в данных НЕ должна считаться двухэтажной шапкой
     doc_t1 = Document()
     tbl1 = doc_t1.add_table(rows=3, cols=2)
     tbl1.rows[0].cells[0].text = "Шапка 1"
@@ -554,7 +554,7 @@ def test_fresh_5_bugs_and_part2_improvements():
     tbl1.rows[1].cells[1].text = "Данные 1"
     tbl1.rows[2].cells[0].text = "Группа данных"
     tbl1.rows[2].cells[1].text = "Данные 2"
-    # Row 1 starts vertical merge for data grouping
+    # Строка 1 начинает вертикальное объединение данных
     vm_restart = OxmlElement('w:vMerge')
     vm_restart.set(qn('w:val'), 'restart')
     tbl1.rows[1].cells[0]._tc.get_or_add_tcPr().append(vm_restart)
@@ -563,7 +563,7 @@ def test_fresh_5_bugs_and_part2_improvements():
 
     assert detect_header_row_count(tbl1) == 1, "detect_header_row_count returned 2 for data row with vMerge restart!"
 
-    # 2-story header with vMerge continue in row 1
+    # Двухэтажная шапка с продолжением vMerge в строке 1
     doc_t2 = Document()
     tbl2 = doc_t2.add_table(rows=3, cols=2)
     vm0 = OxmlElement('w:vMerge')
@@ -572,13 +572,13 @@ def test_fresh_5_bugs_and_part2_improvements():
     vm1 = OxmlElement('w:vMerge')
     tbl2.rows[1].cells[0]._tc.get_or_add_tcPr().append(vm1)
     assert detect_header_row_count(tbl2) == 2, "detect_header_row_count failed on true 2-story header!"
-    print("  ✓ detect_header_row_count: data vMerge restart vs 2-story header continuation verified")
+    print("  ✓ detect_header_row_count: перезапуск vMerge в данных и двухэтажная шапка проверены")
 
-    # 2. format_tables with merged cells (seen_tcs): latin italics must NOT be wiped
+    # 2. format_tables с объединенными ячейками (seen_tcs): курсив латиницы не должен стираться
     doc_tbl_m = Document()
     doc_tbl_m.add_paragraph("ВВЕДЕНИЕ")
     tbl_m = doc_tbl_m.add_table(rows=2, cols=2)
-    # Merge cells in row 0
+    # Объединяем ячейки в строке 0
     cell_0 = tbl_m.rows[0].cells[0]
     cell_1 = tbl_m.rows[0].cells[1]
     cell_0.merge(cell_1)
@@ -586,13 +586,13 @@ def test_fresh_5_bugs_and_part2_improvements():
     tbl_m.rows[1].cells[0].text = "10 В"
     tbl_m.rows[1].cells[1].text = "5 А"
     format_tables(doc_tbl_m)
-    # Both cells point to same XML, but formatting must only run once without wiping runs
+    # Обе ячейки ссылаются на один XML, но форматирование должно запускаться только 1 раз
     assert any(r.italic for p in cell_0.paragraphs for r in p.runs if 'U_in' in r.text or 'I_out' in r.text), (
         "Latin italics was wiped out by duplicate cell processing in merged table!"
     )
-    print("  ✓ format_tables: merged cells duplicate iteration protection (seen_tcs) verified")
+    print("  ✓ format_tables: защита от повторной обработки объединенных ячеек (seen_tcs) проверена")
 
-    # 3. Footnotes XML: separator preservation and 1.0 paragraph spacing
+    # 3. Footnotes XML: сохранение разделителей и одинарный интервал абзаца
     doc_fn = Document()
     class MockRel:
         def __init__(self, xml_str):
@@ -627,13 +627,13 @@ def test_fresh_5_bugs_and_part2_improvements():
     user_runs = safe_xpath(fn_elm, './/w:footnote[@w:id="1"]//w:r')
     assert safe_xpath(user_runs[0], './/w:vertAlign/@w:val')[0] == 'superscript', "FootnoteRef superscript was wiped!"
     assert safe_xpath(user_runs[1], './/w:sz/@w:val')[0] == '20', "Footnote text sz not 20 (10 pt)!"
-    print("  ✓ format_footnotes_xml: separator protection, pPr spacing and superscript verified")
+    print("  ✓ format_footnotes_xml: сохранение разделителей, интервалы и верхний индекс проверены")
 
     # 4. Strict city + year title page boundary regex
     from sto.formatter import replace_title_page
     doc_tp = Document()
     doc_tp.add_paragraph("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ")
-    # This header sentence contains a date/year and must NOT be matched as title page end!
+    # Предложение содержит дату/год и не должно ошибочно определяться как конец титульного листа!
     p_order = doc_tp.add_paragraph("Утверждена приказом от 15.10.2026 г.")
     doc_tp.add_paragraph("КАФЕДРА ИНФОРМАТИКИ")
     doc_tp.add_paragraph("КУРСОВОЙ ПРОЕКТ")
@@ -644,7 +644,7 @@ def test_fresh_5_bugs_and_part2_improvements():
     # If "Утверждена приказом..." matched as year_idx, title page would be truncated prematurely!
     all_txt = " ".join(p.text for p in doc_tp.paragraphs)
     assert "ВВЕДЕНИЕ" in all_txt and "Текст введения..." in all_txt, "replace_title_page failed on document!"
-    print("  ✓ replace_title_page: strict city + year regex verified (order header not misidentified)")
+    print("  ✓ replace_title_page: регулярка города и года проверена (шапка приказа не отсекает титул)")
 
     # 5. Image width clamping (namespace-agnostic)
     doc_img = Document()
@@ -668,7 +668,7 @@ def test_fresh_5_bugs_and_part2_improvements():
     a_ext_res = safe_xpath(p_img._p, './/*[local-name()="ext"]')[0]
     assert a_ext_res.get('cx') == '6120000', "a:ext cx was not updated!"
 
-    # Test namespace independence with custom prefix
+    # Проверка независимости от префикса пространства имен
     p_img2 = doc_img.add_paragraph()
     extent_xml2 = parse_xml(
         r'<custom_wp:anchor xmlns:custom_wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
@@ -686,9 +686,9 @@ def test_fresh_5_bugs_and_part2_improvements():
     ext_res2 = safe_xpath(p_img2._p, './/*[local-name()="extent"]')[0]
     assert ext_res2.get('cx') == '6120000', "Image with custom prefix was not clamped!"
     assert ext_res2.get('cy') == '3060000', "Image with custom prefix height was not scaled!"
-    print("  ✓ clamp_drawing_width: proportional scaling down to 170 mm & namespace-independence verified")
+    print("  ✓ clamp_drawing_width: масштабирование рисунков до 170 мм и независимость от namespace проверены")
 
-    # 6. Level 4 Headings (1.1.1.1, п. 7.4.11 СТО: italics, not bold, 12.5 mm indent, excluded from TOC & outlineLvl)
+    # 6. Заголовки 4 уровня (1.1.1.1, п. 7.4.11 СТО: курсив, не жирный, отступ 12.5 мм, без outlineLvl)
     doc_h4 = Document()
     configure_document_styles(doc_h4)
     s_h4 = doc_h4.styles['Heading 4']
@@ -709,9 +709,9 @@ def test_fresh_5_bugs_and_part2_improvements():
     assert all(r.italic for r in p_h4_res.runs if r.text.strip()), "Heading 4 not in italics!"
     assert not any(r.bold for r in p_h4_res.runs if r.text.strip()), "Heading 4 was erroneously bolded!"
     assert not safe_xpath(p_h4_res._p, './/w:outlineLvl'), "Heading 4 paragraph must not have outlineLvl!"
-    print("  ✓ Level 4 headings: styling (italics, not bold, 12.5 mm indent) and TOC exclusion (no outlineLvl) verified")
+    print("  ✓ Заголовки 4 уровня: оформление (курсив, не жирный, отступ 12.5 мм) и исключение из TOC проверены")
 
-    # 7. Unused bibliography warning
+    # 7. Предупреждение о неиспользованных источниках литературы
     doc_bib = Document()
     doc_bib.add_paragraph("ВВЕДЕНИЕ")
     doc_bib.add_paragraph("В работе используются методы [1] и алгоритмы [2].")
@@ -724,7 +724,7 @@ def test_fresh_5_bugs_and_part2_improvements():
     assert any("без ссылок в тексте документа: [3]" in w for w in rep_bib.warnings), (
         f"Unused bibliography warning missing! Warnings: {rep_bib.warnings}"
     )
-    print("  ✓ Unused bibliography warning verified")
+    print("  ✓ Предупреждение о неиспользованных источниках литературы проверено")
 
     # 8. TOC vs Headings consistency
     doc_toc = Document()
@@ -749,11 +749,11 @@ def test_fresh_5_bugs_and_part2_improvements():
     assert any("НЕСУЩЕСТВУЮЩИЙ РАЗДЕЛ" in w and "не найден среди заголовков" in w for w in rep_toc.warnings), (
         f"Extra section warning in TOC check failed! Warnings: {rep_toc.warnings}"
     )
-    print("  ✓ TOC vs Headings consistency validation verified")
+    print("  ✓ Сверка ручного оглавления с заголовками проверена")
 
 
 def test_lab_report_fixes_and_table_spacers():
-    print("\n=== TEST 11: LAB REPORT FIXES, TITLE INDENT & TABLE SPACERS ===")
+    print("\n=== ТЕСТ 11: ЛАБОРАТОРНЫЕ РАБОТЫ, ОТСТУПЫ ТИТУЛА И РАЗДЕЛИТЕЛИ ТАБЛИЦ ===")
     from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
     from sto.formatter import configure_document_styles, format_tables, format_paragraphs
 
@@ -835,7 +835,7 @@ def test_lab_report_fixes_and_table_spacers():
             for p in cell.paragraphs:
                 ind = p.paragraph_format.first_line_indent.mm if p.paragraph_format.first_line_indent else 0
                 assert abs(ind) < 0.1, f"Title table cell '{p.text}' has non-zero first_line_indent: {ind} mm!"
-    print("  ✓ Title page and title tables: 0 mm first_line_indent verified (no 1.25 cm shift)")
+    print("  ✓ Титульный лист и таблицы титула: отступ 0 мм проверен (нет сдвига на 1.25 см)")
 
     # 4. Проверка заголовка "ХОД РАБОТЫ"
     assert p_work.text == "ХОД РАБОТЫ", f"Backslash was not stripped from heading: {p_work.text!r}"
@@ -843,7 +843,7 @@ def test_lab_report_fixes_and_table_spacers():
     assert p_work.paragraph_format.space_before == Pt(24), f"space_before not 24 pt: {p_work.paragraph_format.space_before}"
     assert p_work.paragraph_format.space_after == Pt(12), f"space_after not 12 pt: {p_work.paragraph_format.space_after}"
     assert p_work.paragraph_format.page_break_before is False, "Lab heading forced a page break!"
-    print("  ✓ 'ХОД РАБОТЫ': bold=True, 24/12 pt spacing, page_break_before=False, no backslash verified")
+    print("  ✓ 'ХОД РАБОТЫ': полужирный, интервалы 24/12 пт, без разрыва страницы и без слеша проверено")
 
     # 5. Проверка подписи таблицы 1 и пустых строк-разделителей (Enter)
     paras = list(doc.paragraphs)
@@ -863,16 +863,134 @@ def test_lab_report_fixes_and_table_spacers():
     assert not p_after_tbl1.text.strip(), "No empty spacer paragraph between Table 1 and next paragraph!"
     assert p_after_tbl1.paragraph_format.space_before == Pt(0)
     assert p_after_tbl1.paragraph_format.space_after == Pt(0)
-    print("  ✓ Table 1: Enter spacer before caption (0/0 pt) & Enter spacer after table before text verified")
+    print("  ✓ Таблица 1: разделитель перед подписью (0/0 пт) и после таблицы перед текстом проверен")
 
     # 6. Проверка последней таблицы (после нее тоже должен быть Enter)
     p_last = paras[-1]
     assert not p_last.text.strip(), "No empty spacer paragraph after the last table in document!"
-    print("  ✓ Last table in document: Enter spacer after table verified")
+    print("  ✓ Последняя таблица в документе: пустой абзац после таблицы подтвержден")
+
+
+
+
+def test_v122_features_and_regressions():
+    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.2.2, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
+    from sto import __version__
+    import sto.config as cfg
+    assert __version__ == '1.2.2', f"Ожидалась версия 1.2.2, получено {__version__}"
+    assert cfg.VERSION == '1.2.2', f"Ожидалась версия config.VERSION 1.2.2, получено {cfg.VERSION}"
+    print("  ✓ Версия программы успешно подтянута из файла .version: 1.2.2")
+
+    # 1. Переход между несколькими приложениями (А -> Б -> В)
+    doc_app = Document()
+    doc_app.add_paragraph("ВВЕДЕНИЕ")
+    doc_app.add_paragraph("Текст работы.")
+    doc_app.add_paragraph("ПРИЛОЖЕНИЕ А")
+    doc_app.add_paragraph("(обязательное)")
+    doc_app.add_paragraph("Алгоритм вычислений")
+    doc_app.add_paragraph("Текст приложения А.")
+    doc_app.add_paragraph("ПРИЛОЖЕНИЕ Б")
+    doc_app.add_paragraph("(справочное)")
+    doc_app.add_paragraph("Листинг программы")
+    doc_app.add_paragraph("Текст приложения Б.")
+
+    classified_apps = analyze_document_zones(doc_app)
+    # Находим элементы приложений
+    app_a_meta = next(m for p, z, pt, m in classified_apps if m.get('letter') == 'А')
+    app_b_meta = next(m for p, z, pt, m in classified_apps if m.get('letter') == 'Б')
+    assert app_a_meta['letter'] == 'А', "Приложение А не распознано!"
+    assert app_b_meta['letter'] == 'Б', "Приложение Б не распознано при переходе из зоны APPENDIX!"
+
+    format_paragraphs(doc_app, classified_apps)
+    # Проверяем outlineLvl=0 на заголовках приложений и полужирный статус
+    app_p_a = next(p for p, z, pt, m in classified_apps if p.text.startswith("ПРИЛОЖЕНИЕ А"))
+    assert app_p_a._p.pPr.find(qn('w:outlineLvl')) is not None, "У Приложения А отсутствует outlineLvl для TOC!"
+    assert app_p_a._p.pPr.find(qn('w:outlineLvl')).get(qn('w:val')) == '0', "У Приложения А outlineLvl != 0!"
+
+    app_b_status = next(p for p, z, pt, m in classified_apps if "(справочное)" in p.text)
+    assert any(r.bold for r in app_b_status.runs), "Статус (справочное) должен быть полужирным по п. 7.10.3 СТО!"
+    print("  ✓ Переход между несколькими приложениями (А, Б...) и их оформление в TOC подтверждены")
+
+    # 2. Оформление Заголовка 1 (Sentence Case в XML, w:caps для отображения в тексте и TOC)
+    doc_h1 = Document()
+    doc_h1.add_paragraph("ВВЕДЕНИЕ")
+    p_h1 = doc_h1.add_paragraph("1 АРХИТЕКТУРА И ПРОЕКТИРОВАНИЕ СИСТЕМЫ")
+    doc_h1.add_paragraph("Основной текст.")
+    configure_document_styles(doc_h1)
+    classified_h1 = analyze_document_zones(doc_h1)
+    format_paragraphs(doc_h1, classified_h1)
+
+    # Проверяем, что в run текст сохранен с первой прописной: "1 Архитектура и проектирование системы"
+    assert p_h1.text in ("1 Архитектура и проектирование системы", "1 Архитектура и\u00A0проектирование системы"), f"Текст заголовка 1 не нормализован для TOC: {p_h1.text!r}"
+    # Проверяем, что установлен w:caps для капса в теле документа
+    assert p_h1.runs[0]._r.rPr.find(qn('w:caps')) is not None, "У Заголовка 1 отсутствует w:caps для капса в тексте!"
+    print("  ✓ Заголовок 1: Sentence Case для оглавления и w:caps для отображения капсом подтверждены")
+
+    # 3. Настройка табстопов TOC 1..3 с отточием на 170 мм
+    doc_toc = Document()
+    configure_document_styles(doc_toc)
+    for toc_name in ['TOC 1', 'TOC 2', 'TOC 3']:
+        s = doc_toc.styles[toc_name]
+        tabs = s.paragraph_format.tab_stops
+        assert len(tabs) > 0, f"В стиле {toc_name} не настроен табстоп!"
+        assert round(tabs[0].position.mm, 1) == 170.0, f"Позиция табстопа {toc_name} != 170 мм: {tabs[0].position.mm}"
+    print("  ✓ Стили TOC 1..3: правый табстоп с отточием на 170 мм подтвержден")
+
+    # 4. Центрирование автора в аннотации
+    doc_ann = Document()
+    doc_ann.add_paragraph("АННОТАЦИЯ")
+    p_meta1 = doc_ann.add_paragraph("к выпускной квалификационной работе")
+    p_meta2 = doc_ann.add_paragraph("«Разработка защищенной корпоративной сети»")
+    p_author = doc_ann.add_paragraph("Иванов Иван Иванович")
+    p_ann_body = doc_ann.add_paragraph("В выпускной квалификационной работе рассматривается проектирование сети...")
+    doc_ann.add_paragraph("Ключевые слова: сеть, маршрутизация, коммутация, протокол, безопасность.")
+    classified_ann = analyze_document_zones(doc_ann)
+    format_paragraphs(doc_ann, classified_ann)
+
+    assert p_meta1.alignment == WD_ALIGN_PARAGRAPH.CENTER, "Шапка аннотации не отцентрована!"
+    assert p_meta2.alignment == WD_ALIGN_PARAGRAPH.CENTER, "Тема в аннотации не отцентрована!"
+    assert p_author.alignment == WD_ALIGN_PARAGRAPH.CENTER, "ФИО автора в аннотации не отцентровано!"
+    assert p_author.paragraph_format.first_line_indent.mm == 0.0, "У ФИО автора присутствует абзацный отступ!"
+    assert p_ann_body.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY, "Основной текст аннотации не выровнен по ширине!"
+    print("  ✓ Центрирование ФИО автора и метаданных аннотации подтверждено")
+
+    # 5. Изоляция лабораторных заголовков: ЗАДАНИЕ не превращается в заголовок в дипломных/курсовых
+    doc_std = Document()
+    p_title_ass = doc_std.add_paragraph("ЗАДАНИЕ НА ВЫПОЛНЕНИЕ ВЫПУСКНОЙ КВАЛИФИКАЦИОННОЙ РАБОТЫ")
+    doc_std.add_paragraph("ВВЕДЕНИЕ")
+    doc_std.add_paragraph("Текст.")
+    classified_std = analyze_document_zones(doc_std, work_type='bachelor')
+    assert classified_std[0][2].value != "STRUCTURAL_HEADING", "ЗАДАНИЕ ошибочно признано структурным заголовком в ВКР!"
+
+    # В лабораторной работе ХОД РАБОТЫ признается заголовком
+    doc_lab = Document()
+    doc_lab.add_paragraph("ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ")
+    p_lab_hod = doc_lab.add_paragraph("ХОД РАБОТЫ\\")
+    doc_lab.add_paragraph("1. Настройка коммутатора...")
+    classified_lab = analyze_document_zones(doc_lab, work_type='lab')
+    assert classified_lab[1][2].value == "STRUCTURAL_HEADING", "ХОД РАБОТЫ не распознан как заголовок в лабораторной работе!"
+    format_paragraphs(doc_lab, classified_lab, work_type='lab')
+    assert p_lab_hod.text == "ХОД РАБОТЫ", f"Текст заголовка лабораторной работы: {p_lab_hod.text}"
+    assert any(r.bold for r in p_lab_hod.runs), "Заголовок лабораторной работы должен быть полужирным!"
+    print("  ✓ Изоляция заголовков лабораторных работ от стандартных ВКР/КП подтверждена")
+
+    # 6. Проверка библиографических разделителей в валидаторе
+    doc_bib = Document()
+    doc_bib.add_paragraph("ВВЕДЕНИЕ")
+    doc_bib.add_paragraph("Актуальность темы... Цель работы... Задачи... [1].")
+    doc_bib.add_paragraph("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ")
+    doc_bib.add_paragraph("1 Иванов, И. И. Основы сетей//Вестник СибГУ. 2021. № 2. С. 10-15.")
+    doc_bib.add_paragraph("2 Петров, П. П. Архитектура ЭВМ. М.:Наука, 2020. 200 с.")
+    cl_bib = analyze_document_zones(doc_bib)
+    rep_bib = validate_document(doc_bib, cl_bib, work_type='bachelor')
+    rep_txt = rep_bib.generate_report_text()
+    assert "разделитель «//» должен отделяться пробелами" in rep_txt, "Валидатор не заметил отсутствие пробелов вокруг //!"
+    assert "двоеточие в библиографическом описании должно отделяться пробелами" in rep_txt, "Валидатор не заметил отсутствие пробела перед :!"
+    print("  ✓ Валидация пробелов вокруг библиографических разделителей (« // », « : ») подтверждена")
 
 
 def test_coursework_fixes():
-    print("\n=== TEST 12: COURSEWORK AUDIT BUGS & FIXES ===")
+    print("\n=== ТЕСТ 12: ИСПРАВЛЕНИЯ ПО РЕЗУЛЬТАТАМ ТЕСТИРОВАНИЯ КУРСОВОЙ РАБОТЫ ===")
 
     # 1. Сшивание ранее разорванных таблиц
     doc = Document()
@@ -906,7 +1024,7 @@ def test_coursework_fixes():
     assert doc.tables[0].rows[3].cells[1].text.strip() == "Диск"
     p_texts = [p.text for p in doc.paragraphs]
     assert "Продолжение таблицы 1" not in p_texts, "Stale continuation label was not removed!"
-    print("  ✓ Split tables stitching, duplicate header removal and continuation label cleanup verified")
+    print("  ✓ Склеивание разорванных таблиц, удаление дублирующейся шапки и надписи продолжения проверено")
 
     # 2. Защита бланка Задания и титульного листа от Normal (JUSTIFY, 1.25 см) и сброса 9 pt
     doc_t = Document()
@@ -936,7 +1054,7 @@ def test_coursework_fixes():
     format_paragraphs(doc_t, classified)
 
     assert r_sub.font.size.pt == 9.0, f"Subscript font size changed: expected 9.0, got {r_sub.font.size.pt}"
-    print("  ✓ Title page and assignment blank: protected from Normal JUSTIFY, 0 mm indent & 9 pt size preserved")
+    print("  ✓ Титульный лист и бланк задания: защищены от выравнивания Normal, отступ 0 мм и кегль 9 пт сохранены")
 
     # 3. Сброс паразитного left_indent и нормализация перечислений (– \u00A0)
     doc_b = Document()
@@ -970,7 +1088,7 @@ def test_coursework_fixes():
         assert p_d.paragraph_format.right_indent.mm == 0.0, f"List item right indent not reset: {p_d.paragraph_format.right_indent.mm}"
         assert round(p_d.paragraph_format.first_line_indent.mm, 1) == 12.5, "List item first line indent not 12.5 mm!"
         assert p_d._p.pPr.find(qn('w:numPr')) is None, "numPr was not removed from bullet list item!"
-    print("  ✓ Parasitic left/right indent reset to 0 mm and dash list normalization (–\u00A0, no tabs, numPr cleared) verified")
+    print("  ✓ Сброс паразитных отступов на 0 мм и нормализация перечислений (–\u00A0, без табов, numPr очищен) проверены")
 
 
 if __name__ == "__main__":
@@ -986,6 +1104,7 @@ if __name__ == "__main__":
     test_fresh_5_bugs_and_part2_improvements()
     test_lab_report_fixes_and_table_spacers()
     test_coursework_fixes()
+    test_v122_features_and_regressions()
     print("\n=======================================================")
-    print("✓ ALL TESTS FOR THE RESOLVED ISSUES PASSED 100%!")
+    print("✓ ВСЕ ТЕСТЫ ДЛЯ РЕАЛИЗОВАННЫХ ТРЕБОВАНИЙ ПРОЙДЕНЫ НА 100%!")
     print("=======================================================")
