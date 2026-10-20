@@ -1091,6 +1091,206 @@ def test_coursework_fixes():
     print("  ✓ Сброс паразитных отступов на 0 мм и нормализация перечислений (–\u00A0, без табов, numPr очищен) проверены")
 
 
+def test_bibliography_generator():
+    print("\n=== ТЕСТ 14: ГЕНЕРАТОР СПИСКА ЛИТЕРАТУРЫ ПО СТО 7.5.04–2019 ===")
+    from sto.bibliography import (
+        format_book,
+        format_journal_article,
+        format_collection_article,
+        format_law,
+        format_standard,
+        format_web_resource,
+        format_dissertation,
+        format_patent,
+        format_foreign,
+        sort_bibliography,
+        create_bibliography_docx,
+        export_bibliography_txt,
+        detect_category,
+        SourceCategory,
+    )
+
+    # 1. Проверка книг с 1, 2, 3, 4, 5+ авторами по Приложению Т
+    # 1 автор
+    b1 = format_book(
+        title="Английский язык для технических направлений (a1)",
+        authors=["Кузьменкова Ю. Б."],
+        subtitle="учебное пособие для вузов",
+        city="Москва",
+        publisher="Юрайт",
+        year="2019",
+        pages="207",
+        is_electronic=True,
+        ebs_name="ЭБС Юрайт",
+        url="https://biblio-online.ru/bcode/445748",
+        access_date="26.09.2019"
+    )
+    assert b1.startswith("Кузьменкова, Ю. Б. Английский язык для технических направлений (a1) : учебное пособие для вузов / Ю. Б. Кузьменкова.")
+    assert "– Москва : Юрайт, 2019." in b1
+    assert "– 207 с." in b1
+    assert "– Текст : электронный // ЭБС Юрайт : [сайт]." in b1
+    assert "– URL: https://biblio-online.ru/bcode/445748 (дата обращения: 26.09.2019)." in b1
+
+    # 2 автора
+    b2 = format_book(
+        title="Бухгалтерский управленческий учет на предприятиях общественного питания",
+        authors=["Николенко П. Г.", "Терехов А. М."],
+        city="Москва",
+        publisher="Юрайт",
+        year="2019",
+        pages="206"
+    )
+    assert b2.startswith("Николенко, П. Г. Бухгалтерский управленческий учет на предприятиях общественного питания / П. Г. Николенко, А. М. Терехов.")
+
+    # 3 автора
+    b3 = format_book(
+        title="Производственный охотничий контроль",
+        authors=["Андреев М. Н.", "Краев Н. В.", "Краева В. Н."],
+        subtitle="учебное пособие",
+        edition="3-е изд., стер.",
+        city="Санкт-Петербург",
+        publisher="Лань",
+        year="2018",
+        pages="336"
+    )
+    assert b3.startswith("Андреев, М. Н. Производственный охотничий контроль : учебное пособие / М. Н. Андреев, Н. В. Краев, В. Н. Краева.")
+    assert ". – 3-е изд., стер. – Санкт-Петербург : Лань, 2018. – 336 с. – Текст : непосредственный." in b3
+
+    # 4 автора: под заглавием по Листу 90 СТО!
+    b4 = format_book(
+        title="Биоразнообразие и охрана природы",
+        authors=["Иванов Е. С.", "Чердакова А. С.", "Марков В. А.", "Лупанов Е. А."],
+        subtitle="учебник и практикум для вузов",
+        city="Москва",
+        publisher="Юрайт",
+        year="2019",
+        pages="247"
+    )
+    assert b4.startswith("Биоразнообразие и охрана природы : учебник и практикум для вузов / Е. С. Иванов, А. С. Чердакова, В. А. Марков, Е. А. Лупанов.")
+
+    # 5+ авторов: под заглавием, первые три и [и др.] по Листу 90 СТО!
+    b5 = format_book(
+        title="Общая и неорганическая химия. Лабораторный практикум",
+        authors=["Бабкина С. С.", "Росин И. В.", "Томина Л. Д.", "Сидоров С. С.", "Петров П. П."],
+        subtitle="учебное пособие для вузов",
+        city="Москва",
+        publisher="Юрайт",
+        year="2019",
+        pages="477"
+    )
+    assert b5.startswith("Общая и неорганическая химия. Лабораторный практикум : учебное пособие для вузов / С. С. Бабкина, И. В. Росин, Л. Д. Томина [и др.].")
+
+    # 2. Статья из журнала по Листу 87 СТО
+    art = format_journal_article(
+        title="Влияние психологических свойств личности на графическое воспроизведение зрительной информации",
+        journal="Сибирский педагогический журнал",
+        year="2017",
+        number="4",
+        pages="136–144",
+        authors=["Быструшкин С. К.", "Созонова О. Я.", "Петрова Н. Г.", "Иванов И. И.", "Сидоров С. С."]
+    )
+    assert art.startswith("Влияние психологических свойств личности на графическое воспроизведение зрительной информации / С. К. Быструшкин, О. Я. Созонова, Н. Г. Петрова [и др.].")
+    assert "– Текст : непосредственный // Сибирский педагогический журнал. – 2017. – № 4. – С. 136–144." in art
+
+    # 3. Закон по Листу 78 СТО
+    law = format_law(
+        title="Об общих принципах организации местного самоуправления в Российской Федерации",
+        number="№ 131-ФЗ",
+        approval_date="принят Государственной думой 16 сентября 2003 года : одобрен Советом Федерации 24 сентября 2003 года",
+        city="Москва",
+        publisher="Проспект",
+        year="2017",
+        pages="158"
+    )
+    assert "Российская Федерация. Законы. Об общих принципах организации местного самоуправления в Российской Федерации : Федеральный закон № 131-ФЗ : [принят Государственной думой 16 сентября 2003 года : одобрен Советом Федерации 24 сентября 2003 года]. – Москва : Проспект, 2017. – 158 с. – Текст : непосредственный." in law
+
+    # 4. Стандарт по Листу 79 СТО
+    std = format_standard(
+        code="ГОСТ Р 57647–2017",
+        title="Лекарственные средства для медицинского применения. Фармакогеномика. Биомаркеры : национальный стандарт Российской Федерации : издание официальное",
+        city="Москва",
+        publisher="Стандартинформ",
+        year="2017",
+        pages="8"
+    )
+    assert std.startswith("ГОСТ Р 57647–2017. Лекарственные средства для медицинского применения. Фармакогеномика. Биомаркеры : национальный стандарт Российской Федерации : издание официальное. – Москва : Стандартинформ, 2017. – 8 с. – Текст : непосредственный.")
+
+    # 5. Веб-сайт по Листу 85 СТО
+    web = format_web_resource(
+        title="Правительство Российской Федерации",
+        url="http://government.ru",
+        access_date="19.02.2018",
+        city="Москва"
+    )
+    assert web == "Правительство Российской Федерации : официальный сайт. – Москва. – URL: http://government.ru (дата обращения: 19.02.2018). – Текст : электронный."
+
+    # 6. Иностранный источник по Листу 91 СТО
+    for_src = format_foreign(
+        title="Multiple Ito and Stratonovich Stochastic Integrals: Approximations, Properties, Formulas",
+        authors=["Kuznetsov Dmitriy F."],
+        city="Saint-Petersburg",
+        publisher="Polytechnical University Publishing House",
+        year="2013",
+        pages="380"
+    )
+    assert "Kuznetsov, D. F. Multiple Ito and Stratonovich Stochastic Integrals: Approximations, Properties, Formulas / D. F. Kuznetsov. – Saint-Petersburg : Polytechnical University Publishing House, 2013. – 380 p. – direct text." in for_src
+    print("  ✓ Форматирование всех видов источников по СТО 7.5.04–2019 (Приложение Т) подтверждено")
+
+    # 7. Проверка категоризации и сортировки по п. 7.9.3, 7.9.4 СТО
+    assert detect_category(law) == SourceCategory.OFFICIAL
+    assert detect_category(std) == SourceCategory.STANDARDS
+    assert detect_category(b1) == SourceCategory.LITERATURE
+    assert detect_category(web) == SourceCategory.WEB
+    assert detect_category(for_src) == SourceCategory.FOREIGN
+
+    all_sources = [web, b3, for_src, std, law, b1]
+    sorted_sto = sort_bibliography(all_sources, sort_mode="sto")
+    assert sorted_sto[0] == law, f"Expected law first, got: {sorted_sto[0]}"
+    assert sorted_sto[1] == std, f"Expected standard second, got: {sorted_sto[1]}"
+    assert sorted_sto[2] in (b1, b3), f"Expected literature third, got: {sorted_sto[2]}"
+    assert sorted_sto[3] in (b1, b3), f"Expected literature fourth, got: {sorted_sto[3]}"
+    assert sorted_sto[4] == web, f"Expected web fifth, got: {sorted_sto[4]}"
+    assert sorted_sto[5] == for_src, f"Expected foreign last, got: {sorted_sto[5]}"
+    print("  ✓ Академическая сортировка источников по группам СТО 7.5.04–2019 (п. 7.9.3, 7.9.4) подтверждена")
+
+    # 8. Генерация DOCX и проверка параметров страницы и абзацев
+    tmp_docx = os.path.join(tempfile.gettempdir(), "test_sto_bibliography.docx")
+    tmp_txt = os.path.join(tempfile.gettempdir(), "test_sto_bibliography.txt")
+    create_bibliography_docx(all_sources, tmp_docx, sort_mode="sto")
+    export_bibliography_txt(all_sources, tmp_txt, sort_mode="sto")
+
+    assert os.path.exists(tmp_docx), "DOCX file was not created!"
+    assert os.path.exists(tmp_txt), "TXT file was not created!"
+
+    doc_bib = Document(tmp_docx)
+    sec = doc_bib.sections[0]
+    assert round(sec.left_margin.mm, 1) == 25.0, f"Left margin: {sec.left_margin.mm}"
+    assert round(sec.right_margin.mm, 1) == 15.0, f"Right margin: {sec.right_margin.mm}"
+    assert round(sec.top_margin.mm, 1) == 20.0, f"Top margin: {sec.top_margin.mm}"
+    assert round(sec.bottom_margin.mm, 1) == 20.0, f"Bottom margin: {sec.bottom_margin.mm}"
+
+    p_heading = doc_bib.paragraphs[0]
+    assert p_heading.text == "СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ"
+    assert p_heading.runs[0].font.bold is True
+    assert p_heading.runs[0].font.size.pt == 14.0
+    assert p_heading.paragraph_format.space_before.pt == 24.0
+    assert p_heading.paragraph_format.space_after.pt == 12.0
+
+    p_item = doc_bib.paragraphs[1]
+    assert p_item.text.startswith("1 "), f"Entry numbering error: {p_item.text}"
+    assert round(p_item.paragraph_format.first_line_indent.mm, 1) == 12.5
+    assert p_item.paragraph_format.space_before.pt == 0.0
+    assert p_item.paragraph_format.space_after.pt == 0.0
+    assert p_item.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY
+    assert p_item.runs[0].font.size.pt == 14.0
+    print("  ✓ Формирование эталонного документа DOCX по СТО (поля, отступы 1.25 см, кегль 14 пт) подтверждено")
+
+    if os.path.exists(tmp_docx):
+        os.remove(tmp_docx)
+    if os.path.exists(tmp_txt):
+        os.remove(tmp_txt)
+
+
 if __name__ == "__main__":
     test_references()
     test_lab_structure()
@@ -1105,6 +1305,7 @@ if __name__ == "__main__":
     test_lab_report_fixes_and_table_spacers()
     test_coursework_fixes()
     test_v122_features_and_regressions()
+    test_bibliography_generator()
     print("\n=======================================================")
     print("✓ ВСЕ ТЕСТЫ ДЛЯ РЕАЛИЗОВАННЫХ ТРЕБОВАНИЙ ПРОЙДЕНЫ НА 100%!")
     print("=======================================================")

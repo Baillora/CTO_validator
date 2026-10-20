@@ -67,3 +67,20 @@ from .xml_helpers import (
     has_drawing,
     has_omath,
 )
+
+from .bibliography import (
+    SourceCategory,
+    format_book,
+    format_journal_article,
+    format_collection_article,
+    format_law,
+    format_standard,
+    format_web_resource,
+    format_dissertation,
+    format_patent,
+    format_foreign,
+    sort_bibliography,
+    create_bibliography_docx,
+    export_bibliography_txt,
+    interactive_bibliography_cli,
+)

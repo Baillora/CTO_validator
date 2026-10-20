@@ -50,6 +50,9 @@ CONTENT_WIDTH_MM = 170.0
 # Абзацный отступ (красная строка, п. 7.1.2)
 FIRST_LINE_INDENT_MM = 12.5  # 1.25 см
 
+# Междустрочный интервал (п. 7.1.2) - одинарный
+LINE_SPACING = 1.0
+
 # Размеры шрифтов (пт)
 FONT_SIZE_MAIN = 14.0
 FONT_SIZE_TABLE_TITLE = 12.0

@@ -7,6 +7,8 @@ import sys
 import argparse
 import os
 import glob
+import re
+import json
 from typing import List, Dict, Any, Optional
 
 # Русификация сообщений и заголовков argparse
@@ -39,6 +41,13 @@ if BASE_DIR not in sys.path:
 
 from sto import __version__
 from sto.formatter import process_docx_document
+from sto.bibliography import (
+    interactive_bibliography_cli,
+    create_bibliography_docx,
+    export_bibliography_txt,
+    sort_bibliography,
+    clean_spaces,
+)
 
 
 def discover_docx_files(dir_path: str) -> List[str]:
@@ -244,6 +253,47 @@ def process_batch(
     print(f"\n✓ Сводный пакетный отчет сохранен в: {summary_path}\n")
 
 
+def interactive_main_menu():
+    """
+    Главное интерактивное меню при запуске программы без аргументов.
+    Позволяет выбрать режим работы:
+      1) Валидатор и автоформатирование документов DOCX
+      2) Генератор списка литературы по СТО (ГОСТ Р 7.0.100–2018)
+      0) Выход
+    """
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+
+    while True:
+        print("=" * 75)
+        print("   СТО 7.5.04–2019: АВТОМАТИЗАЦИЯ И НОРМОКОНТРОЛЬ ДОКУМЕНТОВ")
+        print(f"   Версия: {__version__} | СибГУ им. М.Ф. Решетнева")
+        print("=" * 75)
+        print("\nВыберите режим работы:")
+        print("  [1] Валидатор и автоформатирование документов DOCX")
+        print("  [2] Генератор списка литературы по СТО (ГОСТ Р 7.0.100–2018)")
+        print("  [0] Выход")
+
+        try:
+            choice = input("\nВаш выбор [1, 2, 0, по умолчанию 1]: ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\nВыход из программы.")
+            return
+
+        if choice in ('2', 'bib', 'b', 'литература', 'лит'):
+            interactive_bibliography_cli()
+            break
+        elif choice in ('0', 'q', 'exit', 'quit', 'выход'):
+            print("\nВыход из программы.")
+            return
+        else:
+            interactive_mode()
+            break
+
+
 def interactive_mode():
     """
     Интерактивный пошаговый мастер (запускается при старте без аргументов или двойном клике).
@@ -425,7 +475,7 @@ def main():
             pass
 
     if len(sys.argv) == 1:
-        interactive_mode()
+        interactive_main_menu()
         return
 
     VALID_TYPES = [
@@ -490,11 +540,69 @@ def main():
         default=None,
         help="Путь для экспорта отчета нормоконтроля (по умолчанию: [имя_выходного_файла]_report.txt)"
     )
+    parser.add_argument(
+        "--bib", "-B",
+        action="store_true",
+        help="Запустить генератор списка литературы по стандарту СТО 7.5.04–2019"
+    )
+    parser.add_argument(
+        "--bib-input",
+        default=None,
+        help="Путь к файлу со списком источников (.json или .txt) для пакетной генерации"
+    )
+    parser.add_argument(
+        "--bib-output",
+        default="список_литературы.docx",
+        help="Путь для сохранения списка литературы (.docx или .txt, по умолчанию: список_литературы.docx)"
+    )
+    parser.add_argument(
+        "--bib-sort",
+        choices=["sto", "alpha", "as_is"],
+        default="sto",
+        help="Способ сортировки литературы: sto (по группам СТО), alpha (алфавитный), as_is (по порядку)"
+    )
 
     args = parser.parse_args()
 
+    # Запуск генератора списка литературы через флаги
+    if args.bib or args.bib_input:
+        if args.bib_input:
+            target_file = os.path.abspath(args.bib_input)
+            if not os.path.exists(target_file):
+                print(f"Ошибка: Файл с источниками '{target_file}' не найден.")
+                sys.exit(1)
+            raw_sources = []
+            try:
+                if target_file.endswith('.json'):
+                    with open(target_file, 'r', encoding='utf-8') as jf:
+                        data = json.load(jf)
+                        if isinstance(data, list):
+                            raw_sources = [clean_spaces(x) for x in data if isinstance(x, str)]
+                else:
+                    with open(target_file, 'r', encoding='utf-8') as tf:
+                        for line in tf:
+                            c = re.sub(r'^\d+[\.\)\s]+', '', line).strip()
+                            if c and not c.startswith('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ'):
+                                if not c.endswith('.'):
+                                    c += "."
+                                raw_sources.append(clean_spaces(c))
+            except Exception as e_read:
+                print(f"Ошибка чтения файла источников: {e_read}")
+                sys.exit(1)
+
+            out_file = args.bib_output
+            if out_file.lower().endswith('.txt'):
+                saved = export_bibliography_txt(raw_sources, out_file, sort_mode=args.bib_sort)
+            else:
+                saved = create_bibliography_docx(raw_sources, out_file, sort_mode=args.bib_sort)
+            print(f"✓ Список литературы успешно сформирован ({len(raw_sources)} источников): {saved}")
+            return
+        else:
+            interactive_bibliography_cli()
+            return
+
     if not args.input_path:
-        interactive_mode()
+        interactive_main_menu()
         return
 
     target_input = os.path.abspath(args.input_path)
