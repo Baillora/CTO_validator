@@ -692,8 +692,11 @@ def has_drawing(paragraph) -> bool:
 
 def normalize_numbering_bullet_markers(doc):
     """
-    Заменяет стандартные символы маркеров Word (•, o, ■) в word/numbering.xml
-    на каноническое короткое тире '–' гарнитурой Liberation Serif по п. 7.4.12 СТО.
+    Приводит списки в word/numbering.xml к требованиям п. 7.4.12 СТО:
+    - Маркированные списки (bullet): каноническое короткое тире '–' гарнитурой Liberation Serif.
+    - Нумерованные списки Word:
+        * уровень 0 (ilvl=0): numFmt="russianLower", lvlText="%1)" (строчные буквы со скобкой)
+        * уровень 1 (ilvl=1): numFmt="decimal", lvlText="%2)" со смещением вправо на ~8 мм (~454 twips)
     """
     try:
         num_part = getattr(doc.part, 'numbering_part', None)
@@ -704,22 +707,45 @@ def normalize_numbering_bullet_markers(doc):
             return
         for lvl in num_elm.findall('.//' + qn('w:lvl')):
             num_fmt = lvl.find(qn('w:numFmt'))
+            lvl_text = lvl.find(qn('w:lvlText'))
+            ilvl_str = lvl.get(qn('w:ilvl'), '0')
+
+            rPr = lvl.find(qn('w:rPr'))
+            if rPr is None:
+                rPr = OxmlElement('w:rPr')
+                lvl.append(rPr)
+            rFonts = rPr.find(qn('w:rFonts'))
+            if rFonts is None:
+                rFonts = OxmlElement('w:rFonts')
+                rPr.append(rFonts)
+            rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
+            rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
+            rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
+            sort_rpr_elements(rPr)
+
             if num_fmt is not None and num_fmt.get(qn('w:val')) == 'bullet':
-                lvl_text = lvl.find(qn('w:lvlText'))
                 if lvl_text is not None:
                     lvl_text.set(qn('w:val'), '–')
-                rPr = lvl.find(qn('w:rPr'))
-                if rPr is None:
-                    rPr = OxmlElement('w:rPr')
-                    lvl.append(rPr)
-                rFonts = rPr.find(qn('w:rFonts'))
-                if rFonts is None:
-                    rFonts = OxmlElement('w:rFonts')
-                    rPr.append(rFonts)
-                rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
-                rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
-                rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
-                sort_rpr_elements(rPr)
+            elif num_fmt is not None:
+                if ilvl_str == '0':
+                    num_fmt.set(qn('w:val'), 'russianLower')
+                    if lvl_text is not None:
+                        lvl_text.set(qn('w:val'), '%1)')
+                elif ilvl_str == '1':
+                    num_fmt.set(qn('w:val'), 'decimal')
+                    if lvl_text is not None:
+                        lvl_text.set(qn('w:val'), '%2)')
+                    # Смещение вправо на 3-4 знака (~8 мм / 454 твипа)
+                    pPr = lvl.find(qn('w:pPr'))
+                    if pPr is None:
+                        pPr = OxmlElement('w:pPr')
+                        lvl.append(pPr)
+                    ind = pPr.find(qn('w:ind'))
+                    if ind is None:
+                        ind = OxmlElement('w:ind')
+                        pPr.append(ind)
+                    cur_left = int(ind.get(qn('w:left'), '720'))
+                    ind.set(qn('w:left'), str(cur_left + 454 if cur_left < 1000 else cur_left))
     except Exception:
         pass
 

@@ -22,6 +22,8 @@ from sto.config import (
     MARGIN_RIGHT_MM,
     MARGIN_TOP_MM,
     MARGIN_BOTTOM_MM,
+    SPACING_HEADING_1_BEFORE,
+    SPACING_HEADING_1_AFTER,
 )
 
 
@@ -832,8 +834,8 @@ def create_bibliography_docx(
     heading_p = doc.add_paragraph()
     heading_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     heading_p.paragraph_format.first_line_indent = Mm(FIRST_LINE_INDENT_MM)
-    heading_p.paragraph_format.space_before = Pt(24)
-    heading_p.paragraph_format.space_after = Pt(12)
+    heading_p.paragraph_format.space_before = Pt(SPACING_HEADING_1_BEFORE)
+    heading_p.paragraph_format.space_after = Pt(SPACING_HEADING_1_AFTER)
     heading_p.paragraph_format.line_spacing = LINE_SPACING
 
     run_h = heading_p.add_run("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ")

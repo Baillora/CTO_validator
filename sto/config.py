@@ -23,14 +23,14 @@ def _load_version() -> str:
                         return v
             except Exception:
                 pass
-    return '1.3.1'
+    return '1.3.2'
 
 # Версия программы (подтягивается из .version)
 VERSION = _load_version()
 
 # Гарнитура по СТО 7.5.04–2019 (п. 7.1.2) - строго Liberation Serif по умолчанию
 PRIMARY_FONT = 'Liberation Serif'
-FALLBACK_FONT = 'PT Astra Serif'
+FALLBACK_FONT = 'Astra Serif'
 
 # Размеры страницы (А4, вертикальная, мм)
 PAGE_WIDTH_MM = 210.0
@@ -52,6 +52,16 @@ FIRST_LINE_INDENT_MM = 12.5  # 1.25 см
 
 # Междустрочный интервал (п. 7.1.2) - одинарный
 LINE_SPACING = 1.0
+
+# Абзацные интервалы в пунктах (п. 7.4.7, 7.5.1 СТО 7.5.04–2019)
+# При кегле 14 pt один межстрочный интервал (одна свободная строка / один пробел) составляет 16 pt
+LINE_SPACING_PT = 16.0
+SPACING_HEADING_1_BEFORE = 2 * LINE_SPACING_PT  # 32.0 pt (два пробела перед заголовком раздела)
+SPACING_HEADING_1_AFTER = 1 * LINE_SPACING_PT   # 16.0 pt (один пробел после заголовка раздела)
+SPACING_HEADING_2_BEFORE = 1 * LINE_SPACING_PT  # 16.0 pt (один пробел перед подразделом)
+SPACING_HEADING_2_AFTER = 1 * LINE_SPACING_PT   # 16.0 pt (один пробел после подраздела)
+SPACING_FORMULA_BEFORE = 1 * LINE_SPACING_PT    # 16.0 pt (одна свободная строка сверху формулы)
+SPACING_FORMULA_AFTER = 1 * LINE_SPACING_PT     # 16.0 pt (одна свободная строка снизу формулы)
 
 # Размеры шрифтов (пт)
 FONT_SIZE_MAIN = 14.0

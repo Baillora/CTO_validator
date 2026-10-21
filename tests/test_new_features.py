@@ -21,6 +21,7 @@ from sto.formatter import process_docx_document, configure_document_styles, form
 from sto.validator import check_reference_in_text, validate_document
 from sto.classifier import analyze_document_zones
 from sto.xml_helpers import add_page_number_to_footer, strip_leading_tabs_and_spaces, normalize_numbering_bullet_markers, format_footnotes_xml
+import sto.config as cfg
 
 def test_references():
     print("=== ТЕСТ 1: ССЫЛКИ НА РИСУНКИ И ТАБЛИЦЫ В ТЕКСТЕ ===")
@@ -840,8 +841,8 @@ def test_lab_report_fixes_and_table_spacers():
     # 4. Проверка заголовка "ХОД РАБОТЫ"
     assert p_work.text == "ХОД РАБОТЫ", f"Backslash was not stripped from heading: {p_work.text!r}"
     assert all(r.font.bold for r in p_work.runs if r.text.strip()), "Heading runs are not bold!"
-    assert p_work.paragraph_format.space_before == Pt(24), f"space_before not 24 pt: {p_work.paragraph_format.space_before}"
-    assert p_work.paragraph_format.space_after == Pt(12), f"space_after not 12 pt: {p_work.paragraph_format.space_after}"
+    assert p_work.paragraph_format.space_before == Pt(cfg.SPACING_HEADING_1_BEFORE), f"space_before not {cfg.SPACING_HEADING_1_BEFORE} pt: {p_work.paragraph_format.space_before}"
+    assert p_work.paragraph_format.space_after == Pt(cfg.SPACING_HEADING_1_AFTER), f"space_after not {cfg.SPACING_HEADING_1_AFTER} pt: {p_work.paragraph_format.space_after}"
     assert p_work.paragraph_format.page_break_before is False, "Lab heading forced a page break!"
     print("  ✓ 'ХОД РАБОТЫ': полужирный, интервалы 24/12 пт, без разрыва страницы и без слеша проверено")
 
@@ -874,12 +875,12 @@ def test_lab_report_fixes_and_table_spacers():
 
 
 def test_v131_features_and_regressions():
-    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.1, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
+    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.2, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
     from sto import __version__
     import sto.config as cfg
-    assert __version__ == '1.3.1', f"Ожидалась версия 1.3.1, получено {__version__}"
-    assert cfg.VERSION == '1.3.1', f"Ожидалась версия config.VERSION 1.3.1, получено {cfg.VERSION}"
-    print("  ✓ Версия программы успешно подтянута из файла .version: 1.3.1")
+    assert __version__ == '1.3.2', f"Ожидалась версия 1.3.2, получено {__version__}"
+    assert cfg.VERSION == '1.3.2', f"Ожидалась версия config.VERSION 1.3.2, получено {cfg.VERSION}"
+    print("  ✓ Версия программы успешно подтянута из файла .version: 1.3.2")
 
     # 1. Переход между несколькими приложениями (А -> Б -> В)
     doc_app = Document()
@@ -1273,8 +1274,8 @@ def test_bibliography_generator():
     assert p_heading.text == "СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ"
     assert p_heading.runs[0].font.bold is True
     assert p_heading.runs[0].font.size.pt == 14.0
-    assert p_heading.paragraph_format.space_before.pt == 24.0
-    assert p_heading.paragraph_format.space_after.pt == 12.0
+    assert p_heading.paragraph_format.space_before.pt == cfg.SPACING_HEADING_1_BEFORE
+    assert p_heading.paragraph_format.space_after.pt == cfg.SPACING_HEADING_1_AFTER
 
     p_item = doc_bib.paragraphs[1]
     assert p_item.text.startswith("1 "), f"Entry numbering error: {p_item.text}"
@@ -1391,6 +1392,8 @@ if __name__ == "__main__":
     test_v131_features_and_regressions()
     test_bibliography_generator()
     test_v131_fixes()
+    from tests.test_compliance import test_sto_full_compliance
+    test_sto_full_compliance()
     print("\n=======================================================")
     print("✓ ВСЕ ТЕСТЫ ДЛЯ РЕАЛИЗОВАННЫХ ТРЕБОВАНИЙ ПРОЙДЕНЫ НА 100%!")
     print("=======================================================")

@@ -154,6 +154,7 @@ def configure_document_styles(doc: Document):
     pf_norm.space_after = Pt(0)
     pf_norm.first_line_indent = Mm(0)
     pf_norm.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    pf_norm.widow_control = True
 
     # 2. Стиль Footer (строго 12 pt Liberation Serif)
     s_footer = get_or_create_style(doc, 'Footer')
@@ -179,8 +180,8 @@ def configure_document_styles(doc: Document):
     s_h1.font.color.rgb = RGBColor(0, 0, 0)
     pf1 = s_h1.paragraph_format
     pf1.line_spacing = 1.0
-    pf1.space_before = Pt(24)  # 2 интервала перед
-    pf1.space_after = Pt(12)   # 1 интервал после
+    pf1.space_before = Pt(cfg.SPACING_HEADING_1_BEFORE)  # 2 интервала перед (32 pt)
+    pf1.space_after = Pt(cfg.SPACING_HEADING_1_AFTER)    # 1 интервал после (16 pt)
     pf1.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
     pf1.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf1.keep_with_next = True
@@ -196,8 +197,8 @@ def configure_document_styles(doc: Document):
     s_h2.font.color.rgb = RGBColor(0, 0, 0)
     pf2 = s_h2.paragraph_format
     pf2.line_spacing = 1.0
-    pf2.space_before = Pt(12)  # 1 интервал перед
-    pf2.space_after = Pt(12)   # 1 интервал после
+    pf2.space_before = Pt(cfg.SPACING_HEADING_2_BEFORE)  # 1 интервал перед (16 pt)
+    pf2.space_after = Pt(cfg.SPACING_HEADING_2_AFTER)    # 1 интервал после (16 pt)
     pf2.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
     pf2.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf2.keep_with_next = True
@@ -316,7 +317,7 @@ def setup_page_geometry_and_footers(doc: Document):
 
 
 RE_TABLE_CONTINUATION = re.compile(
-    r'^\s*(?:Продолжение|Окончание)\s+(?:таблицы|табл\.?)(?:\s+(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+))?\s*$',
+    r'^\s*(?:Продолжение|Окончание)\s+(?:таблицы|табл\.?|приложения|прил\.?)(?:\s+(?:\d+(?:\.\d+)?|[А-ЯA-Z](?:\.\d+)?))?\s*$',
     re.IGNORECASE
 )
 
@@ -449,11 +450,40 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
     if first_body_elm is not None and first_body_elm in body_elm:
         first_body_idx = body_elm.index(first_body_elm)
 
-    # 1. Защита абзацев титульного листа и задания
+    # 1. Защита и оформление шапки титульного листа и бланка задания (п. 7.1.2 СТО)
     for p in doc.paragraphs:
         if first_body_idx is not None and p._element in body_elm:
             if body_elm.index(p._element) >= first_body_idx:
                 break
+
+        p_txt = p.text.strip()
+        # Шапка титульного листа пользователя по СТО п. 7.1.2:
+        # 1) Министерство: 11 пт, полужирный, ПРОПИСНЫМИ БУКВАМИ, по центру
+        if re.search(r'министерство', p_txt, re.IGNORECASE):
+            p.text = p_txt.upper()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.first_line_indent = Mm(0)
+            for run in p.runs:
+                set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=11.0, bold=True, all_caps=True)
+            continue
+
+        # 2) Организационно-правовая форма: 12 пт, обычный (не полужирный), строчными, по центру
+        if re.search(r'образовательное\s+учреждение', p_txt, re.IGNORECASE):
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.first_line_indent = Mm(0)
+            for run in p.runs:
+                set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=12.0, bold=False)
+            continue
+
+        # 3) Университет: 14 пт, полужирный, в кавычках «...», по центру
+        if re.search(r'сибирский\s+федеральный\s+университет', p_txt, re.IGNORECASE):
+            c_name = p_txt.strip('«»" \t')
+            p.text = f"«{c_name}»"
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.first_line_indent = Mm(0)
+            for run in p.runs:
+                set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
+            continue
 
         if p.alignment is None:
             st_align = getattr(getattr(p.style, 'paragraph_format', None), 'alignment', None)
@@ -566,7 +596,17 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                             if row_idx == 0 and c_text:
                                 p.text = c_text[0].upper() + c_text[1:]
                             elif c_text:
-                                p.text = c_text
+                                # Подзаголовки граф (п. 7.6.8 СТО):
+                                # Пишутся со строчной буквы, если составляют одно предложение с заголовком
+                                # (начинаются с предлогов «в том числе», «из них» и т.п.), иначе с прописной
+                                is_continuation = bool(re.match(
+                                    r'^(?:в\s+том\s+числе|в\s+т\.?\s*ч\.?|из\s+них|включая|из\s+которых|в\s+процентах|по|на|до|после|при|от|к|для|с|со|без|под|над|через|за)\b',
+                                    c_text, re.IGNORECASE
+                                ))
+                                if is_continuation:
+                                    p.text = c_text[0].lower() + c_text[1:]
+                                else:
+                                    p.text = c_text[0].upper() + c_text[1:]
 
                         cell_bold = True if (is_header and keep_table_header_bold) else False
                         for run in p.runs:
@@ -919,9 +959,18 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 1')
                 suppress_hyphens(p)
                 p.paragraph_format.line_spacing = 1.0
-                p.paragraph_format.space_before = Pt(24)
-                p.paragraph_format.space_after = Pt(12)
+                p.paragraph_format.space_before = Pt(cfg.SPACING_HEADING_1_BEFORE)
+                p.paragraph_format.space_after = Pt(cfg.SPACING_HEADING_1_AFTER)
                 p.paragraph_format.keep_with_next = True
+
+                # Правило 3 строк (п. 7.4.10 СТО): защита от отрыва заголовка
+                for next_j in range(idx + 1, len(classified_items)):
+                    nxt_p, _, nxt_pt, _ = classified_items[next_j]
+                    if nxt_pt != ParagraphType.EMPTY and nxt_p.text.strip():
+                        nxt_p.paragraph_format.widow_control = True
+                        if len(nxt_p.text.strip()) < 300:
+                            nxt_p.paragraph_format.keep_together = True
+                        break
 
                 is_lab_sec = (clean_text in getattr(cfg, 'LAB_HEADINGS_NAMES', set()) or (work_type and work_type in ('lab', 'prac')))
                 p.paragraph_format.page_break_before = not is_lab_sec
@@ -961,9 +1010,19 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                p.paragraph_format.space_before = Pt(24)
-                p.paragraph_format.space_after = Pt(12)
+                p.paragraph_format.space_before = Pt(cfg.SPACING_HEADING_1_BEFORE)
+                p.paragraph_format.space_after = Pt(cfg.SPACING_HEADING_1_AFTER)
                 p.paragraph_format.keep_with_next = True
+
+                # Правило 3 строк (п. 7.4.10 СТО): защита от отрыва заголовка
+                for next_j in range(idx + 1, len(classified_items)):
+                    nxt_p, _, nxt_pt, _ = classified_items[next_j]
+                    if nxt_pt != ParagraphType.EMPTY and nxt_p.text.strip():
+                        nxt_p.paragraph_format.widow_control = True
+                        if len(nxt_p.text.strip()) < 300:
+                            nxt_p.paragraph_format.keep_together = True
+                        break
+
                 p.paragraph_format.page_break_before = not (work_type and work_type in ('lab', 'prac'))
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True, all_caps=True)
@@ -979,9 +1038,19 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                p.paragraph_format.space_before = Pt(12)
-                p.paragraph_format.space_after = Pt(12)
+                p.paragraph_format.space_before = Pt(cfg.SPACING_HEADING_2_BEFORE)
+                p.paragraph_format.space_after = Pt(cfg.SPACING_HEADING_2_AFTER)
                 p.paragraph_format.keep_with_next = True
+
+                # Правило 3 строк (п. 7.4.10 СТО): защита от отрыва заголовка
+                for next_j in range(idx + 1, len(classified_items)):
+                    nxt_p, _, nxt_pt, _ = classified_items[next_j]
+                    if nxt_pt != ParagraphType.EMPTY and nxt_p.text.strip():
+                        nxt_p.paragraph_format.widow_control = True
+                        if len(nxt_p.text.strip()) < 300:
+                            nxt_p.paragraph_format.keep_together = True
+                        break
+
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True)
                 continue
@@ -999,6 +1068,16 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.keep_with_next = True
+
+                # Правило 3 строк (п. 7.4.10 СТО)
+                for next_j in range(idx + 1, len(classified_items)):
+                    nxt_p, _, nxt_pt, _ = classified_items[next_j]
+                    if nxt_pt != ParagraphType.EMPTY and nxt_p.text.strip():
+                        nxt_p.paragraph_format.widow_control = True
+                        if len(nxt_p.text.strip()) < 300:
+                            nxt_p.paragraph_format.keep_together = True
+                        break
+
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
                 continue
@@ -1016,6 +1095,15 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.keep_with_next = True
+
+                # Правило 3 строк (п. 7.4.10 СТО)
+                for next_j in range(idx + 1, len(classified_items)):
+                    nxt_p, _, nxt_pt, _ = classified_items[next_j]
+                    if nxt_pt != ParagraphType.EMPTY and nxt_p.text.strip():
+                        nxt_p.paragraph_format.widow_control = True
+                        if len(nxt_p.text.strip()) < 300:
+                            nxt_p.paragraph_format.keep_together = True
+                        break
                 p_pPr = getattr(p._p, 'pPr', None)
                 if p_pPr is not None:
                     ol = p_pPr.find(qn('w:outlineLvl'))
@@ -1023,6 +1111,46 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         p_pPr.remove(ol)
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False, italic=True)
+                continue
+
+            # ЛИСТ-РАЗДЕЛИТЕЛЬ «ПРИЛОЖЕНИЯ» (п. 7.10.8 СТО)
+            if p_type == ParagraphType.APPENDIX_SEPARATOR:
+                set_paragraph_text_preserve_bookmarks(p, "ПРИЛОЖЕНИЯ")
+                p.style = get_or_create_style(doc, 'Normal')
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p.paragraph_format.first_line_indent = Mm(0)
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(0)
+                p.paragraph_format.line_spacing = 1.0
+                p.paragraph_format.page_break_before = True
+
+                # Оформляем отдельную секцию с вертикальным центрированием w:vAlign="center"
+                pPr = p._p.get_or_add_pPr()
+                sectPr = pPr.find(qn('w:sectPr'))
+                if sectPr is None:
+                    sectPr = OxmlElement('w:sectPr')
+                    pPr.append(sectPr)
+                vAlign = sectPr.find(qn('w:vAlign'))
+                if vAlign is None:
+                    vAlign = OxmlElement('w:vAlign')
+                    sectPr.append(vAlign)
+                vAlign.set(qn('w:val'), 'center')
+                type_elm = sectPr.find(qn('w:type'))
+                if type_elm is None:
+                    type_elm = OxmlElement('w:type')
+                    sectPr.append(type_elm)
+                type_elm.set(qn('w:val'), 'nextPage')
+
+                # Скрываем колонтитул на листе разделителя
+                titlePg = sectPr.find(qn('w:titlePg'))
+                if titlePg is None:
+                    titlePg = OxmlElement('w:titlePg')
+                    sectPr.append(titlePg)
+
+                for run in p.runs:
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True, all_caps=True)
                 continue
 
             # ПРИЛОЖЕНИЕ (п. 7.10.2, 7.10.3)
@@ -1039,8 +1167,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         app_text += f"\n{clean_run_text(meta['title'])}"
                     set_paragraph_text_preserve_bookmarks(p, app_text)
                     p.paragraph_format.page_break_before = True
-                    p.paragraph_format.space_before = Pt(24)
-                    p.paragraph_format.space_after = Pt(12)
+                    p.paragraph_format.space_before = Pt(cfg.SPACING_HEADING_1_BEFORE)
+                    p.paragraph_format.space_after = Pt(cfg.SPACING_HEADING_1_AFTER)
                     bold_flag = True
                     # Назначаем уровень структуры 1 (outlineLvl=0) по п. 6.4.1, 6.4.4 СТО для включения в TOC
                     pPr = p._p.get_or_add_pPr()
@@ -1054,18 +1182,18 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     p.style = get_or_create_style(doc, 'Normal')
                     p.paragraph_format.page_break_before = False
                     p.paragraph_format.space_before = Pt(0)
-                    p.paragraph_format.space_after = Pt(12)
+                    p.paragraph_format.space_after = Pt(cfg.SPACING_HEADING_2_AFTER)
                     bold_flag = True  # СТО п. 7.10.3: статус приложения печатается полужирным шрифтом
                 elif is_title:
                     set_paragraph_text_preserve_bookmarks(p, clean_run_text(meta.get('title', p.text.strip())))
                     p.style = get_or_create_style(doc, 'Normal')
                     p.paragraph_format.page_break_before = False
                     p.paragraph_format.space_before = Pt(0)
-                    p.paragraph_format.space_after = Pt(12)
+                    p.paragraph_format.space_after = Pt(cfg.SPACING_HEADING_2_AFTER)
                     bold_flag = True
                 else:
-                    p.paragraph_format.space_before = Pt(24)
-                    p.paragraph_format.space_after = Pt(12)
+                    p.paragraph_format.space_before = Pt(cfg.SPACING_HEADING_1_BEFORE)
+                    p.paragraph_format.space_after = Pt(cfg.SPACING_HEADING_1_AFTER)
                     bold_flag = True
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -1155,13 +1283,13 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.line_spacing = 1.0
-                p.paragraph_format.space_before = Pt(12)
-                p.paragraph_format.space_after = Pt(12)
+                p.paragraph_format.space_before = Pt(cfg.SPACING_FORMULA_BEFORE)
+                p.paragraph_format.space_after = Pt(cfg.SPACING_FORMULA_AFTER)
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
                 add_right_tab_stop(p, cfg.CONTENT_WIDTH_MM)
 
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
                 continue
 
             # ПОЯСНЕНИЕ К ФОРМУЛЕ (п. 7.5.5: со слова 'где' без отступа и без двоеточия)
@@ -1176,7 +1304,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     if run.text:
                         # Удаление запрещенного двоеточия после 'где:' (п. 7.5.5 СТО)
                         run.text = re.sub(r'^(где)\s*:\s*', r'\1 ', run.text, flags=re.IGNORECASE)
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
                 continue
 
             # ЗОНА СОКРАЩЕНИЙ И АННОТАЦИИ В TOC_ABBR
@@ -1241,11 +1369,11 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
                 continue
 
             # СТАНДАРТНЫЙ ТЕКСТ (в зоне BODY и APPENDIX)
-            # СТО п. 6.1: строгий запрет полужирного начертания в основном тексте
+            # СТО п. 7.1.2: полужирное и курсивное начертание допускается для определений и выводов
             process_paragraph_typography(p, is_code=False)
             p.paragraph_format.line_spacing = 1.0
             p.paragraph_format.space_before = Pt(0)
@@ -1281,7 +1409,30 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.right_indent = Mm(0)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
+                apply_latin_italics(p)
+                continue
+
+            # СТО п. 7.4.12: набранные перечисления а) и вложенные 1)
+            m_alpha_list = re.match(r'^\s*([а-яё]\))\s*(.*)$', p.text, re.DOTALL)
+            m_num_list = re.match(r'^\s*(\d+\))\s*(.*)$', p.text, re.DOTALL)
+            if m_alpha_list:
+                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+                p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                for run in p.runs:
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
+                apply_latin_italics(p)
+                continue
+            elif m_num_list:
+                # Вложенные 1) смещаются на 3–4 знака вправо (~8 мм)
+                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+                p.paragraph_format.left_indent = Mm(8.0)
+                p.paragraph_format.right_indent = Mm(0)
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                for run in p.runs:
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
                 apply_latin_italics(p)
                 continue
 
@@ -1291,7 +1442,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
             for run in p.runs:
-                set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
+                set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
 
             # Выделение латиницы курсивом (вызывается последним, с защитой гиперссылок и индексов)
             apply_latin_italics(p)
@@ -1560,13 +1711,22 @@ def update_document_via_word_com(docx_path: str) -> bool:
 
                         if has_uniform_cols:
                             try:
-                                # Номер таблицы из предшествующего абзаца
-                                cap_rng = doc_com.Range(max(0, tbl.Range.Start - 500), tbl.Range.Start)
-                                m_tbl = re.search(r'Таблица\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', cap_rng.Text)
-                                tbl_num = m_tbl.group(1) if m_tbl else ""
-
+                                # Номер таблицы или приложения из предшествующего абзаца
+                                cap_rng = doc_com.Range(max(0, tbl.Range.Start - 800), tbl.Range.Start)
+                                cap_txt = cap_rng.Text
+                                m_tbl = re.search(r'Таблица\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', cap_txt)
+                                m_app = re.search(r'ПРИЛОЖЕНИЕ\s+([А-ЯЁA-Z])', cap_txt, re.IGNORECASE)
                                 is_final = (tbl.Rows(tbl.Rows.Count).Range.Information(wdActiveEndPageNumber) == tbl.Rows(split_row_idx).Range.Information(wdActiveEndPageNumber))
-                                label = f"Окончание таблицы {tbl_num}" if (is_final and tbl_num) else (f"Продолжение таблицы {tbl_num}" if tbl_num else "Продолжение таблицы")
+
+                                if m_tbl:
+                                    tbl_num = m_tbl.group(1)
+                                    label = f"Окончание таблицы {tbl_num}" if is_final else f"Продолжение таблицы {tbl_num}"
+                                elif m_app:
+                                    # п. 7.10.5 СТО для приложений-таблиц
+                                    app_letter = m_app.group(1).upper()
+                                    label = f"Окончание приложения {app_letter}" if is_final else f"Продолжение приложения {app_letter}"
+                                else:
+                                    label = "Окончание таблицы" if is_final else "Продолжение таблицы"
 
                                 # Разрезаем таблицу: метод Split создает пустой абзац между tbl и tbl_next
                                 tbl_next = tbl.Split(tbl.Rows(split_row_idx))
@@ -1600,6 +1760,27 @@ def update_document_via_word_com(docx_path: str) -> bool:
             except Exception:
                 pass
             t_idx += 1
+
+        # 3. Лист-разделитель ПРИЛОЖЕНИЯ (п. 7.10.8): центрирование, удаление колонтитула и коррекция нумерации
+        try:
+            for s_i in range(1, doc_com.Sections.Count + 1):
+                sec = doc_com.Sections(s_i)
+                sec_txt = sec.Range.Text.strip()
+                if sec_txt == "ПРИЛОЖЕНИЯ" or sec_txt.startswith("ПРИЛОЖЕНИЯ\r"):
+                    sec.PageSetup.VerticalAlignment = 1  # Вертикальное выравнивание по центру страницы
+                    sec.Headers(1).LinkToPrevious = False
+                    sec.Footers(1).LinkToPrevious = False
+                    sec.Footers(1).Range.Text = ""
+                    if s_i < doc_com.Sections.Count:
+                        next_sec = doc_com.Sections(s_i + 1)
+                        try:
+                            p_num = sec.Range.Information(wdActiveEndPageNumber)
+                            next_sec.Headers(1).PageNumbers.RestartNumberingAtSection = True
+                            next_sec.Headers(1).PageNumbers.StartingNumber = p_num
+                        except Exception:
+                            pass
+        except Exception:
+            pass
 
         doc_com.Save()
         doc_com.Close()

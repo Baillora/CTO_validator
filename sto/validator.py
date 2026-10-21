@@ -380,7 +380,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     for idx, (p, zone, p_type, meta) in enumerate(classified_items, start=1):
         text = p.text.strip()
 
-        # Контроль пустых строк на титульном листе
+        # Контроль пустых строк на титульном листе и проверка шапки (п. 7.1.2 СТО)
         if zone.value == "TITLE_ASSIGNMENT":
             if not text:
                 title_consecutive_empty += 1
@@ -388,6 +388,61 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     max_title_consecutive_empty = title_consecutive_empty
             else:
                 title_consecutive_empty = 0
+                # Проверка шапки титульного листа пользователя по СТО п. 7.1.2:
+                # 1) Министерство: 11 пт, полужирный, ПРОПИСНЫМИ БУКВАМИ
+                if re.search(r'министерство', text, re.IGNORECASE):
+                    if not text.isupper():
+                        report.add_warning(
+                            f"В шапке титульного листа («{text}»): наименование министерства должно быть напечатано "
+                            f"прописными буквами (СТО п. 7.1.2)"
+                        )
+                    for r in p.runs:
+                        sz = safe_xpath(r, './/w:sz')
+                        if sz and any(int(s.get(qn('w:val'), 28)) != 22 for s in sz):  # 11 пт = 22 полупункта
+                            report.add_warning(
+                                f"В шапке титульного листа («{text}»): кегль наименования министерства должен быть 11 пт (СТО п. 7.1.2)"
+                            )
+                            break
+                        b_elm = safe_xpath(r, './/w:b')
+                        if not b_elm and r.bold is False:
+                            report.add_warning(
+                                f"В шапке титульного листа («{text}»): наименование министерства должно быть полужирным (СТО п. 7.1.2)"
+                            )
+                            break
+
+                # 2) Организационно-правовая форма: 12 пт, обычный (не полужирный)
+                elif re.search(r'образовательное\s+учреждение', text, re.IGNORECASE):
+                    for r in p.runs:
+                        sz = safe_xpath(r, './/w:sz')
+                        if sz and any(int(s.get(qn('w:val'), 28)) != 24 for s in sz):  # 12 пт = 24 полупункта
+                            report.add_warning(
+                                f"В шапке титульного листа («{text}»): кегль организационной формы должен быть 12 пт (СТО п. 7.1.2)"
+                            )
+                            break
+                        if r.bold is True or safe_xpath(r, './/w:b'):
+                            report.add_warning(
+                                f"В шапке титульного листа («{text}»): организационная форма должна быть набрана обычным шрифтом (не полужирным) (СТО п. 7.1.2)"
+                            )
+                            break
+
+                # 3) Университет: 14 пт, полужирный, в кавычках «...»
+                elif re.search(r'сибирский\s+федеральный\s+университет', text, re.IGNORECASE):
+                    if not (text.startswith(('«', '"', '“', '„')) and text.endswith(('»', '"', '”', '“'))):
+                        report.add_warning(
+                            f"В шапке титульного листа («{text}»): наименование университета должно быть заключено в кавычки (СТО п. 7.1.2)"
+                        )
+                    for r in p.runs:
+                        sz = safe_xpath(r, './/w:sz')
+                        if sz and any(int(s.get(qn('w:val'), 28)) != 28 for s in sz):  # 14 пт = 28 полупунктов
+                            report.add_warning(
+                                f"В шапке титульного листа («{text}»): кегль наименования университета должен быть 14 пт (СТО п. 7.1.2)"
+                            )
+                            break
+                        if r.bold is False or (not r.bold and not safe_xpath(r, './/w:b')):
+                            report.add_warning(
+                                f"В шапке титульного листа («{text}»): наименование университета должно быть полужирным (СТО п. 7.1.2)"
+                            )
+                            break
 
         # Проверка на скрытый/невидимый текст в runs (попытки обхода антиплагиата)
         for r in p.runs:
@@ -448,6 +503,27 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
             # Сбор ссылок на источники в квадратных скобках вида [1], [1, 2], [1-3], [1, с. 47], [2; 3, с. 40-46] (СТО п. 7.8.2)
             cited_sources.update(extract_citation_sources(text))
+
+        # Проверка единиц физических величин по ГОСТ 8.417 и п. 7.3.5 СТО
+        if p_type.value not in ("CODE_BLOCK", "FORMULA") and zone.value in ("BODY", "APPENDIX"):
+            m_sec = re.search(r'\b(\d+)\s*сек\.?\b', text, re.IGNORECASE)
+            if m_sec and 'секунд' not in text.lower():
+                report.add_warning(
+                    f"Абзац {idx}: обнаружено устаревшее обозначение единицы времени «{m_sec.group(0)}» "
+                    f"(п. 7.3.5 СТО, ГОСТ 8.417: следует использовать «с»)"
+                )
+            m_sq = re.search(r'\b(\d+)\s*(?:кв\.?\s*м\.?|куб\.?\s*м\.?|кв\.м|куб\.м)\b', text, re.IGNORECASE)
+            if m_sq:
+                report.add_warning(
+                    f"Абзац {idx}: обнаружено устаревшее обозначение единицы площади/объема «{m_sq.group(0)}» "
+                    f"(п. 7.3.5 СТО, ГОСТ 8.417: следует использовать «м²» / «м³»)"
+                )
+            m_pct = re.search(r'\b(\d+)\s+%', text)
+            if m_pct:
+                report.add_warning(
+                    f"Абзац {idx}: перед знаком процента «%» обнаружен лишний пробел «{m_pct.group(0)}» "
+                    f"(п. 7.3.5 СТО, ГОСТ 8.417: перед знаками %, ‰ и градусов пробел не ставят)"
+                )
 
         # Сбор пунктов ручного оглавления в зоне TOC_ABBR и заголовков документа (СТО п. 6.4.1)
         if p_type.value == "STRUCTURAL_HEADING":
@@ -571,8 +647,19 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     )
 
         # Подсчет и проверка источников в списке литературы (п. 7.8, 7.9, Приложение Т)
-        if zone.value == "REFERENCES" and p_type.value != "STRUCTURAL_HEADING":
+        if zone.value == "REFERENCES" and p_type.value not in ("STRUCTURAL_HEADING", "APPENDIX_SEPARATOR"):
+            # Лист-разделитель ПРИЛОЖЕНИЯ не является источником (п. 7.10.8 СТО)
+            if re.match(r'^\s*П\s*Р\s*И\s*Л\s*О\s*Ж\s*Е\s*Н\s*И\s*Я\s*$', text, re.IGNORECASE):
+                continue
+
             report.stats['sources_count'] += 1
+
+            # Проверка нумерации записи (п. 7.9.2 СТО: записи нумеруются арабскими цифрами)
+            if not re.match(r'^\s*(?:\[\d+\]|\d+[\.\)]\s+|\d+\s+)', text):
+                report.add_warning(
+                    f"Запись в списке источников («{text[:50]}...») не пронумерована (п. 7.9.2 СТО: записи нумеруются арабскими цифрами)"
+                )
+
             if not re.search(r'\b(19\d\d|20\d\d)\b', text):
                 report.add_warning(
                     f"Источник в списке литературы («{text[:50]}...»): не указан год издания (СТО п. 7.9, ГОСТ Р 7.0.5–2008)"
@@ -634,13 +721,20 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 if body_oxml.index(table._element) < first_body_idx:
                     continue
             body_tables_count += 1
-            # Проверка нумерованных формул внутри таблиц (СТО п. 7.5.3: формулы в таблицах не нумеруются)
-            for row in table.rows:
+            # Проверка шапки и нумерованных формул внутри таблиц
+            for r_idx, row in enumerate(table.rows):
                 for cell in row.cells:
                     for p_cell in cell.paragraphs:
                         c_txt = p_cell.text.strip()
                         if not c_txt:
                             continue
+                        # СТО п. 7.6.8: в конце заголовков и подзаголовков таблиц точки не ставят
+                        if r_idx == 0 and c_txt.endswith('.') and not re.search(r'\b(?:т\.д|т\.п|руб|г|с)\.$', c_txt):
+                            report.add_warning(
+                                f"В заголовке/подзаголовке графы таблицы («{c_txt}») стоит точка в конце "
+                                f"(СТО п. 7.6.8: в конце заголовков и подзаголовков таблиц точки не ставят)"
+                            )
+                        # СТО п. 7.5.3: формулы внутри таблиц не нумеруются
                         m_f = re.search(r'\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\)\s*$', c_txt)
                         if m_f and (has_omath(p_cell) or re.search(r'[=+\-*/<>^~]', c_txt)):
                             report.add_warning(

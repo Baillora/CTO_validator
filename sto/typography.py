@@ -126,6 +126,28 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
         text = re.sub(r'(^|[\s\(\[\{])"([^\s"])', r'\1«\2', text)
         text = re.sub(r'([^\s"\d])"([\s\)\],;:\.\?!]|$)', r'\1»\2', text)
 
+    # 5. Единицы физических величин по ГОСТ 8.417 и п. 7.3.5 СТО:
+    # Автозамена устаревших обозначений: сек -> с, кв. м -> м², куб. м -> м³
+    text = re.sub(r'(\d+)\s*(?:кв\.?\s*м\.?|кв\.м)\b', rf'\1{NBSP}м²', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\d+)\s*(?:куб\.?\s*м\.?|куб\.м)\b', rf'\1{NBSP}м³', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\d+)\s*(?:кв\.?\s*см\.?|кв\.см)\b', rf'\1{NBSP}см²', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\d+)\s*(?:куб\.?\s*см\.?|куб\.см)\b', rf'\1{NBSP}см³', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\d+)\s*(?:кв\.?\s*мм\.?|кв\.мм)\b', rf'\1{NBSP}мм²', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\d+)\s*(?:куб\.?\s*мм\.?|куб\.мм)\b', rf'\1{NBSP}мм³', text, flags=re.IGNORECASE)
+    text = re.sub(r'(\d+)\s*сек\.?\b', rf'\1{NBSP}с', text, flags=re.IGNORECASE)
+
+    # Без пробела перед знаками процентов, промилле и угловых градусов
+    text = re.sub(r'(\d+)\s+([%‰°])', r'\1\2', text)
+
+    # Неразрывный пробел между числом и обозначением единицы измерения
+    SI_UNITS = (
+        r'м|см|мм|км|м²|м³|см²|см³|мм²|мм³|с|мин|ч|сут|кг|г|мг|т|л|мл|'
+        r'В|А|Вт|кВт|МВт|Дж|кДж|Па|кПа|МПа|Гц|кГц|МГц|ГГц|'
+        r'Ом|кОм|МОм|Ф|мкФ|пФ|Н|К|Б|КБ|МБ|ГБ|ТБ|бит|байт|кбит|Мбит|Гбит|'
+        r'об/мин|км/ч|м/с'
+    )
+    text = re.sub(rf'(\d+)\s+({SI_UNITS})\b', rf'\1{NBSP}\2', text)
+
     # Возвращаем защищенные токены обратно
     for idx, tok in enumerate(saved_tokens):
         text = text.replace(f"__TOKEN_PLACEHOLDER_{idx}__", tok)
@@ -209,9 +231,10 @@ def apply_latin_italics(paragraph):
                 if i + 1 < len(parts) and re.match(r'^-[а-яёА-ЯЁ]', parts[i + 1]):
                     is_hyphen_cyrillic = True
 
-                # АББРЕВИАТУРЫ (КАПС от 2 букв) и термины не курсивятся
+                # АББРЕВИАТУРЫ (КАПС от 2 букв) и термины не курсивятся принудительно,
+                # но сохраняют авторский курсив (п. 7.1.2, 7.1.5 СТО)
                 is_acronym = (part.isupper() and len(part) >= 2) or (part.upper() in COMMON_TECH_TERMS) or is_hyphen_cyrillic
-                is_italic = False if is_acronym else True
+                is_italic = bool(run.italic) if is_acronym else True
                 part_items.append((part, is_italic))
             else:
                 part_items.append((part, run.italic))

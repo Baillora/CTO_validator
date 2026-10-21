@@ -80,7 +80,12 @@ class ParagraphType(Enum):
     HEADING_3 = "HEADING_3"
     HEADING_4 = "HEADING_4"
     APPENDIX_HEADING = "APPENDIX_HEADING"
+    APPENDIX_SEPARATOR = "APPENDIX_SEPARATOR"
     NORMAL_TEXT = "NORMAL_TEXT"
+
+
+# Лист-разделитель перед приложениями (п. 7.10.8 СТО)
+RE_APPENDIX_SEPARATOR = re.compile(r'^\s*П\s*Р\s*И\s*Л\s*О\s*Ж\s*Е\s*Н\s*И\s*Я\s*$', re.IGNORECASE)
 
 
 def is_code_block(paragraph) -> bool:
@@ -222,6 +227,12 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         meta['number'] = raw_num
         meta['title'] = m_fig.group(3)
         return ParagraphType.FIGURE_CAPTION, meta
+
+    # 6b. Лист-разделитель «ПРИЛОЖЕНИЯ» (п. 7.10.8 СТО)
+    if current_zone in (DocumentZone.BODY, DocumentZone.REFERENCES, DocumentZone.APPENDIX):
+        if RE_APPENDIX_SEPARATOR.match(text):
+            meta['is_appendix_separator'] = True
+            return ParagraphType.APPENDIX_SEPARATOR, meta
 
     # 7. Приложения ("ПРИЛОЖЕНИЕ А")
     m_app = RE_APPENDIX.match(text)
@@ -389,15 +400,18 @@ def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, Doc
             # Переход в зону APPENDIX разрешен из BODY, REFERENCES и APPENDIX (для перехода к Б, В, Г...)!
             # На титульном листе и в оглавлении надписи вроде "Приложение Л" - это отметки формы бланка по СТО, а не приложения работы!
             if current_zone in (DocumentZone.BODY, DocumentZone.REFERENCES, DocumentZone.APPENDIX):
-                m_app_check = RE_APPENDIX.match(text)
-                if m_app_check:
+                if RE_APPENDIX_SEPARATOR.match(text):
                     current_zone = DocumentZone.APPENDIX
-                    raw_l = m_app_check.group(2).upper()
-                    current_appendix_letter = LATIN_TO_CYRILLIC_LOOKALIKES.get(raw_l, raw_l)
-                    has_status = bool(m_app_check.group(3))
-                    has_title = bool(m_app_check.group(4))
-                    expect_appendix_status = not has_status
-                    expect_appendix_title = not has_title
+                else:
+                    m_app_check = RE_APPENDIX.match(text)
+                    if m_app_check:
+                        current_zone = DocumentZone.APPENDIX
+                        raw_l = m_app_check.group(2).upper()
+                        current_appendix_letter = LATIN_TO_CYRILLIC_LOOKALIKES.get(raw_l, raw_l)
+                        has_status = bool(m_app_check.group(3))
+                        has_title = bool(m_app_check.group(4))
+                        expect_appendix_status = not has_status
+                        expect_appendix_title = not has_title
             elif current_zone in (DocumentZone.TITLE_ASSIGNMENT, DocumentZone.TOC_ABBR):
                 # Переход из TITLE_ASSIGNMENT или TOC_ABBR в BODY при обнаружении заголовка 1-го уровня
                 # Исключаем строки оглавления с многоточием и номерами страниц
@@ -431,7 +445,7 @@ def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, Doc
                 if meta.get('title') or meta.get('is_appendix_title'):
                     expect_appendix_status = False
                     expect_appendix_title = False
-            elif p_type != ParagraphType.EMPTY:
+            elif p_type not in (ParagraphType.EMPTY, ParagraphType.APPENDIX_SEPARATOR):
                 # Встретили обычный текст / формулу / таблицу в приложении - сбрасываем ожидание заголовков
                 expect_appendix_status = False
                 expect_appendix_title = False
