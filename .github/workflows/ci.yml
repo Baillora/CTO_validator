@@ -1,0 +1,80 @@
+name: CI (Тестирование)
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+  pull_request:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Запуск тестов соответствия СТО
+    runs-on: windows-latest
+
+    steps:
+      - name: Клонирование репозитория
+        uses: actions/checkout@v4
+
+      - name: Настройка Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Установка зависимостей
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Генерация шаблонов титульных листов
+        shell: pwsh
+        run: |
+          python -m sto.templates_generator
+
+      - name: Прогон генератора тестовых документов
+        shell: pwsh
+        run: |
+          python -m tests.test_generator
+          Remove-Item -Path "test_unformatted.docx" -ErrorAction SilentlyContinue
+
+      - name: Проверка базовых тест-сьютов (verify_result)
+        shell: pwsh
+        run: |
+          python -m tests.verify_result
+
+      - name: Тесты релиза v1.3.3.2 (границы таблиц, кегль 12 пт, интервалы)
+        shell: pwsh
+        run: |
+          python tests/test_v1332.py
+
+      - name: Тесты релиза v1.3.3.1 (код, шрифты, Heading 3, списки Word)
+        shell: pwsh
+        run: |
+          python tests/test_v1331.py
+
+      - name: Тесты полного соответствия СТО 7.5.04–2019 (10 требований)
+        shell: pwsh
+        run: |
+          python tests/test_compliance.py
+
+      - name: Тесты архитектурных исправлений и автонумерации (test_plan_fixes)
+        shell: pwsh
+        run: |
+          python tests/test_plan_fixes.py
+
+      - name: Тесты расширенного функционала (TOC, приложения, библиография)
+        shell: pwsh
+        run: |
+          python tests/test_new_features.py

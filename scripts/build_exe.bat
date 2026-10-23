@@ -1,8 +1,17 @@
 @echo off
 chcp 65001 > nul
 pushd "%~dp0.."
+echo [>] Генерация эталонных шаблонов титульных листов...
+python -m sto.templates_generator
+if %ERRORLEVEL% neq 0 (
+    echo [!] Ошибка при генерации шаблонов.
+    popd
+    pause
+    exit /b %ERRORLEVEL%
+)
+
 echo [>] Сборка автономного sto.exe через PyInstaller...
-python -m PyInstaller --noconfirm --onefile --name sto --collect-data docx --add-data "templates;templates" --add-data ".version;." main.py
+python -m PyInstaller --noconfirm --onefile --name sto --collect-data docx --collect-submodules sto --hidden-import win32com.client --hidden-import pythoncom --add-data "templates;templates" --add-data ".version;." main.py
 if %ERRORLEVEL% equ 0 (
     echo.
     echo =================================================================

@@ -1,0 +1,198 @@
+name: Release (Сборка и публикация)
+
+on:
+  push:
+    paths:
+      - '.version'
+    branches:
+      - main
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: 'Принудительно пересобрать и обновить релиз (перезаписать ассеты)'
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: 'Создать черновик релиза (Draft)'
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: 'Пометить как предварительный выпуск (Prerelease)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Проверка кода перед сборкой
+    runs-on: windows-latest
+
+    steps:
+      - name: Клонирование репозитория
+        uses: actions/checkout@v4
+
+      - name: Настройка Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Установка зависимостей
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Генерация шаблонов титульных листов
+        shell: pwsh
+        run: |
+          python -m sto.templates_generator
+
+      - name: Прогон тестов (verify_result)
+        shell: pwsh
+        run: |
+          python -m tests.verify_result
+
+      - name: Прогон тестов v1.3.3.2
+        shell: pwsh
+        run: |
+          python tests/test_v1332.py
+
+      - name: Прогон тестов соответствия СТО
+        shell: pwsh
+        run: |
+          python tests/test_compliance.py
+
+  build-and-release:
+    name: Сборка sto.exe и публикация GitHub Release
+    needs: test
+    runs-on: windows-latest
+
+    steps:
+      - name: Клонирование репозитория
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Настройка Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Установка зависимостей сборщика
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Определение версии и тега
+        id: get_version
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          if ("${{ github.ref_type }}" -eq "tag") {
+              $tag = "${{ github.ref_name }}"
+              $ver = $tag.TrimStart("v")
+          } else {
+              $ver = (Get-Content .version -Raw).Trim()
+              $tag = "v$ver"
+          }
+          Write-Host "Определена версия программы: $ver, Тег: $tag"
+          "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Проверка существования релиза
+        id: check_release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $force = "${{ github.event.inputs.force_release }}"
+          $exists = $false
+          try {
+              $view = gh release view $tag --json tagName 2>$null
+              if ($LASTEXITCODE -eq 0 -and $view) {
+                  $exists = $true
+              }
+          } catch {
+              $exists = $false
+          }
+
+          if ($exists -and $force -ne "true") {
+              Write-Host "Релиз $tag уже существует на GitHub. Пропускаем повторную публикацию."
+              "SKIP_RELEASE=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+              "SKIP_RELEASE=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
+      - name: Прегенерация эталонных титульных листов
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          python -m sto.templates_generator
+
+      - name: Компиляция sto.exe через PyInstaller
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --onefile --name sto `
+            --collect-data docx `
+            --collect-submodules sto `
+            --hidden-import win32com.client `
+            --hidden-import pythoncom `
+            --add-data "templates;templates" `
+            --add-data ".version;." `
+            main.py
+
+      - name: Smoke-тест скомпилированного бинарника sto.exe
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          Write-Host "=== 1. Проверка версии в бинарнике ==="
+          $out = & .\dist\sto.exe --version
+          Write-Host "Вывод: $out"
+          if (-not ($out -like "*$($env:RELEASE_VERSION)*")) {
+              throw "Ошибка: в dist\sto.exe не обнаружена версия $($env:RELEASE_VERSION)"
+          }
+
+          Write-Host "=== 2. Прогон на неформатированном документе (--no-word-update) ==="
+          & .\dist\sto.exe samples\sample_unformatted.docx --no-word-update
+          if (-not (Test-Path "samples\sample_unformatted_СТО.docx")) {
+              throw "Ошибка: sto.exe не создал файл samples\sample_unformatted_СТО.docx"
+          }
+          Remove-Item "samples\sample_unformatted_СТО.docx", "samples\sample_unformatted_СТО_report.txt" -ErrorAction SilentlyContinue
+          Write-Host "Smoke-тесты успешно пройдены!"
+
+      - name: Создание портативного ZIP-архива
+        if: env.SKIP_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          $zipName = "sto-v$($env:RELEASE_VERSION)-windows-x64.zip"
+          Compress-Archive -Path "dist\sto.exe", "README.md", "install_cli.bat", "scripts" -DestinationPath $zipName -Force
+          Write-Host "Создан портативный архив: $zipName"
+
+      - name: Публикация GitHub Release
+        if: env.SKIP_RELEASE != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "СТО 7.5.04–2019 Нормоконтроль и автоформатирование ${{ env.RELEASE_TAG }}"
+          generate_release_notes: true
+          draft: ${{ github.event.inputs.draft == 'true' }}
+          prerelease: ${{ github.event.inputs.prerelease == 'true' }}
+          files: |
+            dist/sto.exe
+            sto-*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

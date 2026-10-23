@@ -2,6 +2,8 @@
 **Сибирский государственный университет науки и технологий имени академика М.Ф. Решетнева (СибГУ)**
 
 [![Версия](https://img.shields.io/badge/версия-1.3.3.2-blue.svg)](https://github.com/Baillora/CTO_validator/releases)
+[![CI](https://github.com/Baillora/CTO_validator/actions/workflows/ci.yml/badge.svg)](https://github.com/Baillora/CTO_validator/actions/workflows/ci.yml)
+[![Release](https://github.com/Baillora/CTO_validator/actions/workflows/release.yml/badge.svg)](https://github.com/Baillora/CTO_validator/actions/workflows/release.yml)
 [![Стандарт](https://img.shields.io/badge/стандарт-СТО%207.5.04--2019-success.svg)](https://www.sibsau.ru/)
 [![Python](https://img.shields.io/badge/python-3.9%20|%203.10%20|%203.11%20|%203.12%20|%203.14-blue)](https://www.python.org/)
 [![Платформа](https://img.shields.io/badge/платформа-Windows%20x64-lightgrey)](https://microsoft.com)
@@ -305,6 +307,10 @@ sto --version
 
 ```text
 CTO_validator/
+├── .github/                 # Непрерывная интеграция и доставка (CI/CD GitHub Actions)
+│   └── workflows/
+│       ├── ci.yml           # Автоматическое тестирование при push и PR
+│       └── release.yml      # Сборка sto.exe, smoke-тесты и публикация релизов
 ├── sto/                     # Модульный Python-пакет с логикой стандарта СТО
 │   ├── __init__.py          # Экспорт высокоуровневых функций пакета
 │   ├── config.py            # Конфигурация полей, шрифтов, правил и интервалов
