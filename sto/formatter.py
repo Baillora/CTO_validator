@@ -48,9 +48,11 @@ try:
         set_paragraph_text_preserve_bookmarks,
         normalize_numbering_bullet_markers,
         format_footnotes_xml,
-        clamp_drawing_width
+        clamp_drawing_width,
+        split_paragraph_by_soft_breaks,
+        expand_word_auto_numbered_headings
     )
-    from .classifier import analyze_document_zones, DocumentZone, ParagraphType
+    from .classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line
     from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text
     from .validator import validate_document
 except ImportError:
@@ -77,9 +79,11 @@ except ImportError:
         set_paragraph_text_preserve_bookmarks,
         normalize_numbering_bullet_markers,
         format_footnotes_xml,
-        clamp_drawing_width
+        clamp_drawing_width,
+        split_paragraph_by_soft_breaks,
+        expand_word_auto_numbered_headings
     )
-    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
+    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line
     from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text
     from sto.validator import validate_document
 
@@ -315,6 +319,27 @@ def setup_page_geometry_and_footers(doc: Document):
         if is_first_section:
             clear_footer(section.first_page_footer)
 
+        # Вертикальное выравнивание по умолчанию строго по верхнему краю (top)
+        sectPr = section._sectPr
+        vAlign = sectPr.find(qn('w:vAlign'))
+        if vAlign is not None:
+            vAlign.set(qn('w:val'), 'top')
+        else:
+            vAlign = OxmlElement('w:vAlign')
+            vAlign.set(qn('w:val'), 'top')
+            sectPr.append(vAlign)
+
+    # Принудительно устанавливаем вертикальное выравнивание top для всех секционных свойств документа
+    for sectPr in doc._body._element.xpath('.//w:sectPr'):
+        vAlign = sectPr.find(qn('w:vAlign'))
+        if vAlign is not None:
+            vAlign.set(qn('w:val'), 'top')
+        else:
+            vAlign = OxmlElement('w:vAlign')
+            vAlign.set(qn('w:val'), 'top')
+            sectPr.append(vAlign)
+
+
 
 RE_TABLE_CONTINUATION = re.compile(
     r'^\s*(?:Продолжение|Окончание)\s+(?:таблицы|табл\.?|приложения|прил\.?)(?:\s+(?:\d+(?:\.\d+)?|[А-ЯA-Z](?:\.\d+)?))?\s*$',
@@ -514,6 +539,216 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
                         cp.paragraph_format.left_indent = Mm(0)
                     if cp.paragraph_format.right_indent is None:
                         cp.paragraph_format.right_indent = Mm(0)
+
+
+def split_paragraphs_on_code_soft_breaks(doc: Document):
+    """
+    На этапе препроцессинга разделяет абзацы, содержащие мягкие переносы <w:br/>
+    перед кодовыми конструкциями (SQL, Python, C), на отдельные параграфы <w:p>.
+    """
+    for p in list(doc.paragraphs):
+        p_elm = p._p
+        if has_drawing(p) or has_omath(p) or safe_xpath(p_elm, './/w:sectPr'):
+            continue
+        brs = p_elm.xpath('.//w:br[not(@w:type) or @w:type="textWrapping"]')
+        if not brs:
+            continue
+        lines = p.text.split('\n')
+        if any(looks_like_code_line(ln) for ln in lines):
+            parent = p_elm.getparent()
+            if parent is None:
+                continue
+            try:
+                p_idx = parent.index(p_elm)
+                split_ps = split_paragraph_by_soft_breaks(p_elm)
+                if len(split_ps) > 1:
+                    parent.remove(p_elm)
+                    for offset, new_p in enumerate(split_ps):
+                        parent.insert(p_idx + offset, new_p)
+            except Exception:
+                pass
+
+
+def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None) -> tuple:
+    """
+    Автоматически обнаруживает неподписанные таблицы и рисунки вне титульного листа
+    и бланка задания и присваивает им номера N+1 (с учетом зональности приложений А.1):
+    - Для таблиц: вставляет абзац 'Таблица {N+1}' перед таблицей (12 pt, 0 indent, keep_with_next)
+    - Для рисунков: вставляет абзац 'Рисунок {M+1}' под рисунком (12 pt, по центру)
+    Возвращает (uncaptioned_tables, uncaptioned_figures).
+    """
+    uncaptioned_tables = []
+    uncaptioned_figures = []
+
+    first_body_elm = None
+    try:
+        from .classifier import structural_title, RE_APPENDIX, LATIN_TO_CYRILLIC_LOOKALIKES
+    except ImportError:
+        from sto.classifier import structural_title, RE_APPENDIX, LATIN_TO_CYRILLIC_LOOKALIKES
+
+    for p in doc.paragraphs:
+        t_upper = p.text.strip().upper()
+        st = structural_title(p, work_type=work_type)
+        if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT') or \
+           (work_type in ('lab', 'prac') and st in getattr(cfg, 'LAB_HEADINGS_NAMES', set())) or \
+           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
+            first_body_elm = p._element
+            break
+
+    body_elm = getattr(doc._body, '_element', None)
+    if body_elm is None:
+        return uncaptioned_tables, uncaptioned_figures
+
+    first_body_idx = body_elm.index(first_body_elm) if (first_body_elm is not None and first_body_elm in body_elm) else 0
+
+    last_body_table_num = 0
+    appendix_table_counters = {}
+
+    last_body_fig_num = 0
+    appendix_fig_counters = {}
+
+    # Первый проход: сбор максимальных существующих номеров
+    for elem in list(body_elm):
+        if elem.tag.endswith('}p'):
+            p_obj = Paragraph(elem, doc)
+            txt = p_obj.text.strip()
+            if not txt and not has_drawing(p_obj):
+                continue
+
+            m_tab = cfg.RE_TABLE_CAPTION.match(txt)
+            if m_tab:
+                num_str = m_tab.group(2)
+                if '.' in num_str:
+                    parts = num_str.split('.')
+                    if parts[0] in cfg.VALID_APPENDIX_LETTERS:
+                        try:
+                            appendix_table_counters[parts[0]] = max(
+                                appendix_table_counters.get(parts[0], 0), int(parts[1])
+                            )
+                        except ValueError:
+                            pass
+                    elif parts[0].isdigit() and parts[1].isdigit():
+                        last_body_table_num = max(last_body_table_num, int(parts[0]))
+                elif num_str.isdigit():
+                    last_body_table_num = max(last_body_table_num, int(num_str))
+
+            m_fig = cfg.RE_FIGURE_CAPTION.match(txt)
+            if m_fig:
+                num_str = m_fig.group(2)
+                if '.' in num_str:
+                    parts = num_str.split('.')
+                    if parts[0] in cfg.VALID_APPENDIX_LETTERS:
+                        try:
+                            appendix_fig_counters[parts[0]] = max(
+                                appendix_fig_counters.get(parts[0], 0), int(parts[1])
+                            )
+                        except ValueError:
+                            pass
+                    elif parts[0].isdigit() and parts[1].isdigit():
+                        last_body_fig_num = max(last_body_fig_num, int(parts[0]))
+                elif num_str.isdigit():
+                    last_body_fig_num = max(last_body_fig_num, int(num_str))
+
+    # Второй проход: обнаружение неподписанных и вставка
+    current_zone_is_appendix = False
+    current_appendix_letter = None
+
+    for elem in list(body_elm):
+        if elem.tag.endswith('}p'):
+            p_obj = Paragraph(elem, doc)
+            txt = p_obj.text.strip()
+
+            m_app = RE_APPENDIX.match(txt)
+            if m_app:
+                current_zone_is_appendix = True
+                raw_l = m_app.group(2).upper()
+                current_appendix_letter = LATIN_TO_CYRILLIC_LOOKALIKES.get(raw_l, raw_l)
+
+            # Проверяем рисунки вне титула
+            if body_elm.index(elem) >= first_body_idx:
+                if has_drawing(p_obj):
+                    has_caption = bool(cfg.RE_FIGURE_CAPTION.search(txt))
+                    if not has_caption:
+                        next_sib = elem.getnext()
+                        while next_sib is not None:
+                            if next_sib.tag.endswith('}p'):
+                                next_p = Paragraph(next_sib, doc)
+                                if next_p.text.strip():
+                                    if cfg.RE_FIGURE_CAPTION.match(next_p.text.strip()):
+                                        has_caption = True
+                                    break
+                            next_sib = next_sib.getnext()
+
+                    if not has_caption:
+                        if current_zone_is_appendix and current_appendix_letter:
+                            cur_c = appendix_fig_counters.get(current_appendix_letter, 0) + 1
+                            appendix_fig_counters[current_appendix_letter] = cur_c
+                            fig_num_str = f"{current_appendix_letter}.{cur_c}"
+                        else:
+                            last_body_fig_num += 1
+                            fig_num_str = str(last_body_fig_num)
+
+                        new_fig_p = doc.add_paragraph(f"Рисунок {fig_num_str}")
+                        new_fig_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        new_fig_p.paragraph_format.first_line_indent = Mm(0)
+                        new_fig_p.paragraph_format.space_before = Pt(6)
+                        new_fig_p.paragraph_format.space_after = Pt(12)
+                        for r in new_fig_p.runs:
+                            set_run_fonts(r, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False, italic=False)
+
+                        elem.addnext(new_fig_p._p)
+                        uncaptioned_figures.append(fig_num_str)
+
+        elif elem.tag.endswith('}tbl'):
+            if body_elm.index(elem) >= first_body_idx:
+                from docx.table import Table
+                tbl_obj = Table(elem, doc)
+                full_tbl_text = "".join(c.text.strip() for r in tbl_obj.rows for c in r.cells)
+                if not full_tbl_text:
+                    continue
+
+                prev_sib = elem.getprevious()
+                prev_p = None
+                while prev_sib is not None:
+                    if prev_sib.tag.endswith('}p'):
+                        cand_p = Paragraph(prev_sib, doc)
+                        if cand_p.text.strip():
+                            prev_p = cand_p
+                            break
+                    elif prev_sib.tag.endswith('}tbl'):
+                        break
+                    prev_sib = prev_sib.getprevious()
+
+                has_tbl_caption = False
+                if prev_p is not None:
+                    p_txt = prev_p.text.strip()
+                    if cfg.RE_TABLE_CAPTION.match(p_txt) or RE_TABLE_CONTINUATION.match(p_txt):
+                        has_tbl_caption = True
+
+                if not has_tbl_caption:
+                    if current_zone_is_appendix and current_appendix_letter:
+                        cur_c = appendix_table_counters.get(current_appendix_letter, 0) + 1
+                        appendix_table_counters[current_appendix_letter] = cur_c
+                        tbl_num_str = f"{current_appendix_letter}.{cur_c}"
+                    else:
+                        last_body_table_num += 1
+                        tbl_num_str = str(last_body_table_num)
+
+                    new_tbl_p = doc.add_paragraph(f"Таблица {tbl_num_str}")
+                    new_tbl_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                    new_tbl_p.paragraph_format.first_line_indent = Mm(0)
+                    new_tbl_p.paragraph_format.left_indent = Mm(0)
+                    new_tbl_p.paragraph_format.space_before = Pt(0)
+                    new_tbl_p.paragraph_format.space_after = Pt(0)
+                    new_tbl_p.paragraph_format.keep_with_next = True
+                    for r in new_tbl_p.runs:
+                        set_run_fonts(r, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_TABLE_TITLE, bold=False, italic=False)
+
+                    elem.addprevious(new_tbl_p._p)
+                    uncaptioned_tables.append(tbl_num_str)
+
+    return uncaptioned_tables, uncaptioned_figures
+
 
 
 def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_bold: bool = False, work_type: str = None):
@@ -1065,8 +1300,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                p.paragraph_format.space_before = Pt(0)
-                p.paragraph_format.space_after = Pt(0)
+                p.paragraph_format.space_before = Pt(getattr(cfg, 'SPACING_HEADING_3_BEFORE', cfg.SPACING_HEADING_2_BEFORE))
+                p.paragraph_format.space_after = Pt(getattr(cfg, 'SPACING_HEADING_3_AFTER', cfg.SPACING_HEADING_2_AFTER))
                 p.paragraph_format.keep_with_next = True
 
                 # Правило 3 строк (п. 7.4.10 СТО)
@@ -1125,6 +1360,28 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.page_break_before = True
+
+                # Изолируем предшествующую секцию документа: закрываем ее с vAlign="top",
+                # чтобы вертикальное центрирование действовало строго на один лист «ПРИЛОЖЕНИЯ»
+                prev_elm = p._p.getprevious()
+                while prev_elm is not None and not prev_elm.tag.endswith('}p'):
+                    prev_elm = prev_elm.getprevious()
+                if prev_elm is not None:
+                    prev_pPr = prev_elm.get_or_add_pPr()
+                    prev_sectPr = prev_pPr.find(qn('w:sectPr'))
+                    if prev_sectPr is None:
+                        prev_sectPr = OxmlElement('w:sectPr')
+                        prev_pPr.append(prev_sectPr)
+                    prev_type = prev_sectPr.find(qn('w:type'))
+                    if prev_type is None:
+                        prev_type = OxmlElement('w:type')
+                        prev_sectPr.append(prev_type)
+                    prev_type.set(qn('w:val'), 'nextPage')
+                    prev_vAlign = prev_sectPr.find(qn('w:vAlign'))
+                    if prev_vAlign is None:
+                        prev_vAlign = OxmlElement('w:vAlign')
+                        prev_sectPr.append(prev_vAlign)
+                    prev_vAlign.set(qn('w:val'), 'top')
 
                 # Оформляем отдельную секцию с вертикальным центрированием w:vAlign="center"
                 pPr = p._p.get_or_add_pPr()
@@ -1416,25 +1673,45 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # СТО п. 7.4.12: набранные перечисления а) и вложенные 1)
             m_alpha_list = re.match(r'^\s*([а-яё]\))\s*(.*)$', p.text, re.DOTALL)
             m_num_list = re.match(r'^\s*(\d+\))\s*(.*)$', p.text, re.DOTALL)
-            if m_alpha_list:
-                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                p.paragraph_format.left_indent = Mm(0)
-                p.paragraph_format.right_indent = Mm(0)
-                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
-                apply_latin_italics(p)
-                continue
-            elif m_num_list:
-                # Вложенные 1) смещаются на 3–4 знака вправо (~8 мм)
-                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                p.paragraph_format.left_indent = Mm(8.0)
-                p.paragraph_format.right_indent = Mm(0)
-                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
-                apply_latin_italics(p)
-                continue
+            if m_alpha_list or m_num_list:
+                # Удаляем паразитные внутренние теги <w:tab/> после скобки (СТО п. 7.4.12)
+                for tab_elm in p._p.xpath('.//w:tab'):
+                    try:
+                        tab_elm.getparent().remove(tab_elm)
+                    except Exception:
+                        pass
+
+                marker = m_alpha_list.group(1) if m_alpha_list else m_num_list.group(1)
+                # Заменяем пробельные символы / табы между а) / 1) и текстом на один неразрывный пробел \u00A0
+                marker_found = False
+                for r in p.runs:
+                    if not marker_found and marker in r.text:
+                        r.text = re.sub(rf'^\s*{re.escape(marker)}[\s\t\u00A0]*', f'{marker}\u00A0', r.text)
+                        marker_found = True
+                    elif marker_found:
+                        r.text = r.text.lstrip(' \t\u00A0')
+                        break
+
+                if m_alpha_list:
+                    p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+                    p.paragraph_format.left_indent = Mm(0)
+                    p.paragraph_format.right_indent = Mm(0)
+                    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                    for run in p.runs:
+                        set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
+                    apply_latin_italics(p)
+                    continue
+                else:
+                    # Вложенные 1) смещаются на 3–4 знака вправо (~8 мм)
+                    p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+                    p.paragraph_format.left_indent = Mm(8.0)
+                    p.paragraph_format.right_indent = Mm(0)
+                    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                    for run in p.runs:
+                        set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
+                    apply_latin_italics(p)
+                    continue
+
 
             # Для списков Word (прямых numPr и стилевых) сохраняем висячий отступ и не навязываем first_line_indent
             if not is_list_p:
@@ -1741,6 +2018,20 @@ def update_document_via_word_com(docx_path: str) -> bool:
                                 tbl_next.Range.ParagraphFormat.SpaceBefore = 0
                                 tbl_next.Range.ParagraphFormat.SpaceAfter = 0
 
+                                # СТО п. 7.6.6: восстанавливаем двойную нижнюю границу под шапкой
+                                try:
+                                    new_header.Borders(-3).LineStyle = 7  # wdLineStyleDouble
+                                    new_header.Borders(-3).LineWidth = 6  # 0.75 pt
+                                except Exception:
+                                    pass
+
+                                # Принудительно сбрасываем курсив и полужирное начертание в шапке
+                                try:
+                                    new_header.Range.Font.Italic = False
+                                    new_header.Range.Font.Bold = False
+                                except Exception:
+                                    pass
+
                                 # Вставляем строку «Продолжение/Окончание таблицы N» в абзац между частями таблицы
                                 mid_rng = doc_com.Range(tbl.Range.End, tbl_next.Range.Start)
                                 mid_rng.InsertBefore(label)
@@ -1766,7 +2057,7 @@ def update_document_via_word_com(docx_path: str) -> bool:
             for s_i in range(1, doc_com.Sections.Count + 1):
                 sec = doc_com.Sections(s_i)
                 sec_txt = sec.Range.Text.strip()
-                if sec_txt == "ПРИЛОЖЕНИЯ" or sec_txt.startswith("ПРИЛОЖЕНИЯ\r"):
+                if (sec_txt == "ПРИЛОЖЕНИЯ" or sec_txt.startswith("ПРИЛОЖЕНИЯ\r")) and sec.Range.Paragraphs.Count <= 3:
                     sec.PageSetup.VerticalAlignment = 1  # Вертикальное выравнивание по центру страницы
                     sec.Headers(1).LinkToPrevious = False
                     sec.Footers(1).LinkToPrevious = False
@@ -1827,6 +2118,17 @@ def process_docx_document(
 
     # 2c. Защита параметров абзацев и таблиц титульного листа и задания от Normal
     protect_title_assignment_paragraphs(doc, work_type=work_type)
+
+    # 2d. Разделение абзацев с мягкими переносами <w:br/> перед кодовыми конструкциями
+    split_paragraphs_on_code_soft_breaks(doc)
+
+    # 2e. Автоматическое обнаружение и подписание неподписанных таблиц и рисунков (N + 1)
+    uncaptioned_tables, uncaptioned_figures = ensure_captions_for_tables_and_figures(doc, work_type=work_type)
+    doc._uncaptioned_tables = uncaptioned_tables
+    doc._uncaptioned_figures = uncaptioned_figures
+
+    # 2f. Распознавание заголовков 1, 1.1, 1.1.1, созданных через автонумерацию Word (<w:numPr>)
+    expand_word_auto_numbered_headings(doc)
 
     # 3. Настройка встроенных стилей Word (Liberation Serif)
     configure_document_styles(doc)

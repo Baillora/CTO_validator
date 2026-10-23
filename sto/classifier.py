@@ -87,10 +87,57 @@ class ParagraphType(Enum):
 # Лист-разделитель перед приложениями (п. 7.10.8 СТО)
 RE_APPENDIX_SEPARATOR = re.compile(r'^\s*П\s*Р\s*И\s*Л\s*О\s*Ж\s*Е\s*Н\s*И\s*Я\s*$', re.IGNORECASE)
 
+# Синтаксические маркеры языков программирования и SQL
+RE_CODE_KEYWORDS = re.compile(
+    r"""(
+        ^\s*(?:SELECT|FROM|WHERE|(?:INNER\s+|LEFT\s+|RIGHT\s+)?JOIN|ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT|INSERT\s+INTO|CREATE\s+TABLE|UPDATE|DELETE\s+FROM)\b
+      | \bSELECT\s+.+\bFROM\b
+      | ^\s*(?:def\s+\w+|class\s+\w+|import\s+\w+|from\s+[\w.]+\s+import|\#include\s*[<"]|\#define\b|return\b)
+      | (?:==|!=|->|::)
+      | ^\s*[{}\[\]()]+\s*;?\s*$
+    )""",
+    re.IGNORECASE | re.VERBOSE
+)
+
+
+def looks_like_code_line(line: str) -> bool:
+    """
+    Проверяет, похожа ли отдельная строка на строку программного кода (SQL, Python, C/C++).
+    Учитывает ключевые слова, операторы ==, !=, ->, ::, строки с {} и ;, а также комментарии.
+    Исключает пункты списков на русском языке с точкой с запятой.
+    """
+    s = line.strip()
+    if not s:
+        return False
+    # Строка комментария кода
+    if re.match(r'^\s*(?://|/\*|--|\#\s*\w+)', s):
+        return True
+    if RE_CODE_KEYWORDS.search(s):
+        cyr_letters = len(re.findall(r"[а-яёА-ЯЁ]", s))
+        lat_letters = len(re.findall(r"[a-zA-Z]", s))
+        if cyr_letters > 0 and lat_letters == 0:
+            return False
+        if cyr_letters > lat_letters and not re.match(r"^\s*(?:\#|//|--|/\*)", s):
+            if not any(token in s for token in [";", "{", "}", "(", ")", "==", "!=", "->", "::", "=", ":"]):
+                return False
+        return True
+    if re.search(r"[{}]", s) or re.search(r";\s*$", s):
+        cyr_letters = len(re.findall(r"[а-яёА-ЯЁ]", s))
+        lat_letters = len(re.findall(r"[a-zA-Z]", s))
+        if lat_letters >= 2 and lat_letters >= cyr_letters:
+            return True
+        if lat_letters > 0 and any(sym in s for sym in ["(", ")", "=", "->", "::"]):
+            return True
+    return False
+
 
 def is_code_block(paragraph) -> bool:
     """
     Определяет, является ли абзац частью листинга кода / консольного вывода.
+    Поддерживает:
+    - проверку стиля абзаца (code, listing, source, программ...)
+    - моноширинные шрифты из CODE_FONTS (Consolas, Courier New...)
+    - проверку синтаксических маркеров кода (SQL, Python, C/C++).
     """
     if paragraph is None:
         return False
@@ -112,7 +159,24 @@ def is_code_block(paragraph) -> bool:
                 val = (rf.get(f'{{http://schemas.openxmlformats.org/wordprocessingml/2006/main}}{attr}') or "").lower()
                 if val in CODE_FONTS:
                     return True
+
+    text = getattr(paragraph, 'text', '') or ''
+    text_clean = text.strip()
+    if not text_clean:
+        return False
+
+    lines = [ln.strip() for ln in text_clean.split('\n') if ln.strip()]
+    if lines:
+        if all(looks_like_code_line(ln) for ln in lines):
+            return True
+        if len(lines) == 1 and looks_like_code_line(lines[0]):
+            return True
+        code_count = sum(1 for ln in lines if looks_like_code_line(ln))
+        if len(lines) >= 2 and code_count >= max(1, len(lines) * 0.5):
+            return True
+
     return False
+
 
 
 def structural_title(p, work_type: str = None, in_title_assignment: bool = False) -> str:
@@ -176,6 +240,15 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     # 1. Листинги кода защищаются первыми
     if is_code_block(p):
         return ParagraphType.CODE_BLOCK, meta
+
+    # Продолжение листинга кода
+    if prev_type == ParagraphType.CODE_BLOCK and text:
+        cyr_letters = len(re.findall(r"[а-яёА-ЯЁ]", text))
+        lat_letters = len(re.findall(r"[a-zA-Z0-9_\-+=<>/*;:(){}\[\]]", text))
+        starts_with_indent = p.text.startswith((' ', '\t'))
+        if looks_like_code_line(text) or (starts_with_indent and cyr_letters <= lat_letters):
+            return ParagraphType.CODE_BLOCK, meta
+
 
     # 2. Если в одном абзаце есть и рисунок, и подпись к нему (Shift+Enter)
     if has_drawing(p) and text:
@@ -376,6 +449,11 @@ def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, Doc
     """
     if work_type is None:
         work_type = detect_work_type_from_title(doc)
+    try:
+        from .xml_helpers import expand_word_auto_numbered_headings
+    except ImportError:
+        from sto.xml_helpers import expand_word_auto_numbered_headings
+    expand_word_auto_numbered_headings(doc)
     classified_paragraphs = []
     current_zone = DocumentZone.TITLE_ASSIGNMENT
     current_appendix_letter = None

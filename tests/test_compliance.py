@@ -178,24 +178,29 @@ def test_sto_full_compliance():
     assert "10\u00A0кг" in cleaned
     print("  ✓ 10. Валидация и автоисправление единиц измерения по ГОСТ 8.417 (с, м², м³, %, неразрывные пробелы) подтверждены")
 
-    # 11. Списки Word в numbering.xml (п. 7.4.12 СТО)
+    # 11. Списки Word в numbering.xml (п. 7.4.12 СТО, v1.3.3)
     from sto.xml_helpers import normalize_numbering_bullet_markers
     from docx.oxml import parse_xml
     from docx.oxml.ns import qn
     doc_num = Document()
     num_part = doc_num.part.numbering_part
+    xml_bullet = parse_xml(r'<w:lvl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val=""/></w:lvl>')
     xml_lvl0 = parse_xml(r'<w:lvl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>')
-    xml_lvl1 = parse_xml(r'<w:lvl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:ilvl="1"><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2."/><w:pPr><w:ind w:left="720"/></w:pPr></w:lvl>')
+    xml_lvl1 = parse_xml(r'<w:lvl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:ilvl="1"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2"/></w:lvl>')
+    num_part.element.append(xml_bullet)
     num_part.element.append(xml_lvl0)
     num_part.element.append(xml_lvl1)
 
     normalize_numbering_bullet_markers(doc_num)
-    assert xml_lvl0.find(qn('w:numFmt')).get(qn('w:val')) == 'russianLower'
-    assert xml_lvl0.find(qn('w:lvlText')).get(qn('w:val')) == '%1)'
+    # Маркированные списки получают тире и шрифт Liberation Serif
+    assert xml_bullet.find(qn('w:lvlText')).get(qn('w:val')) == '–'
+    assert xml_bullet.find(qn('w:suff')).get(qn('w:val')) == 'space'
+    # Цифровые и многоуровневые списки (decimal) категорически сохраняются без искажения
+    assert xml_lvl0.find(qn('w:numFmt')).get(qn('w:val')) == 'decimal'
+    assert xml_lvl0.find(qn('w:lvlText')).get(qn('w:val')) == '%1.'
     assert xml_lvl1.find(qn('w:numFmt')).get(qn('w:val')) == 'decimal'
-    assert xml_lvl1.find(qn('w:lvlText')).get(qn('w:val')) == '%2)'
-    assert int(xml_lvl1.find(qn('w:pPr')).find(qn('w:ind')).get(qn('w:left'))) >= 1100
-    print("  ✓ 11. Word numbering.xml (уровень 0: russianLower %1), уровень 1: decimal %2) со смещением 8 мм) подтверждены")
+    assert xml_lvl1.find(qn('w:lvlText')).get(qn('w:val')) == '%1.%2'
+    print("  ✓ 11. Word numbering.xml (тире для bullet, сохранение decimal и %1.%2 для заголовков) подтверждены")
 
     print("\n=======================================================")
     print("✓ ВСЕ 10 ТРЕБОВАНИЙ СТО 7.5.04–2019 УСПЕШНО ПРОЙДЕНЫ!")

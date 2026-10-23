@@ -120,7 +120,17 @@ class NormocontrolReport:
         return "\n".join(lines)
 
     def print_summary(self):
-        print("\n" + self.generate_report_text() + "\n")
+        try:
+            from .colors import colorize_report_text, enable_ansi_support
+            enable_ansi_support()
+            print("\n" + colorize_report_text(self.generate_report_text()) + "\n")
+        except Exception:
+            try:
+                from sto.colors import colorize_report_text, enable_ansi_support
+                enable_ansi_support()
+                print("\n" + colorize_report_text(self.generate_report_text()) + "\n")
+            except Exception:
+                print("\n" + self.generate_report_text() + "\n")
 
     def save_to_file(self, filepath: str):
         out_dir = os.path.dirname(os.path.abspath(filepath))
@@ -805,6 +815,22 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     check_numbering_continuity(table_numbers, "Таблица", "7.6.5", report)
     check_numbering_continuity(figure_numbers, "Рисунок", "7.7.2", report)
     check_numbering_continuity(formula_numbers, "Формула", "7.5.2", report)
+
+    # Предупреждения об автоматически обнаруженных и подписанных таблицах и рисунках (п. 7.6.3, 7.7.3 СТО)
+    for t_num in getattr(doc, '_uncaptioned_tables', []):
+        report.add_warning(
+            f"Обнаружена неподписанная таблица: автоматически присвоен номер \"Таблица {t_num}\" — "
+            "необходимо добавить наименование таблицы (СТО п. 7.6.3)"
+        )
+        report.add_auto_fixed(f"Автоматически вставлена подпись \"Таблица {t_num}\" для неподписанной таблицы")
+
+    for f_num in getattr(doc, '_uncaptioned_figures', []):
+        report.add_warning(
+            f"Обнаружен неподписанный рисунок: автоматически присвоен номер \"Рисунок {f_num}\" — "
+            f"необходимо добавить наименование для Рисунка {f_num} (СТО п. 7.7.3)"
+        )
+        report.add_auto_fixed(f"Автоматически вставлена подпись \"Рисунок {f_num}\" для неподписанного рисунка")
+
 
     # Проверка ссылок на библиографические источники (п. 7.8.2, 7.8.4 СТО)
     if report.stats['sources_count'] > 0:

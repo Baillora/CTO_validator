@@ -66,6 +66,8 @@ from .xml_helpers import (
     remove_paragraph,
     has_drawing,
     has_omath,
+    normalize_numbering_bullet_markers,
+    expand_word_auto_numbered_headings,
 )
 
 from .bibliography import (
@@ -84,3 +86,16 @@ from .bibliography import (
     export_bibliography_txt,
     interactive_bibliography_cli,
 )
+
+from .colors import (
+    enable_ansi_support,
+    strip_ansi,
+    colorize,
+    red,
+    green,
+    yellow,
+    cyan,
+    bold,
+    colorize_report_text,
+)
+

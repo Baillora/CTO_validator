@@ -23,7 +23,7 @@ def _load_version() -> str:
                         return v
             except Exception:
                 pass
-    return '1.3.2'
+    return '1.3.3'
 
 # Версия программы (подтягивается из .version)
 VERSION = _load_version()
@@ -60,6 +60,8 @@ SPACING_HEADING_1_BEFORE = 2 * LINE_SPACING_PT  # 32.0 pt (два пробела
 SPACING_HEADING_1_AFTER = 1 * LINE_SPACING_PT   # 16.0 pt (один пробел после заголовка раздела)
 SPACING_HEADING_2_BEFORE = 1 * LINE_SPACING_PT  # 16.0 pt (один пробел перед подразделом)
 SPACING_HEADING_2_AFTER = 1 * LINE_SPACING_PT   # 16.0 pt (один пробел после подраздела)
+SPACING_HEADING_3_BEFORE = 1 * LINE_SPACING_PT  # 16.0 pt (один пробел перед озаглавленным пунктом 3-го уровня)
+SPACING_HEADING_3_AFTER = 1 * LINE_SPACING_PT   # 16.0 pt (один пробел после озаглавленного пункта 3-го уровня)
 SPACING_FORMULA_BEFORE = 1 * LINE_SPACING_PT    # 16.0 pt (одна свободная строка сверху формулы)
 SPACING_FORMULA_AFTER = 1 * LINE_SPACING_PT     # 16.0 pt (одна свободная строка снизу формулы)
 

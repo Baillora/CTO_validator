@@ -11,6 +11,8 @@
 9. Очистка границ абзаца (w:pBdr) для исключения артефактных полос
 10. Авто-обновление полей Word при открытии (<w:updateFields w:val="true"/>)
 """
+import copy
+from typing import List, Any, Tuple
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
@@ -692,11 +694,10 @@ def has_drawing(paragraph) -> bool:
 
 def normalize_numbering_bullet_markers(doc):
     """
-    Приводит списки в word/numbering.xml к требованиям п. 7.4.12 СТО:
+    Приводит маркированные списки в word/numbering.xml к требованиям п. 7.4.12 СТО:
     - Маркированные списки (bullet): каноническое короткое тире '–' гарнитурой Liberation Serif.
-    - Нумерованные списки Word:
-        * уровень 0 (ilvl=0): numFmt="russianLower", lvlText="%1)" (строчные буквы со скобкой)
-        * уровень 1 (ilvl=1): numFmt="decimal", lvlText="%2)" со смещением вправо на ~8 мм (~454 twips)
+    - Разделитель после маркера - строго пробел вместо табуляции (suff="space").
+    - Категорически не меняет numFmt и lvlText у существующих цифровых и многоуровневых списков (decimal).
     """
     try:
         num_part = getattr(doc.part, 'numbering_part', None)
@@ -707,8 +708,12 @@ def normalize_numbering_bullet_markers(doc):
             return
         for lvl in num_elm.findall('.//' + qn('w:lvl')):
             num_fmt = lvl.find(qn('w:numFmt'))
+            if num_fmt is None or num_fmt.get(qn('w:val')) != 'bullet':
+                continue
+
             lvl_text = lvl.find(qn('w:lvlText'))
-            ilvl_str = lvl.get(qn('w:ilvl'), '0')
+            if lvl_text is not None:
+                lvl_text.set(qn('w:val'), '–')
 
             rPr = lvl.find(qn('w:rPr'))
             if rPr is None:
@@ -723,31 +728,63 @@ def normalize_numbering_bullet_markers(doc):
             rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
             sort_rpr_elements(rPr)
 
-            if num_fmt is not None and num_fmt.get(qn('w:val')) == 'bullet':
-                if lvl_text is not None:
-                    lvl_text.set(qn('w:val'), '–')
-            elif num_fmt is not None:
-                if ilvl_str == '0':
-                    num_fmt.set(qn('w:val'), 'russianLower')
-                    if lvl_text is not None:
-                        lvl_text.set(qn('w:val'), '%1)')
-                elif ilvl_str == '1':
-                    num_fmt.set(qn('w:val'), 'decimal')
-                    if lvl_text is not None:
-                        lvl_text.set(qn('w:val'), '%2)')
-                    # Смещение вправо на 3-4 знака (~8 мм / 454 твипа)
-                    pPr = lvl.find(qn('w:pPr'))
-                    if pPr is None:
-                        pPr = OxmlElement('w:pPr')
-                        lvl.append(pPr)
-                    ind = pPr.find(qn('w:ind'))
-                    if ind is None:
-                        ind = OxmlElement('w:ind')
-                        pPr.append(ind)
-                    cur_left = int(ind.get(qn('w:left'), '720'))
-                    ind.set(qn('w:left'), str(cur_left + 454 if cur_left < 1000 else cur_left))
+            # Разделитель после маркера - строго пробел вместо табуляции (п. 7.4.12 СТО)
+            suff = lvl.find(qn('w:suff'))
+            if suff is None:
+                suff = OxmlElement('w:suff')
+                lvl.append(suff)
+            suff.set(qn('w:val'), 'space')
     except Exception:
         pass
+
+
+def split_paragraph_by_soft_breaks(p_elm) -> List[Any]:
+    """
+    Разделяет параграф <w:p> по мягким переносам строк <w:br/> на отдельные параграфы <w:p>,
+    сохраняя свойства параграфа (w:pPr) и свойства фрагментов текста (w:rPr).
+    Исключает разрывы страниц (w:br w:type="page").
+    """
+    brs = p_elm.xpath('.//w:br[not(@w:type) or @w:type="textWrapping"]')
+    if not brs:
+        return [p_elm]
+
+    orig_pPr = p_elm.pPr
+    result_ps = []
+    cur_p = OxmlElement('w:p')
+    if orig_pPr is not None:
+        cur_p.append(copy.deepcopy(orig_pPr))
+
+    for child in list(p_elm):
+        if child.tag.endswith('}pPr'):
+            continue
+        if child.tag.endswith('}r'):
+            rPr = child.rPr
+            cur_r = OxmlElement('w:r')
+            if rPr is not None:
+                cur_r.append(copy.deepcopy(rPr))
+            for sub in list(child):
+                if sub.tag.endswith('}rPr'):
+                    continue
+                if sub.tag.endswith('}br') and (not sub.get(qn('w:type')) or sub.get(qn('w:type')) == 'textWrapping'):
+                    if len(cur_r) > (1 if rPr is not None else 0):
+                        cur_p.append(cur_r)
+                    result_ps.append(cur_p)
+                    cur_p = OxmlElement('w:p')
+                    if orig_pPr is not None:
+                        cur_p.append(copy.deepcopy(orig_pPr))
+                    cur_r = OxmlElement('w:r')
+                    if rPr is not None:
+                        cur_r.append(copy.deepcopy(rPr))
+                else:
+                    cur_r.append(sub)
+            if len(cur_r) > (1 if rPr is not None else 0):
+                cur_p.append(cur_r)
+        else:
+            cur_p.append(child)
+
+    result_ps.append(cur_p)
+    return result_ps
+
 
 
 def format_footnotes_xml(doc):
@@ -879,3 +916,312 @@ def is_list_paragraph(paragraph) -> bool:
         style = getattr(style, 'base_style', None)
         seen += 1
     return False
+
+
+def parse_numbering_definitions(doc):
+    """
+    Парсит word/numbering.xml и возвращает отображение:
+    numId -> {ilvl: {'fmt': str, 'lvlText': str, 'start': int}}
+    """
+    definitions = {}
+    try:
+        num_part = getattr(doc.part, 'numbering_part', None)
+        if num_part is None:
+            return definitions
+        num_elm = getattr(num_part, 'element', None)
+        if num_elm is None:
+            return definitions
+
+        abstract_nums = {}
+        for abs_elm in num_elm.findall('.//' + qn('w:abstractNum')):
+            abs_id = abs_elm.get(qn('w:abstractNumId'))
+            if not abs_id:
+                continue
+            levels = {}
+            for lvl in abs_elm.findall('.//' + qn('w:lvl')):
+                ilvl = lvl.get(qn('w:ilvl'), '0')
+                fmt_elm = lvl.find(qn('w:numFmt'))
+                fmt_val = fmt_elm.get(qn('w:val')) if fmt_elm is not None else 'decimal'
+                txt_elm = lvl.find(qn('w:lvlText'))
+                txt_val = txt_elm.get(qn('w:val')) if txt_elm is not None else None
+                start_elm = lvl.find(qn('w:start'))
+                try:
+                    start_val = int(start_elm.get(qn('w:val'), '1')) if start_elm is not None else 1
+                except (ValueError, TypeError):
+                    start_val = 1
+                try:
+                    ilvl_int = int(ilvl)
+                except ValueError:
+                    ilvl_int = 0
+                levels[ilvl_int] = {'fmt': fmt_val, 'lvlText': txt_val, 'start': start_val}
+            abstract_nums[abs_id] = levels
+
+        for num in num_elm.findall('.//' + qn('w:num')):
+            num_id = num.get(qn('w:numId'))
+            abs_ref = num.find(qn('w:abstractNumId'))
+            if abs_ref is not None:
+                abs_val = abs_ref.get(qn('w:val'))
+                if abs_val in abstract_nums:
+                    definitions[num_id] = abstract_nums[abs_val]
+    except Exception:
+        pass
+    return definitions
+
+
+def get_paragraph_numpr_info(p):
+    """
+    Извлекает (numId, ilvl) из <w:numPr> абзаца или его стиля.
+    """
+    p_elm = getattr(p, '_p', None)
+    if p_elm is not None:
+        pPr = p_elm.find(qn('w:pPr'))
+        if pPr is not None:
+            numPr = pPr.find(qn('w:numPr'))
+            if numPr is not None:
+                numId_elm = numPr.find(qn('w:numId'))
+                ilvl_elm = numPr.find(qn('w:ilvl'))
+                numId = numId_elm.get(qn('w:val')) if numId_elm is not None else None
+                ilvl = int(ilvl_elm.get(qn('w:val'), '0')) if ilvl_elm is not None else 0
+                if numId is not None and numId != '0':
+                    return numId, ilvl
+
+    style = getattr(p, 'style', None)
+    seen = 0
+    while style is not None and seen < 10:
+        s_el = getattr(style, 'element', None)
+        s_pPr = s_el.find(qn('w:pPr')) if s_el is not None else None
+        if s_pPr is not None:
+            numPr = s_pPr.find(qn('w:numPr'))
+            if numPr is not None:
+                numId_elm = numPr.find(qn('w:numId'))
+                ilvl_elm = numPr.find(qn('w:ilvl'))
+                numId = numId_elm.get(qn('w:val')) if numId_elm is not None else None
+                ilvl = int(ilvl_elm.get(qn('w:val'), '0')) if ilvl_elm is not None else 0
+                if numId is not None and numId != '0':
+                    return numId, ilvl
+        style = getattr(style, 'base_style', None)
+        seen += 1
+    return None, None
+
+
+def get_heading_outline_level(p):
+    """
+    Возвращает числовой уровень w:outlineLvl абзаца или стиля, если задан (0..9).
+    """
+    p_elm = getattr(p, '_p', None)
+    if p_elm is not None:
+        pPr = p_elm.find(qn('w:pPr'))
+        if pPr is not None:
+            out = pPr.find(qn('w:outlineLvl'))
+            if out is not None:
+                try:
+                    return int(out.get(qn('w:val')))
+                except (ValueError, TypeError):
+                    pass
+    style = getattr(p, 'style', None)
+    seen = 0
+    while style is not None and seen < 10:
+        s_el = getattr(style, 'element', None)
+        s_pPr = s_el.find(qn('w:pPr')) if s_el is not None else None
+        if s_pPr is not None:
+            out = s_pPr.find(qn('w:outlineLvl'))
+            if out is not None:
+                try:
+                    return int(out.get(qn('w:val')))
+                except (ValueError, TypeError):
+                    pass
+        style = getattr(style, 'base_style', None)
+        seen += 1
+    return None
+
+
+def strip_paragraph_numpr(p):
+    """
+    Удаляет w:numPr из абзаца и, если стиль содержал нумерацию, явно отключает её (numId=0).
+    """
+    p_elm = getattr(p, '_p', None)
+    if p_elm is None:
+        return
+    pPr = p_elm.find(qn('w:pPr'))
+    if pPr is not None:
+        numPr = pPr.find(qn('w:numPr'))
+        if numPr is not None:
+            pPr.remove(numPr)
+        # Если стиль абзаца наследовал список, явно отключаем через numId=0
+        style = getattr(p, 'style', None)
+        has_style_num = False
+        seen = 0
+        while style is not None and seen < 10:
+            s_el = getattr(style, 'element', None)
+            s_pPr = s_el.find(qn('w:pPr')) if s_el is not None else None
+            if s_pPr is not None and s_pPr.find(qn('w:numPr')) is not None:
+                has_style_num = True
+                break
+            style = getattr(style, 'base_style', None)
+            seen += 1
+        if has_style_num:
+            n_numPr = OxmlElement('w:numPr')
+            n_numId = OxmlElement('w:numId')
+            n_numId.set(qn('w:val'), '0')
+            n_numPr.append(n_numId)
+            pPr.append(n_numPr)
+
+
+def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
+    """
+    Определяет заголовки, созданные через автонумерацию Word (<w:numPr>),
+    вычисляет их точный иерархический номер (1, 1.1, 1.1.1) и разворачивает
+    в явный текст параграфа со сбросом <w:numPr>.
+    Это гарантирует их распознавание классификатором как HEADING_1, HEADING_2, HEADING_3.
+    """
+    import re
+    num_definitions = parse_numbering_definitions(doc)
+    counters_by_num = {}
+    global_heading_counters = [0] * 6
+    expanded_headings = []
+
+    try:
+        from .config import RE_HEADING_1, RE_HEADING_2, RE_HEADING_3, RE_HEADING_4
+        from .classifier import structural_title, RE_APPENDIX, RE_APPENDIX_SEPARATOR
+    except ImportError:
+        from sto.config import RE_HEADING_1, RE_HEADING_2, RE_HEADING_3, RE_HEADING_4
+        from sto.classifier import structural_title, RE_APPENDIX, RE_APPENDIX_SEPARATOR
+
+    in_title_zone = True
+
+    for p in doc.paragraphs:
+        text = p.text.strip()
+        if not text:
+            continue
+
+        # Проверка перехода из титульной зоны в основной текст
+        st = structural_title(p, in_title_assignment=in_title_zone)
+        if st:
+            if any(k in st for k in ['ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ABSTRACT']):
+                in_title_zone = False
+            continue
+
+        if RE_APPENDIX_SEPARATOR.match(text) or RE_APPENDIX.match(text):
+            in_title_zone = False
+            continue
+
+        # Если в тексте уже есть явный номер (например, "1.1.1 Наименование"),
+        # синхронизируем счетчики и снимаем паразитный w:numPr при наличии
+        m_h1 = RE_HEADING_1.match(text)
+        m_h2 = RE_HEADING_2.match(text)
+        m_h3 = RE_HEADING_3.match(text)
+        m_h4 = RE_HEADING_4.match(text)
+
+        if m_h1:
+            in_title_zone = False
+            global_heading_counters[0] = int(m_h1.group(1))
+            for k in range(1, 6):
+                global_heading_counters[k] = 0
+            strip_paragraph_numpr(p)
+            continue
+        elif m_h2:
+            in_title_zone = False
+            global_heading_counters[0] = int(m_h2.group(1))
+            global_heading_counters[1] = int(m_h2.group(2))
+            for k in range(2, 6):
+                global_heading_counters[k] = 0
+            strip_paragraph_numpr(p)
+            continue
+        elif m_h3:
+            in_title_zone = False
+            global_heading_counters[0] = int(m_h3.group(1))
+            global_heading_counters[1] = int(m_h3.group(2))
+            global_heading_counters[2] = int(m_h3.group(3))
+            for k in range(3, 6):
+                global_heading_counters[k] = 0
+            strip_paragraph_numpr(p)
+            continue
+        elif m_h4:
+            in_title_zone = False
+            global_heading_counters[0] = int(m_h4.group(1))
+            global_heading_counters[1] = int(m_h4.group(2))
+            global_heading_counters[2] = int(m_h4.group(3))
+            global_heading_counters[3] = int(m_h4.group(4))
+            for k in range(4, 6):
+                global_heading_counters[k] = 0
+            strip_paragraph_numpr(p)
+            continue
+
+        # Проверяем наличие автонумерации Word
+        num_id, ilvl = get_paragraph_numpr_info(p)
+        if num_id is None:
+            continue
+
+        num_def = num_definitions.get(num_id, {}).get(ilvl, {})
+        fmt_val = num_def.get('fmt')
+        if fmt_val == 'bullet' or fmt_val in ('russianLower', 'lowerLetter'):
+            continue
+
+        # Проверка: является ли абзац кандидатом в заголовки
+        level = None
+        style_name = (getattr(p.style, 'name', '') or '').lower()
+        for lvl_idx in range(1, 5):
+            if f'heading {lvl_idx}' in style_name or f'заголовок {lvl_idx}' in style_name:
+                level = lvl_idx - 1
+                break
+
+        if level is None:
+            out_lvl = get_heading_outline_level(p)
+            if out_lvl is not None and 0 <= out_lvl <= 3:
+                level = out_lvl
+
+        if level is None:
+            # Эвристика для абзацев без стиля заголовка (например, Normal с bold):
+            is_bold = (p.runs and all(r.bold for r in p.runs if r.text.strip())) or text.isupper()
+            not_list_punct = not text.endswith((';', ':', ','))
+            short_len = len(text) < 140
+            no_multiple_sentences = len(re.findall(r'[.!?]\s+[А-ЯЁA-Z]', text)) == 0
+            if is_bold and not_list_punct and short_len and no_multiple_sentences:
+                level = min(max(ilvl, 0), 3)
+
+        if level is None:
+            continue
+
+        level = min(max(level, 0), 3)
+        in_title_zone = False
+
+        if num_id not in counters_by_num:
+            counters_by_num[num_id] = [0] * 6
+
+        counters_by_num[num_id][level] += 1
+        for k in range(level + 1, 6):
+            counters_by_num[num_id][k] = 0
+
+        global_heading_counters[level] += 1
+        for k in range(level + 1, 6):
+            global_heading_counters[k] = 0
+
+        lvl_text_tmpl = num_def.get('lvlText')
+        if lvl_text_tmpl and '%1' in lvl_text_tmpl:
+            formatted = lvl_text_tmpl
+            for idx_c in range(1, 5):
+                c_val = counters_by_num[num_id][idx_c - 1]
+                if c_val == 0:
+                    c_val = max(global_heading_counters[idx_c - 1], 1)
+                formatted = formatted.replace(f'%{idx_c}', str(c_val))
+            formatted_num = formatted.rstrip('.\t ')
+        else:
+            parts = []
+            for idx_c in range(level + 1):
+                val = counters_by_num[num_id][idx_c]
+                if val == 0:
+                    val = max(global_heading_counters[idx_c], 1)
+                parts.append(str(val))
+            formatted_num = ".".join(parts)
+
+        # Разворачиваем автонумерацию в явный текст
+        prefix = f"{formatted_num} "
+        if p.runs:
+            p.runs[0].text = prefix + p.runs[0].text.lstrip()
+        else:
+            p.add_run(prefix + p.text.lstrip())
+
+        strip_paragraph_numpr(p)
+        expanded_headings.append((p, formatted_num))
+
+    return expanded_headings

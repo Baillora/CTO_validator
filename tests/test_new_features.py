@@ -859,7 +859,7 @@ def test_lab_report_fixes_and_table_spacers():
     assert p_cap1.paragraph_format.space_after == Pt(0), f"Table caption space_after is {p_cap1.paragraph_format.space_after}, expected 0 pt!"
 
     # После таблицы 1 перед p_step2 должен быть пустой Enter
-    idx_step2 = next(i for i, p in enumerate(paras) if "2) Создание" in p.text)
+    idx_step2 = next(i for i, p in enumerate(paras) if "2)" in p.text and "Создание" in p.text)
     p_after_tbl1 = paras[idx_step2 - 1]
     assert not p_after_tbl1.text.strip(), "No empty spacer paragraph between Table 1 and next paragraph!"
     assert p_after_tbl1.paragraph_format.space_before == Pt(0)
@@ -875,12 +875,12 @@ def test_lab_report_fixes_and_table_spacers():
 
 
 def test_v131_features_and_regressions():
-    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.2, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
+    print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.3, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
     from sto import __version__
     import sto.config as cfg
-    assert __version__ == '1.3.2', f"Ожидалась версия 1.3.2, получено {__version__}"
-    assert cfg.VERSION == '1.3.2', f"Ожидалась версия config.VERSION 1.3.2, получено {cfg.VERSION}"
-    print("  ✓ Версия программы успешно подтянута из файла .version: 1.3.2")
+    assert __version__ == '1.3.3', f"Ожидалась версия 1.3.2, получено {__version__}"
+    assert cfg.VERSION == '1.3.3', f"Ожидалась версия config.VERSION 1.3.2, получено {cfg.VERSION}"
+    print("  ✓ Версия программы успешно подтянута из файла .version: 1.3.3")
 
     # 1. Переход между несколькими приложениями (А -> Б -> В)
     doc_app = Document()

@@ -41,6 +41,15 @@ if BASE_DIR not in sys.path:
 
 from sto import __version__
 from sto.formatter import process_docx_document
+from sto.colors import (
+    enable_ansi_support,
+    colorize_report_text,
+    red,
+    green,
+    yellow,
+    cyan,
+    bold,
+)
 from sto.bibliography import (
     interactive_bibliography_cli,
     create_bibliography_docx,
@@ -48,6 +57,9 @@ from sto.bibliography import (
     sort_bibliography,
     clean_spaces,
 )
+
+enable_ansi_support()
+
 
 
 def discover_docx_files(dir_path: str) -> List[str]:
@@ -199,11 +211,11 @@ def process_batch(
 
         if res['success']:
             if res['errors_count'] > 0:
-                print(f"[!] Ошибок: {res['errors_count']}, Предупр.: {res['warnings_count']}")
+                print(f"{red('[!]')} Ошибок: {res['errors_count']}, Предупр.: {res['warnings_count']}")
             else:
-                print(f"[OK] Предупр.: {res['warnings_count']}")
+                print(f"{green('[OK]')} Предупр.: {res['warnings_count']}")
         else:
-            print(f"[ОШИБКА] {res['exception']}")
+            print(f"{red('[ОШИБКА]')} {res['exception']}")
 
     # Формирование сводного отчета
     summary_path = os.path.join(
@@ -249,8 +261,8 @@ def process_batch(
     with open(summary_path, 'w', encoding='utf-8') as f:
         f.write(summary_text + "\n")
 
-    print("\n" + summary_text)
-    print(f"\n✓ Сводный пакетный отчет сохранен в: {summary_path}\n")
+    print("\n" + colorize_report_text(summary_text))
+    print(f"\n{green('✓')} Сводный пакетный отчет сохранен в: {summary_path}\n")
 
 
 def interactive_main_menu():
@@ -269,13 +281,13 @@ def interactive_main_menu():
 
     while True:
         print("=" * 75)
-        print("   СТО 7.5.04–2019: АВТОМАТИЗАЦИЯ И НОРМОКОНТРОЛЬ ДОКУМЕНТОВ")
-        print(f"   Версия: {__version__} | СибГУ им. М.Ф. Решетнева")
+        print(cyan(bold("   СТО 7.5.04–2019: АВТОМАТИЗАЦИЯ И НОРМОКОНТРОЛЬ ДОКУМЕНТОВ")))
+        print(cyan(f"   Версия: {__version__} | СибГУ им. М.Ф. Решетнева"))
         print("=" * 75)
         print("\nВыберите режим работы:")
-        print("  [1] Валидатор и автоформатирование документов DOCX")
-        print("  [2] Генератор списка литературы по СТО (ГОСТ Р 7.0.100–2018)")
-        print("  [0] Выход")
+        print(f"  {cyan(bold('[1]'))} Валидатор и автоформатирование документов DOCX")
+        print(f"  {cyan(bold('[2]'))} Генератор списка литературы по СТО (ГОСТ Р 7.0.100–2018)")
+        print(f"  {cyan(bold('[0]'))} Выход")
 
         try:
             choice = input("\nВаш выбор [1, 2, 0, по умолчанию 1]: ").strip()
@@ -305,10 +317,10 @@ def interactive_mode():
             pass
 
     print("=" * 75)
-    print("   СТО 7.5.04–2019: АВТОМАТИЧЕСКИЙ НОРМОКОНТРОЛЬ И ОФОРМЛЕНИЕ DOCX")
-    print(f"   Версия: {__version__} | СибГУ им. М.Ф. Решетнева")
+    print(cyan(bold("   СТО 7.5.04–2019: АВТОМАТИЧЕСКИЙ НОРМОКОНТРОЛЬ И ОФОРМЛЕНИЕ DOCX")))
+    print(cyan(f"   Версия: {__version__} | СибГУ им. М.Ф. Решетнева"))
     print("=" * 75)
-    print("\n[ИНТЕРАКТИВНЫЙ РЕЖИМ]")
+    print(f"\n{bold('[ИНТЕРАКТИВНЫЙ РЕЖИМ]')}")
     print("Подсказка: вы можете просто перетащить файл или папку мышью в это окно.\n")
 
     while True:
@@ -320,14 +332,14 @@ def interactive_mode():
 
         cleaned = raw_input.strip('"').strip("'")
         if not cleaned:
-            print("   [!] Путь не может быть пустым. Попробуйте еще раз.\n")
+            print(f"   {red('[!]')} Путь не может быть пустым. Попробуйте еще раз.\n")
             continue
         if cleaned.lower() in ('q', 'quit', 'exit', 'выход'):
             return
 
         target_input = os.path.abspath(cleaned)
         if not os.path.exists(target_input):
-            print(f"   [!] Путь '{target_input}' не найден. Проверьте правильность.\n")
+            print(f"   {red('[!]')} Путь '{target_input}' не найден. Проверьте правильность.\n")
             continue
         break
 
@@ -335,21 +347,21 @@ def interactive_mode():
 
     # 2. Меню типа работы
     print("\n2. Выберите тип работы для проверки структуры по Таблице 5.1 СТО:")
-    print("   [1] ВКР бакалавра (bachelor)")
-    print("   [2] Магистерская диссертация (master)")
-    print("   [3] Дипломный проект / специалитет (specialist)")
-    print("   [4] Курсовой проект (kp)")
-    print("   [5] Курсовая работа (kr)")
-    print("   [6] Дневник-отчет практики (report / practice)")
-    print("   [7] Отчет о НИР (nir)")
-    print("   [8] Реферат (referat)")
-    print("   [9] Контрольная работа (control)")
-    print("   [10] Расчетно-графическая работа / РГР (rgr)")
-    print("   [11] Эссе (esse)")
-    print("   [12] Лабораторная / практическая работа (lab)")
-    print("   [13] ВКР СПО (дипломный проект / работа) (spo)")
-    print("   [14] Научный доклад об основных результатах НКР (nkr)")
-    print("   [0] Без валидации структуры по типам / общее оформление")
+    print(f"   {cyan(bold('[1]'))} ВКР бакалавра (bachelor)")
+    print(f"   {cyan(bold('[2]'))} Магистерская диссертация (master)")
+    print(f"   {cyan(bold('[3]'))} Дипломный проект / специалитет (specialist)")
+    print(f"   {cyan(bold('[4]'))} Курсовой проект (kp)")
+    print(f"   {cyan(bold('[5]'))} Курсовая работа (kr)")
+    print(f"   {cyan(bold('[6]'))} Дневник-отчет практики (report / practice)")
+    print(f"   {cyan(bold('[7]'))} Отчет о НИР (nir)")
+    print(f"   {cyan(bold('[8]'))} Реферат (referat)")
+    print(f"   {cyan(bold('[9]'))} Контрольная работа (control)")
+    print(f"   {cyan(bold('[10]'))} Расчетно-графическая работа / РГР (rgr)")
+    print(f"   {cyan(bold('[11]'))} Эссе (esse)")
+    print(f"   {cyan(bold('[12]'))} Лабораторная / практическая работа (lab)")
+    print(f"   {cyan(bold('[13]'))} ВКР СПО (дипломный проект / работа) (spo)")
+    print(f"   {cyan(bold('[14]'))} Научный доклад об основных результатах НКР (nkr)")
+    print(f"   {cyan(bold('[0]'))} Без валидации структуры по типам / общее оформление")
 
     type_mapping = {
         '1': 'bachelor',
@@ -445,13 +457,13 @@ def interactive_mode():
                 replace_title=replace_title
             )
             if res['success']:
-                print(f"✓ Документ успешно оформлен: {res['output_path']}")
-                print(f"✓ Отчет нормоконтроля сохранен в: {res['report_path']}")
+                print(f"{green('✓')} Документ успешно оформлен: {res['output_path']}")
+                print(f"{green('✓')} Отчет нормоконтроля сохранен в: {res['report_path']}")
                 res['report_obj'].print_summary()
             else:
-                print(f"\n❌ Ошибка при обработке: {res['exception']}")
+                print(f"\n{red('[!] Ошибка при обработке:')} {res['exception']}")
     except Exception as e:
-        print(f"\n❌ Произошла ошибка: {e}")
+        print(f"\n{red('[!] Произошла ошибка:')} {e}")
         import traceback
         traceback.print_exc()
 
@@ -656,11 +668,11 @@ def main():
     )
 
     if res['success']:
-        print(f"✓ Документ успешно оформлен и сохранен в: {res['output_path']}")
-        print(f"✓ Отчет нормоконтроля сохранен в файл: {res['report_path']}")
+        print(f"{green('✓')} Документ успешно оформлен и сохранен в: {res['output_path']}")
+        print(f"{green('✓')} Отчет нормоконтроля сохранен в файл: {res['report_path']}")
         res['report_obj'].print_summary()
     else:
-        print(f"\n❌ Произошла ошибка при обработке: {res['exception']}")
+        print(f"\n{red('[!] Произошла ошибка при обработке:')} {res['exception']}")
         sys.exit(1)
 
 
