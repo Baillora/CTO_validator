@@ -217,8 +217,8 @@ def configure_document_styles(doc: Document):
     s_h3.font.color.rgb = RGBColor(0, 0, 0)
     pf3 = s_h3.paragraph_format
     pf3.line_spacing = 1.0
-    pf3.space_before = Pt(0)
-    pf3.space_after = Pt(0)
+    pf3.space_before = Pt(getattr(cfg, 'SPACING_HEADING_3_BEFORE', 16.0))
+    pf3.space_after = Pt(getattr(cfg, 'SPACING_HEADING_3_AFTER', 0.0))
     pf3.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
     pf3.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf3.keep_with_next = True
@@ -829,7 +829,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
             set_table_borders_and_styling(table, header_rows_count=header_rows_count)
 
             num_cols = len(table.columns) if table.columns else (len(table.rows[0].cells) if table.rows else 0)
-            cell_size = cfg.FONT_SIZE_TABLE_MIN if (shrink_tables or num_cols >= 6) else cfg.FONT_SIZE_TABLE_CONTENT
+            cell_size = cfg.FONT_SIZE_TABLE_MIN if shrink_tables else cfg.FONT_SIZE_TABLE_CONTENT
 
             seen_tcs = set()
             for row_idx, row in enumerate(table.rows):
@@ -997,10 +997,30 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
         else:
             insert_empty_before.add(start_idx)
 
-        if end_idx + 1 < n and classified_items[end_idx + 1][2] == ParagraphType.EMPTY:
-            preserved_empty_spacers.add(end_idx + 1)
-        else:
-            insert_empty_after.add(end_idx)
+        # Проверяем, не следует ли сразу за рисунком заголовок
+        next_non_empty_pt = None
+        probe_i = end_idx + 1
+        while probe_i < n:
+            pt = classified_items[probe_i][2]
+            if pt != ParagraphType.EMPTY:
+                next_non_empty_pt = pt
+                break
+            probe_i += 1
+
+        is_next_heading = next_non_empty_pt in (
+            ParagraphType.HEADING_1,
+            ParagraphType.HEADING_2,
+            ParagraphType.HEADING_3,
+            ParagraphType.HEADING_4,
+            ParagraphType.STRUCTURAL_HEADING,
+            ParagraphType.APPENDIX_HEADING
+        )
+
+        if not is_next_heading:
+            if end_idx + 1 < n and classified_items[end_idx + 1][2] == ParagraphType.EMPTY:
+                preserved_empty_spacers.add(end_idx + 1)
+            else:
+                insert_empty_after.add(end_idx)
 
         prev_block_end = end_idx
 
@@ -1040,6 +1060,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     insert_empty_before.add(cap_idx)
 
     # 2b. Изоляция таблиц снизу: ровно 1 пустой абзац (Enter) после таблицы перед следующим текстом (п. 7.6 СТО)
+    # Если за таблицей сразу следует заголовок, пустой Enter не вставляется (отделение дает space_before заголовка)
     for table in doc.tables:
         tbl_elm = table._element
         if tbl_elm.getparent() is not body_elm:
@@ -1047,36 +1068,59 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
         if first_body_idx is not None and body_elm.index(tbl_elm) < first_body_idx:
             continue
 
-        next_elm = tbl_elm.getnext()
-        if next_elm is not None and next_elm in p_to_idx:
-            next_idx = p_to_idx[next_elm]
-            if classified_items[next_idx][2] == ParagraphType.EMPTY:
-                preserved_empty_spacers.add(next_idx)
-            else:
-                insert_empty_before.add(next_idx)
-        elif next_elm is None or next_elm.tag.endswith('sectPr') or next_elm.tag.endswith('tbl'):
-            # Последняя таблица в секции/документе или две таблицы подряд
-            new_p_elm = OxmlElement('w:p')
-            tbl_elm.addnext(new_p_elm)
-            spacer = Paragraph(new_p_elm, doc)
-            try:
-                spacer.style = get_or_create_style(doc, 'Normal')
-            except Exception:
-                pass
-            spacer.paragraph_format.space_before = Pt(0)
-            spacer.paragraph_format.space_after = Pt(0)
-            spacer.paragraph_format.line_spacing = 1.0
-            spacer.paragraph_format.first_line_indent = Mm(0)
-            pPr = spacer._p.get_or_add_pPr()
-            rPr = pPr.find(qn('w:rPr'))
-            if rPr is None:
-                rPr = OxmlElement('w:rPr')
-                pPr.append(rPr)
-            sz = rPr.find(qn('w:sz'))
-            if sz is None:
-                sz = OxmlElement('w:sz')
-                rPr.append(sz)
-            sz.set(qn('w:val'), '28')
+        # Ищем первый непустой абзац после таблицы
+        cand_elm = tbl_elm.getnext()
+        next_non_empty_pt = None
+        while cand_elm is not None:
+            if cand_elm in p_to_idx:
+                pt = classified_items[p_to_idx[cand_elm]][2]
+                if pt != ParagraphType.EMPTY:
+                    next_non_empty_pt = pt
+                    break
+            elif cand_elm.tag.endswith('tbl') or cand_elm.tag.endswith('sectPr'):
+                break
+            cand_elm = cand_elm.getnext()
+
+        is_next_heading = next_non_empty_pt in (
+            ParagraphType.HEADING_1,
+            ParagraphType.HEADING_2,
+            ParagraphType.HEADING_3,
+            ParagraphType.HEADING_4,
+            ParagraphType.STRUCTURAL_HEADING,
+            ParagraphType.APPENDIX_HEADING
+        )
+
+        if not is_next_heading:
+            next_elm = tbl_elm.getnext()
+            if next_elm is not None and next_elm in p_to_idx:
+                next_idx = p_to_idx[next_elm]
+                if classified_items[next_idx][2] == ParagraphType.EMPTY:
+                    preserved_empty_spacers.add(next_idx)
+                else:
+                    insert_empty_before.add(next_idx)
+            elif next_elm is None or next_elm.tag.endswith('sectPr') or next_elm.tag.endswith('tbl'):
+                # Последняя таблица в секции/документе или две таблицы подряд
+                new_p_elm = OxmlElement('w:p')
+                tbl_elm.addnext(new_p_elm)
+                spacer = Paragraph(new_p_elm, doc)
+                try:
+                    spacer.style = get_or_create_style(doc, 'Normal')
+                except Exception:
+                    pass
+                spacer.paragraph_format.space_before = Pt(0)
+                spacer.paragraph_format.space_after = Pt(0)
+                spacer.paragraph_format.line_spacing = 1.0
+                spacer.paragraph_format.first_line_indent = Mm(0)
+                pPr = spacer._p.get_or_add_pPr()
+                rPr = pPr.find(qn('w:rPr'))
+                if rPr is None:
+                    rPr = OxmlElement('w:rPr')
+                    pPr.append(rPr)
+                sz = rPr.find(qn('w:sz'))
+                if sz is None:
+                    sz = OxmlElement('w:sz')
+                    rPr.append(sz)
+                sz.set(qn('w:val'), '28')
 
     current_structural_name = ""
     for idx, (p, zone, p_type, meta) in enumerate(classified_items):

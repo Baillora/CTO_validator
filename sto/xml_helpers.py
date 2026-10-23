@@ -623,8 +623,21 @@ def set_table_borders_and_styling(table, header_rows_count: int = None):
         trPr = row._tr.get_or_add_trPr()
         if trPr.find(qn('w:cantSplit')) is None:
             trPr.append(OxmlElement('w:cantSplit'))
-        if idx < header_rows_count and trPr.find(qn('w:tblHeader')) is None:
-            trPr.append(OxmlElement('w:tblHeader'))
+        if idx < header_rows_count:
+            if trPr.find(qn('w:tblHeader')) is None:
+                trPr.append(OxmlElement('w:tblHeader'))
+        else:
+            tbl_hdr = trPr.find(qn('w:tblHeader'))
+            if tbl_hdr is not None:
+                trPr.remove(tbl_hdr)
+
+        # Очищаем индивидуальные границы ячеек во всех строках таблицы
+        for cell in row.cells:
+            tcPr = cell._tc.find(qn('w:tcPr'))
+            if tcPr is not None:
+                tcBorders = tcPr.find(qn('w:tcBorders'))
+                if tcBorders is not None:
+                    tcPr.remove(tcBorders)
 
     # 4. Двойная линия строго под последней строкой шапки ТОЛЬКО если в таблице > header_rows_count строк!
     if len(table.rows) > header_rows_count:

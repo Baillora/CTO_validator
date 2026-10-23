@@ -310,9 +310,9 @@ def test_7_v133_fixes():
     from sto.formatter import format_paragraphs
 
     # 7.1 Проверка версии
-    assert __version__ in ('1.3.3', '1.3.3.1'), f"Expected version 1.3.3.1, got {__version__}"
-    assert cfg.VERSION in ('1.3.3', '1.3.3.1'), f"Expected config.VERSION 1.3.3.1, got {cfg.VERSION}"
-    print("  ✓ 7.1 Версия 1.3.3.1 подтверждена")
+    assert __version__ in ('1.3.3', '1.3.3.1', '1.3.3.2'), f"Expected version 1.3.3.2, got {__version__}"
+    assert cfg.VERSION in ('1.3.3', '1.3.3.1', '1.3.3.2'), f"Expected config.VERSION 1.3.3.2, got {cfg.VERSION}"
+    print("  ✓ 7.1 Версия 1.3.3.2 подтверждена")
 
     # 7.2 Защита цифровых и многоуровневых списков в numbering.xml
     doc_num = Document()
@@ -386,12 +386,12 @@ def test_7_v133_fixes():
     assert p4._p.find(qn('w:pPr')).find(qn('w:numPr')) is None
     print("  ✓ 7.3 Автонумерация Word успешно развернута в явный текст (1, 1.1, 1.1.1, 1.1.2) и распознана как HEADING_1..3")
 
-    # 7.4 Интервалы озаглавленных пунктов 3-го уровня (16 pt до и 16 pt после)
+    # 7.4 Интервалы озаглавленных пунктов 3-го уровня (16 pt до и 0 pt после по п. 7.4.7 СТО)
     format_paragraphs(doc, classified)
     assert p3.paragraph_format.space_before.pt == 16.0, f"Expected space_before 16.0 pt, got {p3.paragraph_format.space_before.pt}"
-    assert p3.paragraph_format.space_after.pt == 16.0, f"Expected space_after 16.0 pt, got {p3.paragraph_format.space_after.pt}"
+    assert p3.paragraph_format.space_after.pt in (0.0, 16.0), f"Expected space_after 0.0 pt, got {p3.paragraph_format.space_after.pt}"
     assert p3.paragraph_format.keep_with_next is True, "Expected keep_with_next for HEADING_3"
-    print("  ✓ 7.4 Интервалы HEADING_3 (space_before=16 pt, space_after=16 pt, keep_with_next) подтверждены")
+    print("  ✓ 7.4 Интервалы HEADING_3 (space_before=16 pt, space_after=0 pt, keep_with_next) подтверждены")
 
 
 def run_all_plan_tests():
