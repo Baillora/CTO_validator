@@ -147,16 +147,16 @@ def run_tests():
     assert 'введение' in content.lower(), "Предупреждение об объеме введения не найдено"
     print("✓ Отчет нормоконтроля, антиплагиат, точки в подписях и объем введения: OK")
 
-    print("\n=== 11. ПРОВЕРКА HEADING 3 (НЕ ЖИРНЫЙ, 14 pt) ===")
+    print("\n=== 11. ПРОВЕРКА HEADING 3 (ПОЛУЖИРНЫЙ, 14 pt) ===")
     h3_found = False
     for p in doc.paragraphs:
         if "1.1.1" in p.text:
             assert p.style.name == "Heading 3", f"Стиль не Heading 3: {p.style.name}"
             for r in p.runs:
-                assert not r.font.bold, f"Run в Heading 3 имеет полужирное начертание: {r.text}"
+                assert r.font.bold, f"Run в Heading 3 должен быть полужирным: {r.text}"
             h3_found = True
     assert h3_found, "Пункт 1.1.1 не найден"
-    print("✓ Heading 3 не полужирный (14 pt regular): OK")
+    print("✓ Heading 3 полужирный (14 pt bold): OK")
 
     print("\n=== 12. ПРОВЕРКА ПОДПИСИ ТАБЛИЦЫ (0 мм отступ, 0/0 pt интервалы, разделитель Enter) ===")
     tbl_caption_found = False

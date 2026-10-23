@@ -87,11 +87,13 @@ class ParagraphType(Enum):
 # Лист-разделитель перед приложениями (п. 7.10.8 СТО)
 RE_APPENDIX_SEPARATOR = re.compile(r'^\s*П\s*Р\s*И\s*Л\s*О\s*Ж\s*Е\s*Н\s*И\s*Я\s*$', re.IGNORECASE)
 
-# Синтаксические маркеры языков программирования и SQL
+# Синтаксические маркеры языков программирования, SQL и конфигурационных файлов
 RE_CODE_KEYWORDS = re.compile(
     r"""(
-        ^\s*(?:SELECT|FROM|WHERE|(?:INNER\s+|LEFT\s+|RIGHT\s+)?JOIN|ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT|INSERT\s+INTO|CREATE\s+TABLE|UPDATE|DELETE\s+FROM)\b
+        ^\s*(?:SELECT|FROM|WHERE|(?:INNER\s+|LEFT\s+|RIGHT\s+)?JOIN|ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT|INSERT\s+INTO|CREATE\s+TABLE|UPDATE|DELETE\s+FROM|GRANT|REVOKE|ALTER|DROP|BEGIN|END|DECLARE|RETURN|LANGUAGE|EXCEPTION|TRIGGER)\b
       | \bSELECT\s+.+\bFROM\b
+      | \bAS\s+["«']
+      | ^\s*[a-zA-Z_][a-zA-Z0-9_.]*\s*=\s*\S+
       | ^\s*(?:def\s+\w+|class\s+\w+|import\s+\w+|from\s+[\w.]+\s+import|\#include\s*[<"]|\#define\b|return\b)
       | (?:==|!=|->|::)
       | ^\s*[{}\[\]()]+\s*;?\s*$
@@ -102,32 +104,48 @@ RE_CODE_KEYWORDS = re.compile(
 
 def looks_like_code_line(line: str) -> bool:
     """
-    Проверяет, похожа ли отдельная строка на строку программного кода (SQL, Python, C/C++).
-    Учитывает ключевые слова, операторы ==, !=, ->, ::, строки с {} и ;, а также комментарии.
-    Исключает пункты списков на русском языке с точкой с запятой.
+    Проверяет, похожа ли отдельная строка на строку программного кода (SQL, Python, C/C++) или конфига.
+    Учитывает ключевые слова, операторы ==, !=, ->, ::, строки с {} и ;, а также комментарии и key = value.
+    Исключает русскоязычные пункты списков с точкой с запятой и терминами в скобках.
     """
     s = line.strip()
     if not s:
         return False
+    # Формулы с номером на конце (например, F = m * a (1)) не являются строками кода
+    if re.search(r'\(\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\)$', s):
+        return False
     # Строка комментария кода
     if re.match(r'^\s*(?://|/\*|--|\#\s*\w+)', s):
         return True
-    if RE_CODE_KEYWORDS.search(s):
-        cyr_letters = len(re.findall(r"[а-яёА-ЯЁ]", s))
-        lat_letters = len(re.findall(r"[a-zA-Z]", s))
-        if cyr_letters > 0 and lat_letters == 0:
-            return False
-        if cyr_letters > lat_letters and not re.match(r"^\s*(?:\#|//|--|/\*)", s):
-            if not any(token in s for token in [";", "{", "}", "(", ")", "==", "!=", "->", "::", "=", ":"]):
-                return False
+    # Строка параметров конфигурационных файлов (ssl = on, log_connections = on)
+    if re.match(r'^\s*[a-zA-Z_][a-zA-Z0-9_.]*\s*=\s*\S+', s):
         return True
+
+    cyr_letters = len(re.findall(r"[а-яёА-ЯЁ]", s))
+    lat_letters = len(re.findall(r"[a-zA-Z]", s))
+
+    if cyr_letters > 0 and lat_letters == 0:
+        return False
+
+    # Если кириллицы больше латиницы, строка считается кодом ТОЛЬКО при явных конструкциях SQL/ЯП/комментариях
+    if cyr_letters > lat_letters:
+        is_strong_code = bool(
+            re.match(r'^\s*(?:SELECT|FROM|WHERE|(?:INNER\s+|LEFT\s+|RIGHT\s+)?JOIN|ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT|INSERT|CREATE|UPDATE|DELETE|GRANT|REVOKE|ALTER|DROP|BEGIN|END|DECLARE|RETURN|LANGUAGE|EXCEPTION|TRIGGER|def|class|import|from|\#include|\#define)\b', s, re.IGNORECASE) or
+            re.search(r'\bAS\s+["«\']', s, re.IGNORECASE) or
+            re.match(r'^\s*(?://|/\*|--|\#)', s)
+        )
+        if not is_strong_code:
+            return False
+
+    if RE_CODE_KEYWORDS.search(s):
+        return True
+
     if re.search(r"[{}]", s) or re.search(r";\s*$", s):
-        cyr_letters = len(re.findall(r"[а-яёА-ЯЁ]", s))
-        lat_letters = len(re.findall(r"[a-zA-Z]", s))
         if lat_letters >= 2 and lat_letters >= cyr_letters:
             return True
-        if lat_letters > 0 and any(sym in s for sym in ["(", ")", "=", "->", "::"]):
+        if lat_letters > 0 and any(sym in s for sym in ["=", "->", "::", "{", "}"]):
             return True
+
     return False
 
 
@@ -246,7 +264,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         cyr_letters = len(re.findall(r"[а-яёА-ЯЁ]", text))
         lat_letters = len(re.findall(r"[a-zA-Z0-9_\-+=<>/*;:(){}\[\]]", text))
         starts_with_indent = p.text.startswith((' ', '\t'))
-        if looks_like_code_line(text) or (starts_with_indent and cyr_letters <= lat_letters):
+        if looks_like_code_line(text) or (starts_with_indent and lat_letters >= 2 and cyr_letters < lat_letters):
             return ParagraphType.CODE_BLOCK, meta
 
 
@@ -255,7 +273,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         m_fig = RE_FIGURE_CAPTION.search(text)
         if m_fig:
             meta['number'] = m_fig.group(2)
-            meta['title'] = m_fig.group(3)
+            meta['title'] = m_fig.group(3) or ""
             return ParagraphType.DRAWING_WITH_CAPTION, meta
 
     # 3. Формулы
@@ -287,7 +305,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         for lat, cyr in LATIN_TO_CYRILLIC_LOOKALIKES.items():
             raw_prefix = re.sub(rf'\bТаблица\s+{lat}\.', f'Таблица {cyr}.', raw_prefix, flags=re.IGNORECASE)
         meta['prefix'] = raw_prefix
-        meta['title'] = m_tab.group(3)
+        meta['title'] = m_tab.group(3) or ""
         return ParagraphType.TABLE_CAPTION, meta
 
     # 6. Подпись рисунка ("Рисунок 1 – ...")
@@ -298,7 +316,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             if raw_num.upper().startswith(f"{lat}."):
                 raw_num = f"{cyr}.{raw_num[2:]}"
         meta['number'] = raw_num
-        meta['title'] = m_fig.group(3)
+        meta['title'] = m_fig.group(3) or ""
         return ParagraphType.FIGURE_CAPTION, meta
 
     # 6b. Лист-разделитель «ПРИЛОЖЕНИЯ» (п. 7.10.8 СТО)

@@ -23,7 +23,7 @@ def _load_version() -> str:
                         return v
             except Exception:
                 pass
-    return '1.3.3'
+    return '1.3.3.1'
 
 # Версия программы (подтягивается из .version)
 VERSION = _load_version()
@@ -260,12 +260,12 @@ RE_APPENDIX_HEADING_3 = re.compile(
 
 # Подписи к таблицам и рисункам (п. 7.6.5, 7.7.6: Таблица 1.1 или Таблица А.1; разделитель тире/точка/пробел)
 RE_TABLE_CAPTION = re.compile(
-    r'^(Таблица\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+))(?:\s*[-—–\.:]\s*|\s+)(.*)$',
+    r'^(Таблица\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+))(?:(?:\s*[-—–\.:]\s*|\s+)(.*))?$',
     re.IGNORECASE
 )
 
 RE_FIGURE_CAPTION = re.compile(
-    r'^(Рисунок|Рис\.)\s*(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)(?:\s*[-—–\.:]\s*|\s+)(.*)$',
+    r'^(Рисунок|Рис\.)\s*(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)(?:(?:\s*[-—–\.:]\s*|\s+)(.*))?$',
     re.IGNORECASE
 )
 

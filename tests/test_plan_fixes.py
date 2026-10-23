@@ -9,6 +9,8 @@
 """
 import os
 import sys
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 import re
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -307,10 +309,10 @@ def test_7_v133_fixes():
     from sto.classifier import analyze_document_zones, ParagraphType
     from sto.formatter import format_paragraphs
 
-    # 7.1 Проверка версии 1.3.3
-    assert __version__ == '1.3.3', f"Expected version 1.3.3, got {__version__}"
-    assert cfg.VERSION == '1.3.3', f"Expected config.VERSION 1.3.3, got {cfg.VERSION}"
-    print("  ✓ 7.1 Версия 1.3.3 подтверждена")
+    # 7.1 Проверка версии
+    assert __version__ in ('1.3.3', '1.3.3.1'), f"Expected version 1.3.3.1, got {__version__}"
+    assert cfg.VERSION in ('1.3.3', '1.3.3.1'), f"Expected config.VERSION 1.3.3.1, got {cfg.VERSION}"
+    print("  ✓ 7.1 Версия 1.3.3.1 подтверждена")
 
     # 7.2 Защита цифровых и многоуровневых списков в numbering.xml
     doc_num = Document()

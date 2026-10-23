@@ -140,7 +140,7 @@ def test_sto_full_compliance():
     doc_user_t = Document()
     doc_user_t.add_paragraph("министерство науки и высшего образования российской федерации")
     doc_user_t.add_paragraph("Федеральное государственное автономное образовательное учреждение высшего образования")
-    doc_user_t.add_paragraph("Сибирский федеральный университет")
+    doc_user_t.add_paragraph("Сибирский государственный университет науки и технологий")
     doc_user_t.add_paragraph("ВВЕДЕНИЕ")
 
     classified_user_t = classify_document(doc_user_t)
@@ -154,7 +154,7 @@ def test_sto_full_compliance():
     assert doc_user_t.paragraphs[0].runs[0].font.bold is True
     assert doc_user_t.paragraphs[1].runs[0].font.size.pt == 12.0
     assert not doc_user_t.paragraphs[1].runs[0].font.bold
-    assert doc_user_t.paragraphs[2].text == "«Сибирский федеральный университет»"
+    assert doc_user_t.paragraphs[2].text == "«Сибирский государственный университет науки и технологий»"
     assert doc_user_t.paragraphs[2].runs[0].font.size.pt == 14.0
     assert doc_user_t.paragraphs[2].runs[0].font.bold is True
     print("  ✓ 9. Валидация и автоформатирование шапки титульного листа (11/12/14 пт) подтверждены")

@@ -708,32 +708,47 @@ def normalize_numbering_bullet_markers(doc):
             return
         for lvl in num_elm.findall('.//' + qn('w:lvl')):
             num_fmt = lvl.find(qn('w:numFmt'))
-            if num_fmt is None or num_fmt.get(qn('w:val')) != 'bullet':
-                continue
+            num_fmt_val = num_fmt.get(qn('w:val')) if num_fmt is not None else None
 
-            lvl_text = lvl.find(qn('w:lvlText'))
-            if lvl_text is not None:
-                lvl_text.set(qn('w:val'), '–')
+            # Маркированные списки (bullet): короткое тире '–' и гарнитура PRIMARY_FONT
+            if num_fmt_val == 'bullet':
+                lvl_text = lvl.find(qn('w:lvlText'))
+                if lvl_text is not None:
+                    lvl_text.set(qn('w:val'), '–')
 
-            rPr = lvl.find(qn('w:rPr'))
-            if rPr is None:
-                rPr = OxmlElement('w:rPr')
-                lvl.append(rPr)
-            rFonts = rPr.find(qn('w:rFonts'))
-            if rFonts is None:
-                rFonts = OxmlElement('w:rFonts')
-                rPr.append(rFonts)
-            rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
-            rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
-            rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
-            sort_rpr_elements(rPr)
+                rPr = lvl.find(qn('w:rPr'))
+                if rPr is None:
+                    rPr = OxmlElement('w:rPr')
+                    lvl.append(rPr)
+                rFonts = rPr.find(qn('w:rFonts'))
+                if rFonts is None:
+                    rFonts = OxmlElement('w:rFonts')
+                    rPr.append(rFonts)
+                rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
+                rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
+                rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
+                sort_rpr_elements(rPr)
 
-            # Разделитель после маркера - строго пробел вместо табуляции (п. 7.4.12 СТО)
+            # Разделитель после маркера или номера - строго пробел вместо табуляции (п. 7.4.12 СТО)
             suff = lvl.find(qn('w:suff'))
             if suff is None:
                 suff = OxmlElement('w:suff')
                 lvl.append(suff)
             suff.set(qn('w:val'), 'space')
+
+            # Для уровней ilvl="0" задаем канонический отступ: left=0, firstLine=709 (1.25 см)
+            ilvl_val = lvl.get(qn('w:ilvl'))
+            if ilvl_val in ('0', None):
+                pPr = lvl.find(qn('w:pPr'))
+                if pPr is None:
+                    pPr = OxmlElement('w:pPr')
+                    lvl.append(pPr)
+                ind = pPr.find(qn('w:ind'))
+                if ind is None:
+                    ind = OxmlElement('w:ind')
+                    pPr.append(ind)
+                ind.set(qn('w:left'), '0')
+                ind.set(qn('w:firstLine'), '709')
     except Exception:
         pass
 

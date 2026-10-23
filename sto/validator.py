@@ -436,7 +436,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                             break
 
                 # 3) Университет: 14 пт, полужирный, в кавычках «...»
-                elif re.search(r'сибирский\s+федеральный\s+университет', text, re.IGNORECASE):
+                elif re.search(r'сибирский\s+государственный\s+университет', text, re.IGNORECASE):
                     if not (text.startswith(('«', '"', '“', '„')) and text.endswith(('»', '"', '”', '“'))):
                         report.add_warning(
                             f"В шапке титульного листа («{text}»): наименование университета должно быть заключено в кавычки (СТО п. 7.1.2)"

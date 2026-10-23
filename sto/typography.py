@@ -126,6 +126,9 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
         text = re.sub(r'(^|[\s\(\[\{])"([^\s"])', r'\1«\2', text)
         text = re.sub(r'([^\s"\d])"([\s\)\],;:\.\?!]|$)', r'\1»\2', text)
 
+    # Восстановление пропущенного пробела после расширений и имен файлов (postgresql.confвключается -> postgresql.conf включается)
+    text = re.sub(r'([a-zA-Z0-9]\.[a-zA-Z]{2,5})([а-яёА-ЯЁ]{3,})', r'\1 \2', text)
+
     # 5. Единицы физических величин по ГОСТ 8.417 и п. 7.3.5 СТО:
     # Автозамена устаревших обозначений: сек -> с, кв. м -> м², куб. м -> м³
     text = re.sub(r'(\d+)\s*(?:кв\.?\s*м\.?|кв\.м)\b', rf'\1{NBSP}м²', text, flags=re.IGNORECASE)
@@ -274,7 +277,11 @@ def apply_latin_italics(paragraph):
             new_r.append(new_rPr)
 
             from docx.text.run import Run
-            Run(new_r, paragraph).text = part
+            run_obj = Run(new_r, paragraph)
+            run_obj.text = part
+            if part.startswith(' ') or part.endswith(' ') or '  ' in part:
+                for t_elm in new_r.findall(qn('w:t')):
+                    t_elm.set(qn('xml:space'), 'preserve')
 
             r_elm.addprevious(new_r)
 

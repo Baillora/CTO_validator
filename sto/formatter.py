@@ -207,13 +207,13 @@ def configure_document_styles(doc: Document):
     pf2.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf2.keep_with_next = True
 
-    # 5. Heading 3 (Пункты, п. 6.1: обычное начертание 14 pt, НЕ ЖИРНЫЙ, outlineLvl=2)
+    # 5. Heading 3 (Пункты 1.1.1, 2.1.1: полужирное начертание 14 pt по СТО 7.5.04–2019, outlineLvl=2)
     s_h3 = get_or_create_style(doc, 'Heading 3')
     clear_style_borders(s_h3)
     set_style_outline_level(s_h3, 2)
     s_h3.font.name = cfg.PRIMARY_FONT
     s_h3.font.size = Pt(cfg.FONT_SIZE_MAIN)
-    s_h3.font.bold = False
+    s_h3.font.bold = True
     s_h3.font.color.rgb = RGBColor(0, 0, 0)
     pf3 = s_h3.paragraph_format
     pf3.line_spacing = 1.0
@@ -501,7 +501,7 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
             continue
 
         # 3) Университет: 14 пт, полужирный, в кавычках «...», по центру
-        if re.search(r'сибирский\s+федеральный\s+университет', p_txt, re.IGNORECASE):
+        if re.search(r'сибирский\s+государственный\s+университет', p_txt, re.IGNORECASE):
             c_name = p_txt.strip('«»" \t')
             p.text = f"«{c_name}»"
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -541,32 +541,53 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
                         cp.paragraph_format.right_indent = Mm(0)
 
 
-def split_paragraphs_on_code_soft_breaks(doc: Document):
+def split_paragraphs_on_code_soft_breaks(doc: Document, work_type: str = None):
     """
     На этапе препроцессинга разделяет абзацы, содержащие мягкие переносы <w:br/>
     перед кодовыми конструкциями (SQL, Python, C), на отдельные параграфы <w:p>.
     """
+    first_body_elm = None
+    try:
+        from .classifier import structural_title
+    except ImportError:
+        from sto.classifier import structural_title
+
+    for p in doc.paragraphs:
+        t_upper = p.text.strip().upper()
+        st = structural_title(p, work_type=work_type)
+        if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'РЕФЕРАТ', 'АННОТАЦИЯ', 'ABSTRACT') or \
+           (work_type in ('lab', 'prac') and st in getattr(cfg, 'LAB_HEADINGS_NAMES', set())) or \
+           re.match(r'^(?:РАЗДЕЛ|ГЛАВА)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
+            first_body_elm = p._element
+            break
+
+    body_elm = getattr(doc._body, '_element', None)
+    first_body_idx = None
+    if body_elm is not None and first_body_elm is not None and first_body_elm in body_elm:
+        first_body_idx = body_elm.index(first_body_elm)
+
     for p in list(doc.paragraphs):
         p_elm = p._p
+        if body_elm is not None and first_body_idx is not None and p_elm in body_elm:
+            if body_elm.index(p_elm) < first_body_idx:
+                continue
         if has_drawing(p) or has_omath(p) or safe_xpath(p_elm, './/w:sectPr'):
             continue
         brs = p_elm.xpath('.//w:br[not(@w:type) or @w:type="textWrapping"]')
         if not brs:
             continue
-        lines = p.text.split('\n')
-        if any(looks_like_code_line(ln) for ln in lines):
-            parent = p_elm.getparent()
-            if parent is None:
-                continue
-            try:
-                p_idx = parent.index(p_elm)
-                split_ps = split_paragraph_by_soft_breaks(p_elm)
-                if len(split_ps) > 1:
-                    parent.remove(p_elm)
-                    for offset, new_p in enumerate(split_ps):
-                        parent.insert(p_idx + offset, new_p)
-            except Exception:
-                pass
+        parent = p_elm.getparent()
+        if parent is None:
+            continue
+        try:
+            p_idx = parent.index(p_elm)
+            split_ps = split_paragraph_by_soft_breaks(p_elm)
+            if len(split_ps) > 1:
+                parent.remove(p_elm)
+                for offset, new_p in enumerate(split_ps):
+                    parent.insert(p_idx + offset, new_p)
+        except Exception:
+            pass
 
 
 def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None) -> tuple:
@@ -688,7 +709,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                             last_body_fig_num += 1
                             fig_num_str = str(last_body_fig_num)
 
-                        new_fig_p = doc.add_paragraph(f"Рисунок {fig_num_str}")
+                        new_fig_p = doc.add_paragraph(f"Рисунок {fig_num_str} – ")
                         new_fig_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                         new_fig_p.paragraph_format.first_line_indent = Mm(0)
                         new_fig_p.paragraph_format.space_before = Pt(6)
@@ -734,7 +755,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                         last_body_table_num += 1
                         tbl_num_str = str(last_body_table_num)
 
-                    new_tbl_p = doc.add_paragraph(f"Таблица {tbl_num_str}")
+                    new_tbl_p = doc.add_paragraph(f"Таблица {tbl_num_str} – ")
                     new_tbl_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
                     new_tbl_p.paragraph_format.first_line_indent = Mm(0)
                     new_tbl_p.paragraph_format.left_indent = Mm(0)
@@ -1178,15 +1199,25 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ЛИСТИНГИ КОДА (п. 2.1: 10 пт Consolas, 0 отступ)
             if p_type == ParagraphType.CODE_BLOCK:
                 p.paragraph_format.first_line_indent = Mm(0)
+                p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
-                p.paragraph_format.space_before = Pt(2)
-                p.paragraph_format.space_after = Pt(2)
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(0)
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                for tab_elm in p._element.xpath('.//w:tab'):
+                    try:
+                        parent_r = tab_elm.getparent()
+                        t_space = parse_xml(f'<w:t {nsdecls("w")} xml:space="preserve">    </w:t>')
+                        parent_r.insert(parent_r.index(tab_elm), t_space)
+                        parent_r.remove(tab_elm)
+                    except Exception:
+                        pass
                 for run in p.runs:
-                    set_run_fonts(run, font_name='Consolas', size_pt=10.0, bold=False, italic=False)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
+                apply_latin_italics(p)
                 continue
 
-            # СТРУКТУРНЫЕ ЗАГОЛОВКИ (ВВЕДЕНИЕ, ЗАКЛЮЧЕНИЕ, АННОТАЦИЯ...)
+            # Структурные заголовки (ВВЕДЕНИЕ, ЗАКЛЮЧЕНИЕ, СПИСОК...)
             if p_type == ParagraphType.STRUCTURAL_HEADING:
                 clean_text = clean_run_text(meta.get('title', p.text.strip())).upper().rstrip(' \\/.:;')
                 current_structural_name = clean_text
@@ -1314,7 +1345,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         break
 
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True)
                 continue
 
             # ЗАГОЛОВОК 4 УРОВНЯ / ПУНКТА (1.1.1.1 Наименование, п. 7.4.11 СТО: курсив, НЕ жирный, абзацный отступ, без точки)
@@ -1464,13 +1495,15 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ПОДПИСЬ ТАБЛИЦЫ (п. 1.4, 7.6.3: 12 pt, 0 cm отступ, 0 pt до/после, по ширине, keep_with_next=True, bold=False)
             if p_type == ParagraphType.TABLE_CAPTION:
                 prefix = meta.get('prefix', 'Таблица')
-                title = meta.get('title', '').strip().rstrip('.')
+                title = (meta.get('title') or '').strip().rstrip('.')
                 # Очистка title от дублирования префиксов (Таблица 1.1 - Таблица 1.1 Название)
                 title = re.sub(r'^(?:Таблица\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', title, flags=re.IGNORECASE).strip()
                 title = clean_run_text(title)
-                caption_text = clean_run_text(f"{prefix} – {title}")
+                caption_text = clean_run_text(f"{prefix} – {title}") if title else f"{prefix} – "
                 set_paragraph_text_preserve_bookmarks(p, caption_text)
-                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+
+                p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.space_before = Pt(0)
@@ -1484,13 +1517,13 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ПОДПИСЬ РИСУНКА (п. 7.7.3: по центру, 12 пт, без точки, не жирный, 0/0 pt)
             if p_type == ParagraphType.FIGURE_CAPTION:
                 number = meta.get('number', '1')
-                title = meta.get('title', '').strip().rstrip('.')
+                title = (meta.get('title') or '').strip().rstrip('.')
                 # Очистка title от дублирования префиксов (Рисунок 1 – Рисунок 1 – Название)
                 title = re.sub(r'^(?:(?:Рисунок|Рис\.)\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', title, flags=re.IGNORECASE).strip()
                 # СТО п. 7.7.3: наименование рисунка без кавычек
                 title = re.sub(r'^[«"“„](.*?)[»"”]$', r'\1', title).strip()
                 title = clean_run_text(title)
-                caption_text = clean_run_text(f"Рисунок {number} – {title}")
+                caption_text = clean_run_text(f"Рисунок {number} – {title}") if title else f"Рисунок {number} – "
                 set_paragraph_text_preserve_bookmarks(p, caption_text)
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -1672,7 +1705,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # СТО п. 7.4.12: набранные перечисления а) и вложенные 1)
             m_alpha_list = re.match(r'^\s*([а-яё]\))\s*(.*)$', p.text, re.DOTALL)
-            m_num_list = re.match(r'^\s*(\d+\))\s*(.*)$', p.text, re.DOTALL)
+            m_num_list = re.match(r'^\s*(\d+[\.\)])[\s\t\u00A0]+(.*)$', p.text, re.DOTALL)
             if m_alpha_list or m_num_list:
                 # Удаляем паразитные внутренние теги <w:tab/> после скобки (СТО п. 7.4.12)
                 for tab_elm in p._p.xpath('.//w:tab'):
@@ -1692,7 +1725,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         r.text = r.text.lstrip(' \t\u00A0')
                         break
 
-                if m_alpha_list:
+                if m_alpha_list or (m_num_list and m_num_list.group(1).endswith('.')):
                     p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                     p.paragraph_format.left_indent = Mm(0)
                     p.paragraph_format.right_indent = Mm(0)
@@ -1713,8 +1746,14 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     continue
 
 
-            # Для списков Word (прямых numPr и стилевых) сохраняем висячий отступ и не навязываем first_line_indent
-            if not is_list_p:
+            # Для списков Word (прямых numPr и стилевых) удаляем паразитные <w:tab/> и сохраняем висячий отступ
+            if is_list_p:
+                for tab_elm in p._p.xpath('.//w:tab'):
+                    try:
+                        tab_elm.getparent().remove(tab_elm)
+                    except Exception:
+                        pass
+            else:
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
@@ -2120,7 +2159,7 @@ def process_docx_document(
     protect_title_assignment_paragraphs(doc, work_type=work_type)
 
     # 2d. Разделение абзацев с мягкими переносами <w:br/> перед кодовыми конструкциями
-    split_paragraphs_on_code_soft_breaks(doc)
+    split_paragraphs_on_code_soft_breaks(doc, work_type=work_type)
 
     # 2e. Автоматическое обнаружение и подписание неподписанных таблиц и рисунков (N + 1)
     uncaptioned_tables, uncaptioned_figures = ensure_captions_for_tables_and_figures(doc, work_type=work_type)
