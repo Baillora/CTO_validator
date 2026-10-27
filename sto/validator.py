@@ -11,6 +11,8 @@
 8. Сбор статистики для аннотации (п. 6.3.5)
 9. Экспорт отчета нормоконтроля в отдельный текстовый файл
 """
+from sto.colors import debug_exception
+from sto.captions import figure_caption_text, normalize_figure_title
 import os
 import re
 from typing import List, Dict, Any, Optional, Tuple
@@ -31,6 +33,7 @@ try:
     )
     from .xml_helpers import safe_xpath, has_omath, has_drawing
 except ImportError:
+    debug_exception()
     from sto import config as cfg
     from sto.config import (
         VERSION,
@@ -86,9 +89,9 @@ class NormocontrolReport:
         lines.append("-" * 70)
 
         if not self.errors and not self.warnings and not self.auto_fixed:
-            lines.append("[OK] Замечаний нормоконтроля не обнаружено. Основные требования СТО 7.5.04–2019 к оформлению соблюдены.")
+            lines.append("[OK] Замечаний нормоконтроля не обнаружено. По реализованным проверкам замечаний нет. Это не подтверждает полное соответствие СТО; проверьте итоговую верстку вручную.")
         elif not self.errors and not self.warnings:
-            lines.append("[OK] Основные требования СТО 7.5.04–2019 соблюдены (ручных замечаний нормоконтроля не обнаружено).")
+            lines.append("[OK] По реализованным проверкам ручных замечаний нет. Требуется проверка итоговой верстки.")
             if self.auto_fixed:
                 lines.append(f"\nАвтоматически исправлено скриптом ({len(self.auto_fixed)}):")
                 for fix in self.auto_fixed:
@@ -125,11 +128,13 @@ class NormocontrolReport:
             enable_ansi_support()
             print("\n" + colorize_report_text(self.generate_report_text()) + "\n")
         except Exception:
+            debug_exception()
             try:
                 from sto.colors import colorize_report_text, enable_ansi_support
                 enable_ansi_support()
                 print("\n" + colorize_report_text(self.generate_report_text()) + "\n")
             except Exception:
+                debug_exception()
                 print("\n" + self.generate_report_text() + "\n")
 
     def save_to_file(self, filepath: str):
@@ -155,6 +160,7 @@ def check_number_in_tokens(num: str, text_seg: str) -> bool:
                 if num.isdigit() and s <= int(num) <= e:
                     return True
             except ValueError:
+                debug_exception()
                 pass
         # Одиночный токен
         tok = part.split()[0].rstrip('.,;()[]') if part.split() else ''
@@ -256,6 +262,7 @@ def extract_citation_sources(text: str) -> set:
                         if 1 <= s <= e and e - s <= 200:
                             sources.update(range(s, e + 1))
                     except ValueError:
+                        debug_exception()
                         pass
                 else:
                     m_single = re.match(r'^(\d+)$', part)
@@ -265,6 +272,7 @@ def extract_citation_sources(text: str) -> set:
                             if val >= 1:
                                 sources.add(val)
                         except ValueError:
+                            debug_exception()
                             pass
     return sources
 
@@ -346,31 +354,30 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     """
     report = NormocontrolReport(work_type=work_type)
 
-    # Проверка исходной геометрии документа (п. 7.1.1, 7.1.4, 7.2.2 СТО)
-    if doc.sections:
-        sec = doc.sections[0]
-        diff_left = abs(sec.left_margin.mm - 25.0)
-        diff_right = abs(sec.right_margin.mm - 15.0)
-        diff_top = abs(sec.top_margin.mm - 20.0)
-        diff_bottom = abs(sec.bottom_margin.mm - 20.0)
-        if diff_left > 1.0 or diff_right > 1.0 or diff_top > 1.0 or diff_bottom > 1.0:
+    # Проверяем все секции, включая исходные перезапуски нумерации.
+    for i, sec in enumerate(doc.sections):
+        margins = [sec.left_margin, sec.right_margin, sec.top_margin, sec.bottom_margin]
+        if any(value is None or abs(value.mm - expected) > 1.0
+               for value, expected in zip(margins, (25, 15, 20, 20))):
             report.add_auto_fixed(
-                f"Исходные поля документа ({sec.left_margin.mm:.1f} / {sec.right_margin.mm:.1f} / "
-                f"{sec.top_margin.mm:.1f} / {sec.bottom_margin.mm:.1f} мм) не соответствовали СТО п. 7.1.4 "
-                f"(требуется: левое 25 мм, правое 15 мм, верхнее и нижнее 20 мм). Исправлено скриптом"
-            )
-
-        if abs(sec.page_width.mm - 210.0) > 2.0 or abs(sec.page_height.mm - 297.0) > 2.0:
+                f"Секция {i + 1}: исходные поля документа не соответствовали СТО п. 7.1.4 "
+                "(25 / 15 / 20 / 20 мм). Исправлено скриптом")
+        # СТО допускает А3, альбомную ориентацию и большие форматы приложений.
+        dims = sorted([sec.page_width.mm, sec.page_height.mm])
+        if not any(all(abs(v - e) < 2 for v, e in zip(dims, size))
+                   for size in ((210, 297), (297, 420), (420, 594), (594, 841))):
             report.add_auto_fixed(
-                f"Исходный формат страницы ({sec.page_width.mm:.1f} x {sec.page_height.mm:.1f} мм) "
-                f"отличался от формата А4 (210 x 297 мм) по СТО п. 7.1.1. Исправлено скриптом"
-            )
-
-        if not sec.different_first_page_header_footer:
+                f"Секция {i + 1}: исходный формат страницы {dims[0]:.1f} x {dims[1]:.1f} мм "
+                "нормализован по СТО п. 7.1.1")
+        if i == 0 and not sec.different_first_page_header_footer:
             report.add_auto_fixed(
                 "На титульном листе не было настроено скрытие номера страницы "
-                "(СТО п. 7.2.2 требует скрывать номер на 1-й странице). Исправлено скриптом"
-            )
+                "(СТО п. 7.2.2). Исправлено скриптом")
+        for num in sec._sectPr.findall(qn('w:pgNumType')):
+            if num.get(qn('w:start')) is not None or num.get(qn('w:fmt'), 'decimal') != 'decimal':
+                report.add_auto_fixed(
+                    f"Секция {i + 1}: устранен перезапуск/неарабский формат нумерации страниц "
+                    "для сквозной арабской нумерации (СТО п. 7.2.1)")
 
     table_numbers = []
     figure_numbers = []
@@ -628,6 +635,14 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                             )
 
         elif p_type.value in ("FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
+            title = meta.get('title') or ''
+            expected = f"Рисунок {meta.get('number', '1')} – {normalize_figure_title(title)}"
+            if not title.strip():
+                report.add_warning(f'Строка {idx}: у рисунка отсутствует обязательное наименование (СТО п. 7.7.3)')
+            elif figure_caption_text(p, drop_extra_sequences=False) != expected:
+                report.add_auto_fixed(
+                    f'Строка {idx}: подпись рисунка приведена к формату «{expected}» '
+                    '(СТО п. 7.7.3: «Рисунок N – Название», с заглавной буквы, без точки в конце)')
             report.stats['figures_count'] += 1
             if 'number' in meta:
                 num_val = meta['number']
@@ -1083,13 +1098,6 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         report.add_warning(
             f"В документе крайне мало печатного текста ({total_words} слов), но обнаружено {drawings_count} графических элементов. "
             "Внимание: если страницы вставлены как изображения (сканы), документ не пройдет нормоконтроль!"
-        )
-
-    # 7. Примечание об оформлении ЕСКД для инженерных работ (КП, ВКР специалитета)
-    if work_type in ('kp', 'specialist'):
-        report.add_warning(
-            "Для конструкторских и технологических курсовых/дипломных проектов (КП, ВКР специалитета) "
-            "технического профиля СТО допускает использование основной надписи и рамок по ГОСТ 2.104 (ЕСКД)"
         )
 
     # 8. Проверка соответствия ручного оглавления реальным заголовкам (СТО п. 6.4.1)

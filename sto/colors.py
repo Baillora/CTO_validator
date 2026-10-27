@@ -6,6 +6,7 @@
 import sys
 import re
 import ctypes
+import traceback
 
 # ANSI Escape Sequences
 CLR_RESET = "\033[0m"
@@ -17,6 +18,20 @@ CLR_BOLD = "\033[1m"
 CLR_DIM = "\033[2m"
 
 _ANSI_INITIALIZED = False
+
+
+def debug(msg: str):
+    """Диагностика включается одним флагом для CLI и всех модулей."""
+    from . import config as cfg
+    if cfg.DEBUG_MODE:
+        print(f'{CLR_DIM}[DEBUG] {msg}{CLR_RESET}')
+
+
+def debug_exception():
+    """Вызывается внутри except; без debug не вычисляет стектрейс."""
+    from . import config as cfg
+    if cfg.DEBUG_MODE:
+        debug(traceback.format_exc())
 
 
 def enable_ansi_support() -> bool:
@@ -33,6 +48,7 @@ def enable_ansi_support() -> bool:
         try:
             sys.stdout.reconfigure(encoding='utf-8', errors='replace')
         except Exception:
+            debug_exception()
             pass
 
     if sys.platform != 'win32':
@@ -55,6 +71,7 @@ def enable_ansi_support() -> bool:
             _ANSI_INITIALIZED = True
             return True
     except Exception:
+        debug_exception()
         pass
     return False
 

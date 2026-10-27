@@ -82,3 +82,15 @@ jobs:
         shell: pwsh
         run: |
           python tests/test_new_features.py
+
+      - name: Регрессии аудита СТО (формулы, нумерация, рамки ЕСКД)
+        shell: pwsh
+        run: python -m unittest tests.test_sto_audit -v
+
+      - name: Отладка и проверка обновлений (без сетевых запросов)
+        shell: pwsh
+        run: python -m unittest tests.test_debug_updater -v
+
+      - name: Подписи рисунков (поля Word, регистр, повторная обработка)
+        shell: pwsh
+        run: python -m unittest tests.test_figure_captions -v

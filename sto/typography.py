@@ -8,6 +8,7 @@
 6. Выделяет одиночные латинские переменные курсивом (п. 7.1.5) с авто-детекцией аббревиатур
 7. Защищает гиперссылки, сноски, поля Word и подстрочные/надстрочные индексы (x_1, m^2)
 """
+from sto.colors import debug_exception
 import re
 import copy
 from docx.oxml import OxmlElement
@@ -17,6 +18,7 @@ try:
     from .xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath, sort_rpr_elements
     from . import config as cfg
 except ImportError:
+    debug_exception()
     from sto.xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath, sort_rpr_elements
     from sto import config as cfg
 

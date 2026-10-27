@@ -2,10 +2,13 @@
 Конфигурация параметров стандарта организации СТО 7.5.04–2019
 (СибГУ им. М.Ф. Решетнева)
 """
+from sto.colors import debug_exception
 import re
 
 import os
 import sys
+
+DEBUG_MODE = False
 
 def _load_version() -> str:
     """Загружает текущую версию программы из файла .version."""
@@ -22,8 +25,9 @@ def _load_version() -> str:
                     if v:
                         return v
             except Exception:
+                debug_exception()
                 pass
-    return '1.3.3.2'
+    return '1.3.3.3'
 
 # Версия программы (подтягивается из .version)
 VERSION = _load_version()
@@ -60,7 +64,7 @@ SPACING_HEADING_1_BEFORE = 2 * LINE_SPACING_PT  # 32.0 pt (два пробела
 SPACING_HEADING_1_AFTER = 1 * LINE_SPACING_PT   # 16.0 pt (один пробел после заголовка раздела)
 SPACING_HEADING_2_BEFORE = 1 * LINE_SPACING_PT  # 16.0 pt (один пробел перед подразделом)
 SPACING_HEADING_2_AFTER = 1 * LINE_SPACING_PT   # 16.0 pt (один пробел после подраздела)
-SPACING_HEADING_3_BEFORE = 1 * LINE_SPACING_PT  # 16.0 pt (один пробел перед озаглавленным пунктом 3-го уровня)
+SPACING_HEADING_3_BEFORE = 0.0  # п. 7.4.7: расстояние как в основном тексте, без пустой строки
 SPACING_HEADING_3_AFTER = 0.0                   # 0.0 pt после заголовка пункта по п. 7.4.7 СТО (расстояние как в тексте)
 SPACING_FORMULA_BEFORE = 1 * LINE_SPACING_PT    # 16.0 pt (одна свободная строка сверху формулы)
 SPACING_FORMULA_AFTER = 1 * LINE_SPACING_PT     # 16.0 pt (одна свободная строка снизу формулы)
@@ -90,7 +94,7 @@ REQUIRED_STRUCTURE_BY_WORK_TYPE = {
         'recommended': ['ПЕРЕЧЕНЬ СОКРАЩЕНИЙ', 'ПРИЛОЖЕНИЯ']
     },
     'specialist': {
-        'name': 'Дипломный проект / работа (ВКР специалитета)',
+        'name': 'Дипломная работа (ВКР специалитета)',
         'required': ['АННОТАЦИЯ', 'СОДЕРЖАНИЕ', 'ВВЕДЕНИЕ', 'ОСНОВНАЯ ЧАСТЬ', 'ЗАКЛЮЧЕНИЕ', 'СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ'],
         'recommended': ['ПЕРЕЧЕНЬ СОКРАЩЕНИЙ', 'ПРИЛОЖЕНИЯ']
     },
@@ -159,6 +163,10 @@ REQUIRED_STRUCTURE_BY_WORK_TYPE = {
         'required': ['ОСНОВНАЯ ЧАСТЬ'],
         'recommended': []
     }
+}
+# Дипломный проект отличается от дипломной работы оформлением ЕСКД.
+REQUIRED_STRUCTURE_BY_WORK_TYPE['dp'] = {
+    **REQUIRED_STRUCTURE_BY_WORK_TYPE['specialist'], 'name': 'Дипломный проект (ЕСКД)'
 }
 WORK_TYPES = REQUIRED_STRUCTURE_BY_WORK_TYPE
 

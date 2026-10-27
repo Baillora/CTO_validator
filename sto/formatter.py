@@ -10,6 +10,8 @@
 7. Оформление всех строк пояснений к формуле со слова 'где' без отступа и без двоеточия (п. 7.5.5)
 8. Выделение латиницы курсивом (п. 7.1.5) с авто-детекцией аббревиатур, защитой индексов и гиперссылок
 """
+from sto.colors import debug, debug_exception
+from sto.captions import figure_caption_text, write_figure_caption
 import os
 import sys
 import re
@@ -56,6 +58,7 @@ try:
     from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text
     from .validator import validate_document
 except ImportError:
+    debug_exception()
     from sto import config as cfg
     from sto.xml_helpers import (
         is_list_paragraph,
@@ -115,6 +118,7 @@ def get_or_create_style(doc: Document, style_name: str, style_type=WD_STYLE_TYPE
         try:
             return styles[alias]
         except KeyError:
+            debug_exception()
             pass
 
     # 2. Нечувствительный к регистру поиск по всем стилям документа
@@ -130,9 +134,11 @@ def get_or_create_style(doc: Document, style_name: str, style_type=WD_STYLE_TYPE
         new_style = styles.add_style(style_name, style_type)
         return new_style
     except Exception:
+        debug_exception()
         try:
             return styles[style_name]
         except Exception:
+            debug_exception()
             return styles['Normal']
 
 
@@ -256,8 +262,9 @@ def configure_document_styles(doc: Document):
             pf_toc.space_after = Pt(0)
             pf_toc.left_indent = Mm(left_ind_mm)
             pf_toc.first_line_indent = Mm(0)
-            pf_toc.tab_stops.add_tab_stop(Mm(170.0), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+            pf_toc.tab_stops.add_tab_stop(Mm(getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM)), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
         except Exception:
+            debug_exception()
             pass
 
     # 7. Стиль сносок Footnote Text (п. 7.8.3 СТО: 10 pt, одинарный интервал)
@@ -274,6 +281,7 @@ def configure_document_styles(doc: Document):
         pf_fn.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
         pf_fn.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     except Exception:
+        debug_exception()
         pass
 
 
@@ -285,9 +293,14 @@ def setup_page_geometry_and_footers(doc: Document):
     """
     for s_idx, section in enumerate(doc.sections):
         is_landscape = (section.orientation == WD_ORIENT.LANDSCAPE) or (section.page_width > section.page_height)
+        dims = sorted((section.page_width.mm, section.page_height.mm))
+        is_large_standard = any(all(abs(value - expected) < 2 for value, expected in zip(dims, size))
+                                for size in ((297, 420), (420, 594), (594, 841)))
         is_a3 = (section.page_width.mm > 350.0 or section.page_height.mm > 350.0)
 
-        if is_a3:
+        if is_large_standard:
+            pass  # А3 (п. 7.1.1), А2/А1 для приложений (п. 7.10.4).
+        elif is_a3:
             if is_landscape:
                 section.page_width = Mm(420.0)
                 section.page_height = Mm(297.0)
@@ -311,6 +324,11 @@ def setup_page_geometry_and_footers(doc: Document):
         is_first_section = (s_idx == 0)
         section.different_first_page_header_footer = is_first_section
         section.footer_distance = Mm(12.0)
+
+        # PAGE сам по себе не отменяет перезапуск нумерации в секции.
+        for numbering in section._sectPr.findall(qn('w:pgNumType')):
+            numbering.attrib.pop(qn('w:start'), None)
+            numbering.set(qn('w:fmt'), 'decimal')
 
         # Обычный колонтитул - строго 12 pt Liberation Serif
         add_page_number_to_footer(section.footer, cfg.PRIMARY_FONT, cfg.FONT_SIZE_FOOTER)
@@ -441,6 +459,8 @@ def merge_split_tables(doc: Document):
                     body_elm.remove(tbl2_elm)
 
                 merged_any = True
+                debug(f'Сшиты таблицы: столбцы {cols1}/{cols2}, '
+                      f'метка продолжения={has_continuation_label}, пропущено строк шапки={header_rows_to_skip}')
                 break
             else:
                 i += 1
@@ -456,6 +476,7 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
     try:
         from .classifier import structural_title
     except ImportError:
+        debug_exception()
         from sto.classifier import structural_title
 
     for p in doc.paragraphs:
@@ -550,6 +571,7 @@ def split_paragraphs_on_code_soft_breaks(doc: Document, work_type: str = None):
     try:
         from .classifier import structural_title
     except ImportError:
+        debug_exception()
         from sto.classifier import structural_title
 
     for p in doc.paragraphs:
@@ -587,6 +609,7 @@ def split_paragraphs_on_code_soft_breaks(doc: Document, work_type: str = None):
                 for offset, new_p in enumerate(split_ps):
                     parent.insert(p_idx + offset, new_p)
         except Exception:
+            debug_exception()
             pass
 
 
@@ -605,6 +628,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
     try:
         from .classifier import structural_title, RE_APPENDIX, LATIN_TO_CYRILLIC_LOOKALIKES
     except ImportError:
+        debug_exception()
         from sto.classifier import structural_title, RE_APPENDIX, LATIN_TO_CYRILLIC_LOOKALIKES
 
     for p in doc.paragraphs:
@@ -632,7 +656,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
     for elem in list(body_elm):
         if elem.tag.endswith('}p'):
             p_obj = Paragraph(elem, doc)
-            txt = p_obj.text.strip()
+            txt = figure_caption_text(p_obj)
             if not txt and not has_drawing(p_obj):
                 continue
 
@@ -647,6 +671,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                                 appendix_table_counters.get(parts[0], 0), int(parts[1])
                             )
                         except ValueError:
+                            debug_exception()
                             pass
                     elif parts[0].isdigit() and parts[1].isdigit():
                         last_body_table_num = max(last_body_table_num, int(parts[0]))
@@ -664,6 +689,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                                 appendix_fig_counters.get(parts[0], 0), int(parts[1])
                             )
                         except ValueError:
+                            debug_exception()
                             pass
                     elif parts[0].isdigit() and parts[1].isdigit():
                         last_body_fig_num = max(last_body_fig_num, int(parts[0]))
@@ -677,7 +703,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
     for elem in list(body_elm):
         if elem.tag.endswith('}p'):
             p_obj = Paragraph(elem, doc)
-            txt = p_obj.text.strip()
+            txt = figure_caption_text(p_obj)
 
             m_app = RE_APPENDIX.match(txt)
             if m_app:
@@ -694,8 +720,8 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                         while next_sib is not None:
                             if next_sib.tag.endswith('}p'):
                                 next_p = Paragraph(next_sib, doc)
-                                if next_p.text.strip():
-                                    if cfg.RE_FIGURE_CAPTION.match(next_p.text.strip()):
+                                if figure_caption_text(next_p):
+                                    if cfg.RE_FIGURE_CAPTION.match(figure_caption_text(next_p)):
                                         has_caption = True
                                     break
                             next_sib = next_sib.getnext()
@@ -768,6 +794,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                     elem.addprevious(new_tbl_p._p)
                     uncaptioned_tables.append(tbl_num_str)
 
+    debug(f'Автоподписи N+1: таблицы={uncaptioned_tables}, рисунки={uncaptioned_figures}')
     return uncaptioned_tables, uncaptioned_figures
 
 
@@ -789,6 +816,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
     try:
         from .classifier import structural_title
     except ImportError:
+        debug_exception()
         from sto.classifier import structural_title
 
     for p in doc.paragraphs:
@@ -819,12 +847,15 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
 
             # 1. Проверяем, не является ли таблица пустой / разделителем
             all_cells_text = "".join(cell.text.strip() for row in table.rows for cell in row.cells)
-            if not all_cells_text:
+            has_objects = bool(table._element.xpath(
+                './/m:oMath | .//w:drawing | .//w:pict | .//w:object | '
+                './/w:fldSimple | .//w:fldChar | .//w:sdt | .//w:tbl'))
+            if not all_cells_text and not has_objects:
                 tables_to_remove.append(table)
                 continue
 
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
-            set_table_width(table, cfg.CONTENT_WIDTH_MM)
+            set_table_width(table, getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM))
             header_rows_count = detect_header_row_count(table)
             set_table_borders_and_styling(table, header_rows_count=header_rows_count)
 
@@ -848,9 +879,12 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                         if is_header:
                             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                             # Очистка точки в конце заголовков/подзаголовков граф (п. 7.6.8 СТО)
-                            c_text = p.text.strip().rstrip('.')
+                            # Меняем только текстовые узлы: p.text стирает формулы,
+                            # рисунки, поля и гиперссылки вместе с форматированием.
+                            text_nodes = p._p.xpath('.//w:t[not(ancestor::w:instrText)]')
+                            c_text = ''.join(node.text or '' for node in text_nodes).strip().rstrip('.')
                             if row_idx == 0 and c_text:
-                                p.text = c_text[0].upper() + c_text[1:]
+                                c_text = c_text[0].upper() + c_text[1:]
                             elif c_text:
                                 # Подзаголовки граф (п. 7.6.8 СТО):
                                 # Пишутся со строчной буквы, если составляют одно предложение с заголовком
@@ -860,9 +894,16 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                                     c_text, re.IGNORECASE
                                 ))
                                 if is_continuation:
-                                    p.text = c_text[0].lower() + c_text[1:]
+                                    c_text = c_text[0].lower() + c_text[1:]
                                 else:
-                                    p.text = c_text[0].upper() + c_text[1:]
+                                    c_text = c_text[0].upper() + c_text[1:]
+                            # Сохраняем расположение объектов и границы runs.
+                            offset = 0
+                            for node in text_nodes:
+                                count = len(node.text or '')
+                                node.text = c_text[offset:offset + count]
+                                node.set(qn('xml:space'), 'preserve')
+                                offset += count
 
                         cell_bold = True if (is_header and keep_table_header_bold) else False
                         for run in p.runs:
@@ -876,6 +917,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                         # Курсив для латинских обозначений внутри ячеек таблиц (п. 7.6.11 СТО)
                         apply_latin_italics(p)
         except Exception as t_err:
+            debug_exception()
             print(f"[!] Предупреждение при форматировании таблицы: {t_err}")
 
     for t in tables_to_remove:
@@ -884,6 +926,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
             if t_elm.getparent() is not None:
                 t_elm.getparent().remove(t_elm)
         except Exception:
+            debug_exception()
             pass
 
 
@@ -903,6 +946,7 @@ def create_empty_spacer(p, position: str = 'after', doc: Document = None):
         try:
             spacer.style = get_or_create_style(doc, 'Normal')
         except Exception:
+            debug_exception()
             pass
 
     spacer.paragraph_format.space_before = Pt(0)
@@ -1106,6 +1150,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 try:
                     spacer.style = get_or_create_style(doc, 'Normal')
                 except Exception:
+                    debug_exception()
                     pass
                 spacer.paragraph_format.space_before = Pt(0)
                 spacer.paragraph_format.space_after = Pt(0)
@@ -1142,6 +1187,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     try:
                         p.style = get_or_create_style(doc, 'Normal')
                     except Exception:
+                        debug_exception()
                         pass
                     p.text = ""
                     for r in p.runs:
@@ -1203,31 +1249,22 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # Рисунок с подписью в одном абзаце (Shift+Enter)
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
-                clamp_drawing_width(p, cfg.CONTENT_WIDTH_MM)
+                clamp_drawing_width(p, getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM))
+
+                write_figure_caption(p, meta.get('number', '1'), meta.get('title', ''))
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.line_spacing = 1.0
-                for run in p.runs:
-                    if not safe_xpath(run, './/w:drawing | .//w:pict') and run.text:
-                        m_c = re.search(r'^(?:Рисунок|Рис\.)\s*([\d\.]+|[А-ЯA-Z]\.\d+)\s*[-—–\.:]?\s*(.*)$', run.text.strip(), flags=re.IGNORECASE)
-                        if m_c:
-                            c_num = m_c.group(1)
-                            c_title = m_c.group(2).strip().rstrip('.')
-                            c_title = re.sub(r'^(?:(?:Рисунок|Рис\.)\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', c_title, flags=re.IGNORECASE).strip()
-                            c_title = clean_run_text(c_title)
-                            run.text = clean_run_text(f"Рисунок {c_num} – {c_title}")
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False)
-
                 if idx in insert_empty_after:
                     create_empty_spacer(p, 'after', doc)
                 continue
 
             # Рисунки (абзацы только с изображением)
             if has_drawing(p):
-                clamp_drawing_width(p, cfg.CONTENT_WIDTH_MM)
+                clamp_drawing_width(p, getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM))
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -1255,6 +1292,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         parent_r.insert(parent_r.index(tab_elm), t_space)
                         parent_r.remove(tab_elm)
                     except Exception:
+                        debug_exception()
                         pass
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
@@ -1365,7 +1403,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True)
                 continue
 
-            # ЗАГОЛОВОК 3 УРОВНЯ (1.1.1 Наименование или А.1.1, п. 6.1: обычное начертание, НЕ ЖИРНЫЙ)
+            # ЗАГОЛОВОК 3 УРОВНЯ (1.1.1 Наименование или А.1.1)
             if p_type == ParagraphType.HEADING_3:
                 clean_text = clean_run_text(meta.get('clean_title', p.text.strip()))
                 set_paragraph_text_preserve_bookmarks(p, clean_text)
@@ -1561,14 +1599,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ПОДПИСЬ РИСУНКА (п. 7.7.3: по центру, 12 пт, без точки, не жирный, 0/0 pt)
             if p_type == ParagraphType.FIGURE_CAPTION:
                 number = meta.get('number', '1')
-                title = (meta.get('title') or '').strip().rstrip('.')
-                # Очистка title от дублирования префиксов (Рисунок 1 – Рисунок 1 – Название)
-                title = re.sub(r'^(?:(?:Рисунок|Рис\.)\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)?\s*[-—–\.:]?\s*)+', '', title, flags=re.IGNORECASE).strip()
-                # СТО п. 7.7.3: наименование рисунка без кавычек
-                title = re.sub(r'^[«"“„](.*?)[»"”]$', r'\1', title).strip()
-                title = clean_run_text(title)
-                caption_text = clean_run_text(f"Рисунок {number} – {title}") if title else f"Рисунок {number} – "
-                set_paragraph_text_preserve_bookmarks(p, caption_text)
+                write_figure_caption(p, number, meta.get('title') or '')
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
@@ -1620,7 +1651,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.space_before = Pt(cfg.SPACING_FORMULA_BEFORE)
                 p.paragraph_format.space_after = Pt(cfg.SPACING_FORMULA_AFTER)
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                add_right_tab_stop(p, cfg.CONTENT_WIDTH_MM)
+                add_right_tab_stop(p, getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM))
 
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
@@ -1756,6 +1787,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     try:
                         tab_elm.getparent().remove(tab_elm)
                     except Exception:
+                        debug_exception()
                         pass
 
                 marker = m_alpha_list.group(1) if m_alpha_list else m_num_list.group(1)
@@ -1796,6 +1828,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     try:
                         tab_elm.getparent().remove(tab_elm)
                     except Exception:
+                        debug_exception()
                         pass
             else:
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
@@ -1808,6 +1841,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             apply_latin_italics(p)
 
         except Exception as err:
+            debug_exception()
             print(f"[!] Предупреждение: абзац {idx} пропущен из-за ошибки: {err}")
 
 
@@ -1815,6 +1849,8 @@ def replace_title_page(doc: Document, template_type: str):
     """
     Заменяет титульный лист в doc на эталонный из папки templates/ по типу работы.
     """
+    if template_type == 'dp':
+        template_type = 'specialist'  # Общий титульный бланк ВКР специалитета.
     base_dir = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     template_path = os.path.join(base_dir, "templates", f"{template_type}_title.docx")
     if not os.path.exists(template_path):
@@ -1830,6 +1866,7 @@ def replace_title_page(doc: Document, template_type: str):
                 t_doc = build_title_page_doc(template_type, TITLE_DEFINITIONS[template_type])
                 t_doc.save(template_path)
         except Exception:
+            debug_exception()
             pass
 
     if not os.path.exists(template_path):
@@ -1847,6 +1884,7 @@ def replace_title_page(doc: Document, template_type: str):
     try:
         from .classifier import structural_title
     except ImportError:
+        debug_exception()
         from sto.classifier import structural_title
 
     year_idx = -1
@@ -2029,6 +2067,7 @@ def update_document_via_word_com(docx_path: str) -> bool:
                 p_krsk.Range.ParagraphFormat.FirstLineIndent = 0
                 p_krsk.Range.ParagraphFormat.SpaceAfter = 0
         except Exception:
+            debug_exception()
             pass
 
         # 2. Многостраничные таблицы (СТО п. 7.6.4, 7.6.10)
@@ -2067,6 +2106,7 @@ def update_document_via_word_com(docx_path: str) -> bool:
                             cols_count = tbl.Columns.Count
                             has_uniform_cols = True
                         except Exception:
+                            debug_exception()
                             has_uniform_cols = False
 
                         if has_uniform_cols:
@@ -2106,6 +2146,7 @@ def update_document_via_word_com(docx_path: str) -> bool:
                                     new_header.Borders(-3).LineStyle = 7  # wdLineStyleDouble
                                     new_header.Borders(-3).LineWidth = 6  # 0.75 pt
                                 except Exception:
+                                    debug_exception()
                                     pass
 
                                 # Принудительно сбрасываем курсив и полужирное начертание в шапке
@@ -2113,6 +2154,7 @@ def update_document_via_word_com(docx_path: str) -> bool:
                                     new_header.Range.Font.Italic = False
                                     new_header.Range.Font.Bold = False
                                 except Exception:
+                                    debug_exception()
                                     pass
 
                                 # Вставляем строку «Продолжение/Окончание таблицы N» в абзац между частями таблицы
@@ -2130,8 +2172,10 @@ def update_document_via_word_com(docx_path: str) -> bool:
                                 p_cont.Range.ParagraphFormat.SpaceAfter = 0
                                 p_cont.Range.ParagraphFormat.KeepWithNext = -1
                             except Exception:
+                                debug_exception()
                                 pass
             except Exception:
+                debug_exception()
                 pass
             t_idx += 1
 
@@ -2152,8 +2196,10 @@ def update_document_via_word_com(docx_path: str) -> bool:
                             next_sec.Headers(1).PageNumbers.RestartNumberingAtSection = True
                             next_sec.Headers(1).PageNumbers.StartingNumber = p_num
                         except Exception:
+                            debug_exception()
                             pass
         except Exception:
+            debug_exception()
             pass
 
         doc_com.Save()
@@ -2162,10 +2208,12 @@ def update_document_via_word_com(docx_path: str) -> bool:
         pythoncom.CoUninitialize()
         return True
     except Exception:
+        debug_exception()
         try:
             word.Quit()
             pythoncom.CoUninitialize()
         except Exception:
+            debug_exception()
             pass
         return False
 
@@ -2177,7 +2225,8 @@ def process_docx_document(
     update_word: bool = True,
     shrink_tables: bool = False,
     keep_table_header_bold: bool = False,
-    replace_title: str = None
+    replace_title: str = None,
+    project_info: dict = None
 ) -> object:
     """
     Основная точка входа: выполняет валидацию ДО мутаций и форматирует документ.
@@ -2186,8 +2235,18 @@ def process_docx_document(
     - shrink_tables: сжатие шрифта таблиц до 10 пт
     - keep_table_header_bold: сохранение полужирного начертания шапки таблицы
     - replace_title: замена титульного листа на эталонный шаблон
+    - project_info: реквизиты основных надписей ЕСКД для kp/dp (dict строк)
     """
     doc = Document(input_path)
+    debug(f'Обработка DOCX: {input_path} -> {output_path}; тип={work_type}, Word COM={update_word}')
+
+    # Классификатор разворачивает автонумерацию; проверяем отдельную копию,
+    # чтобы отчет отражал оригинал до замены титула, стилей, полей и таблиц.
+    original = copy.deepcopy(doc)
+    report = validate_document(original, analyze_document_zones(original, work_type=work_type), work_type=work_type)
+    from .project_layout import PROJECT_TYPES, INFO_FIELDS, apply_project_layout
+    if work_type in PROJECT_TYPES:
+        doc._content_width_mm = 175.0
 
     # 1. Замена титульного листа на эталонный (при запросе)
     if replace_title:
@@ -2209,6 +2268,10 @@ def process_docx_document(
     uncaptioned_tables, uncaptioned_figures = ensure_captions_for_tables_and_figures(doc, work_type=work_type)
     doc._uncaptioned_tables = uncaptioned_tables
     doc._uncaptioned_figures = uncaptioned_figures
+    for kind, numbers in (('Таблица', uncaptioned_tables), ('Рисунок', uncaptioned_figures)):
+        for number in numbers:
+            report.add_warning(f'{kind} {number}: автоматически добавлена подпись без наименования; заполните ее по содержанию объекта')
+            report.add_auto_fixed(f'Автоматически вставлена подпись «{kind} {number}»')
 
     # 2f. Распознавание заголовков 1, 1.1, 1.1.1, созданных через автонумерацию Word (<w:numPr>)
     expand_word_auto_numbered_headings(doc)
@@ -2219,8 +2282,7 @@ def process_docx_document(
     # 4. Анализ структуры и зон документа
     classified_items = analyze_document_zones(doc, work_type=work_type)
 
-    # 5. Валидация ИСХОДНОГО состояния документа (до того, как formatter перезаписал p.text!)
-    report = validate_document(doc, classified_items, work_type=work_type)
+    # Исходное состояние уже проверено до любых преобразований.
 
     # 6. Форматирование таблиц (полная сетка + двойная линия под шапкой)
     format_tables(doc, shrink_tables=shrink_tables, keep_table_header_bold=keep_table_header_bold, work_type=work_type)
@@ -2232,11 +2294,19 @@ def process_docx_document(
     normalize_numbering_bullet_markers(doc)
     format_footnotes_xml(doc)
 
+    if work_type in PROJECT_TYPES:
+        apply_project_layout(doc, analyze_document_zones(doc, work_type=work_type), project_info)
+        missing = [key for key in INFO_FIELDS if not (project_info or {}).get(key)]
+        if missing:
+            report.add_warning('Основная надпись ЕСКД: заполните реквизиты через --project-info: ' + ', '.join(missing))
+        report.add_warning('КП/ДП: созданы формы 1/3 ЕСКД. Проверьте подписи, реквизиты и итоговую верстку в Word. В первой секции текста зарезервировано нижнее поле 60 мм под форму 1; на последующих страницах этой секции остается дополнительное свободное место.')
+
     # 9. Сохранение результата
     out_dir = os.path.dirname(os.path.abspath(output_path))
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
     doc.save(output_path)
+    debug(f'DOCX сохранен: {output_path}')
 
     # 9. Автоматическое обновление оглавления и полей через MS Word COM (на Windows)
     if update_word:

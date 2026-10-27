@@ -11,6 +11,7 @@
 9. Очистка границ абзаца (w:pBdr) для исключения артефактных полос
 10. Авто-обновление полей Word при открытии (<w:updateFields w:val="true"/>)
 """
+from sto.colors import debug, debug_exception
 import copy
 from typing import List, Any, Tuple
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -21,6 +22,7 @@ from docx.shared import Mm, Pt, RGBColor
 try:
     from . import config as cfg
 except ImportError:
+    debug_exception()
     from sto import config as cfg
 
 
@@ -37,10 +39,12 @@ def safe_xpath(element, query: str):
     try:
         return raw_el.xpath(query)
     except Exception:
+        debug_exception()
         try:
             from docx.oxml.ns import nsmap
             return raw_el.xpath(query, namespaces=nsmap)
         except Exception:
+            debug_exception()
             return []
 
 
@@ -240,6 +244,7 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
         # Финальная сортировка элементов rPr по схеме
         sort_rpr_elements(rPr)
     except Exception:
+        debug_exception()
         pass
 
 
@@ -259,6 +264,7 @@ def clear_paragraph_borders(paragraph):
             if pBdr is not None:
                 pPr.remove(pBdr)
     except Exception:
+        debug_exception()
         pass
 
 
@@ -276,6 +282,7 @@ def clear_style_borders(style):
             if pBdr is not None:
                 pPr.remove(pBdr)
     except Exception:
+        debug_exception()
         pass
 
 
@@ -300,6 +307,7 @@ def set_style_outline_level(style, level: int = None):
         outline.set(qn('w:val'), str(level))
         sort_ppr_elements(pPr)
     except Exception:
+        debug_exception()
         pass
 
 
@@ -315,6 +323,7 @@ def enable_update_fields_on_open(doc):
         if update_fields is not None:
             settings_elm.remove(update_fields)
     except Exception:
+        debug_exception()
         pass
 
 
@@ -465,6 +474,7 @@ def strip_leading_tabs_and_spaces(paragraph):
                     if ch.text:
                         return  # первый реальный текст найден - прекращаем обработку
     except Exception:
+        debug_exception()
         pass
 
 
@@ -545,6 +555,7 @@ def detect_header_row_count(table) -> int:
                     if int(val) > 1:
                         row0_has_gridspan = True
                 except (ValueError, TypeError):
+                    debug_exception()
                     row0_has_gridspan = True
 
         # в) Проверяем реальные XML элементы ячеек строки 1 (_tr.findall('w:tc'))
@@ -763,6 +774,7 @@ def normalize_numbering_bullet_markers(doc):
                 ind.set(qn('w:left'), '0')
                 ind.set(qn('w:firstLine'), '709')
     except Exception:
+        debug_exception()
         pass
 
 
@@ -830,6 +842,7 @@ def format_footnotes_xml(doc):
                     try:
                         fn_id = int(fn.get(qn('w:id'), '0'))
                     except (ValueError, TypeError):
+                        debug_exception()
                         continue
                     # Служебные разделители Word (id="-1" - separator, id="0" - continuationSeparator) не модифицируем
                     if fn_id < 1:
@@ -878,6 +891,7 @@ def format_footnotes_xml(doc):
                             szCs.set(qn('w:val'), '20')
                             sort_rpr_elements(rPr)
     except Exception:
+        debug_exception()
         pass
 
 
@@ -916,6 +930,7 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
                             a_ext.set('cx', str(new_cx))
                             a_ext.set('cy', str(new_cy))
     except Exception:
+        debug_exception()
         pass
 
 
@@ -976,10 +991,12 @@ def parse_numbering_definitions(doc):
                 try:
                     start_val = int(start_elm.get(qn('w:val'), '1')) if start_elm is not None else 1
                 except (ValueError, TypeError):
+                    debug_exception()
                     start_val = 1
                 try:
                     ilvl_int = int(ilvl)
                 except ValueError:
+                    debug_exception()
                     ilvl_int = 0
                 levels[ilvl_int] = {'fmt': fmt_val, 'lvlText': txt_val, 'start': start_val}
             abstract_nums[abs_id] = levels
@@ -992,6 +1009,7 @@ def parse_numbering_definitions(doc):
                 if abs_val in abstract_nums:
                     definitions[num_id] = abstract_nums[abs_val]
     except Exception:
+        debug_exception()
         pass
     return definitions
 
@@ -1045,6 +1063,7 @@ def get_heading_outline_level(p):
                 try:
                     return int(out.get(qn('w:val')))
                 except (ValueError, TypeError):
+                    debug_exception()
                     pass
     style = getattr(p, 'style', None)
     seen = 0
@@ -1057,6 +1076,7 @@ def get_heading_outline_level(p):
                 try:
                     return int(out.get(qn('w:val')))
                 except (ValueError, TypeError):
+                    debug_exception()
                     pass
         style = getattr(style, 'base_style', None)
         seen += 1
@@ -1112,6 +1132,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
         from .config import RE_HEADING_1, RE_HEADING_2, RE_HEADING_3, RE_HEADING_4
         from .classifier import structural_title, RE_APPENDIX, RE_APPENDIX_SEPARATOR
     except ImportError:
+        debug_exception()
         from sto.config import RE_HEADING_1, RE_HEADING_2, RE_HEADING_3, RE_HEADING_4
         from sto.classifier import structural_title, RE_APPENDIX, RE_APPENDIX_SEPARATOR
 
@@ -1251,5 +1272,6 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
 
         strip_paragraph_numpr(p)
         expanded_headings.append((p, formatted_num))
+        debug(f'Автонумерация заголовка: {text[:50]!r} -> {formatted_num} (уровень {level + 1})')
 
     return expanded_headings

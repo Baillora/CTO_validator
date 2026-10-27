@@ -40,6 +40,8 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from sto import __version__
+from sto import config as cfg
+from sto.updater import check_for_updates, start_update_check
 from sto.formatter import process_docx_document
 from sto.colors import (
     enable_ansi_support,
@@ -49,6 +51,8 @@ from sto.colors import (
     yellow,
     cyan,
     bold,
+    debug,
+    debug_exception,
 )
 from sto.bibliography import (
     interactive_bibliography_cli,
@@ -58,7 +62,33 @@ from sto.bibliography import (
     clean_spaces,
 )
 
-enable_ansi_support()
+_ANSI_AVAILABLE = enable_ansi_support()
+
+
+def print_debug_startup():
+    debug(f'СТО {__version__}; Python {sys.version}')
+    debug(f'Рабочий каталог: {os.getcwd()}')
+    debug(f'_MEIPASS: {getattr(sys, "_MEIPASS", "не используется")}')
+    debug(f'ANSI инициализирован: {_ANSI_AVAILABLE}')
+    if sys.platform != 'win32':
+        debug('Word.Application: COM недоступен на этой платформе')
+        return
+    try:
+        import pythoncom
+        pythoncom.CoInitialize()
+        try:
+            pythoncom.CLSIDFromProgID('Word.Application')
+            debug('Word.Application: COM-сервер зарегистрирован; запуск Word не проверялся')
+        finally:
+            pythoncom.CoUninitialize()
+    except Exception:
+        debug('Word.Application: COM-сервер не обнаружен')
+        debug_exception()
+
+
+def print_update_notice(info):
+    print(yellow(f'\n[!] Доступна новая версия программы: {info.latest_version} (текущая: v{__version__})'))
+    print(green(f'    Скачать обновление: {info.html_url}'))
 
 
 
@@ -86,7 +116,8 @@ def process_single_file(
     update_word: bool = True,
     shrink_tables: bool = False,
     keep_table_header_bold: bool = False,
-    replace_title: str = None
+    replace_title: str = None,
+    project_info: dict = None
 ) -> Dict[str, Any]:
     """
     Обрабатывает один документ DOCX с перехватом PermissionError и экспортом отчета.
@@ -111,7 +142,8 @@ def process_single_file(
             update_word=update_word,
             shrink_tables=shrink_tables,
             keep_table_header_bold=keep_table_header_bold,
-            replace_title=replace_title
+            replace_title=replace_title,
+            project_info=project_info
         )
         report.save_to_file(report_path)
         result['success'] = True
@@ -123,6 +155,7 @@ def process_single_file(
 
     except PermissionError:
         # Если файл открыт в MS Word
+        debug_exception()
         base, ext = os.path.splitext(output_path)
         alt_output = f"{base}_new{ext}"
         alt_report = f"{base}_new_report.txt"
@@ -134,7 +167,8 @@ def process_single_file(
                 update_word=update_word,
                 shrink_tables=shrink_tables,
                 keep_table_header_bold=keep_table_header_bold,
-                replace_title=replace_title
+                replace_title=replace_title,
+                project_info=project_info
             )
             report.save_to_file(alt_report)
             result['output_path'] = alt_output
@@ -146,8 +180,10 @@ def process_single_file(
             result['warnings'] = report.warnings
             result['report_obj'] = report
         except Exception as e2:
+            debug_exception()
             result['exception'] = f"Файл заблокирован в MS Word: {e2}"
     except Exception as e:
+        debug_exception()
         result['exception'] = str(e)
 
     return result
@@ -160,7 +196,8 @@ def process_batch(
     update_word: bool = True,
     shrink_tables: bool = False,
     keep_table_header_bold: bool = False,
-    replace_title: str = None
+    replace_title: str = None,
+    project_info: dict = None
 ):
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -205,7 +242,8 @@ def process_batch(
             update_word=update_word,
             shrink_tables=shrink_tables,
             keep_table_header_bold=keep_table_header_bold,
-            replace_title=replace_title
+            replace_title=replace_title,
+            project_info=project_info
         )
         batch_results.append(res)
 
@@ -277,13 +315,18 @@ def interactive_main_menu():
         try:
             sys.stdout.reconfigure(encoding='utf-8', errors='replace')
         except Exception:
+            debug_exception()
             pass
 
+    update_started = False
     while True:
         print("=" * 75)
         print(cyan(bold("   СТО 7.5.04–2019: АВТОМАТИЗАЦИЯ И НОРМОКОНТРОЛЬ ДОКУМЕНТОВ")))
         print(cyan(f"   Версия: {__version__} | СибГУ им. М.Ф. Решетнева"))
         print("=" * 75)
+        if not update_started:
+            start_update_check(print_update_notice)
+            update_started = True
         print("\nВыберите режим работы:")
         print(f"  {cyan(bold('[1]'))} Валидатор и автоформатирование документов DOCX")
         print(f"  {cyan(bold('[2]'))} Генератор списка литературы по СТО (ГОСТ Р 7.0.100–2018)")
@@ -292,6 +335,7 @@ def interactive_main_menu():
         try:
             choice = input("\nВаш выбор [1, 2, 0, по умолчанию 1]: ").strip()
         except (KeyboardInterrupt, EOFError):
+            debug_exception()
             print("\nВыход из программы.")
             return
 
@@ -314,6 +358,7 @@ def interactive_mode():
         try:
             sys.stdout.reconfigure(encoding='utf-8', errors='replace')
         except Exception:
+            debug_exception()
             pass
 
     print("=" * 75)
@@ -327,6 +372,7 @@ def interactive_mode():
         try:
             raw_input = input("1. Введите путь к .docx файлу или папке (или 'q' для выхода): ").strip()
         except (KeyboardInterrupt, EOFError):
+            debug_exception()
             print("\nВыход.")
             return
 
@@ -349,7 +395,7 @@ def interactive_mode():
     print("\n2. Выберите тип работы для проверки структуры по Таблице 5.1 СТО:")
     print(f"   {cyan(bold('[1]'))} ВКР бакалавра (bachelor)")
     print(f"   {cyan(bold('[2]'))} Магистерская диссертация (master)")
-    print(f"   {cyan(bold('[3]'))} Дипломный проект / специалитет (specialist)")
+    print(f"   {cyan(bold('[3]'))} Дипломная работа / специалитет (specialist)")
     print(f"   {cyan(bold('[4]'))} Курсовой проект (kp)")
     print(f"   {cyan(bold('[5]'))} Курсовая работа (kr)")
     print(f"   {cyan(bold('[6]'))} Дневник-отчет практики (report / practice)")
@@ -361,12 +407,14 @@ def interactive_mode():
     print(f"   {cyan(bold('[12]'))} Лабораторная / практическая работа (lab)")
     print(f"   {cyan(bold('[13]'))} ВКР СПО (дипломный проект / работа) (spo)")
     print(f"   {cyan(bold('[14]'))} Научный доклад об основных результатах НКР (nkr)")
+    print(f"   {cyan(bold('[15]'))} Дипломный проект с рамками ЕСКД (dp)")
     print(f"   {cyan(bold('[0]'))} Без валидации структуры по типам / общее оформление")
 
     type_mapping = {
         '1': 'bachelor',
         '2': 'master',
         '3': 'specialist',
+        '15': 'dp',
         '4': 'kp',
         '5': 'kr',
         '6': 'practice',
@@ -383,8 +431,9 @@ def interactive_mode():
     }
 
     try:
-        t_choice = input("   Ваш выбор [0-14, по умолчанию 0]: ").strip()
+        t_choice = input("   Ваш выбор [0-15, по умолчанию 0]: ").strip()
     except (KeyboardInterrupt, EOFError):
+        debug_exception()
         return
     work_type = type_mapping.get(t_choice, None)
 
@@ -396,6 +445,7 @@ def interactive_mode():
             if rt_choice in ('y', 'yes', 'да', 'д'):
                 replace_title = work_type
         except (KeyboardInterrupt, EOFError):
+            debug_exception()
             return
 
     # 4. Сжатие таблиц до 10 пт
@@ -404,12 +454,14 @@ def interactive_mode():
         st_choice = input("\n4. Сжимать шрифт широких таблиц до 10 пт? [y/N]: ").strip().lower()
         shrink_tables = st_choice in ('y', 'yes', 'да', 'д')
     except (KeyboardInterrupt, EOFError):
+        debug_exception()
         return
 
     # 5. Обновление полей через Word
     try:
         up_choice = input("\n5. Обновить поля и оглавление через MS Word в фоне? [Y/n, по умолчанию Y]: ").strip().lower()
     except (KeyboardInterrupt, EOFError):
+        debug_exception()
         return
     update_word = up_choice not in ('n', 'no', 'нет', 'н', 'false')
 
@@ -421,12 +473,14 @@ def interactive_mode():
         try:
             custom_out = input(f"\n6. Путь для сохранения результата [Enter для '{os.path.basename(default_out)}']: ").strip().strip('"').strip("'")
         except (KeyboardInterrupt, EOFError):
+            debug_exception()
             return
         output_path = os.path.abspath(custom_out) if custom_out else default_out
     else:
         try:
             custom_out = input(f"\n6. Папка для сохранения результатов [Enter для сохранения рядом с исходными]: ").strip().strip('"').strip("'")
         except (KeyboardInterrupt, EOFError):
+            debug_exception()
             return
         output_path = os.path.abspath(custom_out) if custom_out else None
 
@@ -463,6 +517,7 @@ def interactive_mode():
             else:
                 print(f"\n{red('[!] Ошибка при обработке:')} {res['exception']}")
     except Exception as e:
+        debug_exception()
         print(f"\n{red('[!] Произошла ошибка:')} {e}")
         import traceback
         traceback.print_exc()
@@ -471,6 +526,7 @@ def interactive_mode():
     try:
         input("Обработка завершена. Нажмите Enter для выхода...")
     except Exception:
+        debug_exception()
         pass
 
 
@@ -479,16 +535,14 @@ def main():
         try:
             sys.stdout.reconfigure(encoding='utf-8', errors='replace')
         except Exception:
+            debug_exception()
             pass
     if hasattr(sys.stderr, 'reconfigure'):
         try:
             sys.stderr.reconfigure(encoding='utf-8', errors='replace')
         except Exception:
+            debug_exception()
             pass
-
-    if len(sys.argv) == 1:
-        interactive_main_menu()
-        return
 
     VALID_TYPES = [
         'bachelor', 'master', 'specialist', 'spo', 'spo_project', 'spo_work', 'nkr', 'kp', 'kr',
@@ -516,13 +570,13 @@ def main():
     parser.add_argument("output_path", nargs="?", default=None, help="Путь для сохранения результата (или выходная папка при пакетном режиме)")
     parser.add_argument(
         "--type", "-t",
-        choices=VALID_TYPES,
+        choices=VALID_TYPES + ["dp"],
         default=None,
         help="Тип студенческой работы по Таблице 5.1 СТО"
     )
     parser.add_argument(
         "--replace-title",
-        choices=VALID_TYPES,
+        choices=VALID_TYPES + ["dp"],
         default=None,
         help="Заменить титульный лист на эталонный шаблон по СТО (Приложения Б–М)"
     )
@@ -574,7 +628,40 @@ def main():
         help="Способ сортировки литературы: sto (по группам СТО), alpha (алфавитный), as_is (по порядку)"
     )
 
+    parser.add_argument('--project-info', metavar='JSON',
+                        help='Реквизиты основной надписи ЕСКД для --type kp/dp: путь к JSON')
+    parser.add_argument('-d', '--debug', action='store_true', help='Подробная диагностика и стектрейсы')
+    parser.add_argument('--check-update', action='store_true', help='Проверить новую версию на GitHub')
     args = parser.parse_args()
+    cfg.DEBUG_MODE = args.debug
+    if cfg.DEBUG_MODE:
+        print_debug_startup()
+    if args.check_update:
+        info = check_for_updates()
+        if info is None:
+            print(yellow('Не удалось проверить обновления. Проверьте подключение к GitHub.'))
+        elif info.newer:
+            print_update_notice(info)
+        else:
+            print(green(f'Установлена актуальная версия: v{__version__} (последний релиз: {info.latest_version}).'))
+        if args.input_path is None and not (args.bib or args.bib_input):
+            return
+    project_info = None
+    if args.project_info:
+        if args.type not in ('kp', 'dp'):
+            parser.error('--project-info применяется только с --type kp или dp')
+        try:
+            with open(args.project_info, encoding='utf-8') as stream:
+                project_info = json.load(stream)
+            from sto.project_layout import INFO_FIELDS
+            if not isinstance(project_info, dict) or any(
+                key not in INFO_FIELDS or not isinstance(value, str)
+                for key, value in project_info.items()
+            ):
+                raise ValueError('нужен объект со строковыми полями: ' + ', '.join(INFO_FIELDS))
+        except (OSError, ValueError) as error:
+            debug_exception()
+            parser.error(f'Не удалось прочитать --project-info: {error}')
 
     # Запуск генератора списка литературы через флаги
     if args.bib or args.bib_input:
@@ -599,6 +686,7 @@ def main():
                                     c += "."
                                 raw_sources.append(clean_spaces(c))
             except Exception as e_read:
+                debug_exception()
                 print(f"Ошибка чтения файла источников: {e_read}")
                 sys.exit(1)
 
@@ -626,6 +714,7 @@ def main():
         try:
             sys.stdout.reconfigure(encoding='utf-8', errors='replace')
         except Exception:
+            debug_exception()
             pass
 
     update_word = not args.no_word_update
@@ -639,7 +728,8 @@ def main():
             update_word=update_word,
             shrink_tables=args.shrink_tables,
             keep_table_header_bold=args.keep_table_header_bold,
-            replace_title=args.replace_title
+            replace_title=args.replace_title,
+            project_info=project_info
         )
         return
 
@@ -664,7 +754,8 @@ def main():
         update_word=update_word,
         shrink_tables=args.shrink_tables,
         keep_table_header_bold=args.keep_table_header_bold,
-        replace_title=args.replace_title
+        replace_title=args.replace_title,
+        project_info=project_info
     )
 
     if res['success']:

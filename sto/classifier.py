@@ -7,6 +7,8 @@
 - ZONE_REFERENCES: список литературы (защита ссылок и ISBN)
 - ZONE_APPENDIX: приложения (поддержка подразделов А.1, Б.1.1 по п. 7.10.5)
 """
+from sto.colors import debug, debug_exception
+from sto.captions import figure_caption_text
 import re
 from enum import Enum
 from typing import List, Tuple
@@ -32,6 +34,7 @@ try:
     )
     from .xml_helpers import has_drawing, has_omath, safe_xpath
 except ImportError:
+    debug_exception()
     from sto.config import (
         RE_STANDARD_STRUCTURAL_HEADINGS,
         RE_LAB_HEADINGS,
@@ -245,7 +248,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     Классифицирует абзац и собирает метаданные с надежной фильтрацией пунктов списков
     и поддержкой многострочных пояснений к формулам (п. 7.5.5).
     """
-    text = p.text.strip()
+    text = figure_caption_text(p)
     meta = {}
 
     if not text and not has_drawing(p) and not has_omath(p):
@@ -255,7 +258,18 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             return ParagraphType.NORMAL_TEXT, meta
         return ParagraphType.EMPTY, meta
 
-    # 1. Листинги кода защищаются первыми
+    # Подпись с командами/моноширинным шрифтом все равно остается подписью.
+    m_fig = RE_FIGURE_CAPTION.match(text)
+    if m_fig:
+        raw_num = m_fig.group(2)
+        for lat, cyr in LATIN_TO_CYRILLIC_LOOKALIKES.items():
+            if raw_num.upper().startswith(f'{lat}.'):
+                raw_num = f'{cyr}.{raw_num[2:]}'
+        meta['number'] = raw_num
+        meta['title'] = m_fig.group(3) or ''
+        return (ParagraphType.DRAWING_WITH_CAPTION if has_drawing(p) else ParagraphType.FIGURE_CAPTION), meta
+
+    # 1. Листинги кода
     if is_code_block(p):
         return ParagraphType.CODE_BLOCK, meta
 
@@ -267,14 +281,6 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         if looks_like_code_line(text) or (starts_with_indent and lat_letters >= 2 and cyr_letters < lat_letters):
             return ParagraphType.CODE_BLOCK, meta
 
-
-    # 2. Если в одном абзаце есть и рисунок, и подпись к нему (Shift+Enter)
-    if has_drawing(p) and text:
-        m_fig = RE_FIGURE_CAPTION.search(text)
-        if m_fig:
-            meta['number'] = m_fig.group(2)
-            meta['title'] = m_fig.group(3) or ""
-            return ParagraphType.DRAWING_WITH_CAPTION, meta
 
     # 3. Формулы
     if has_omath(p):
@@ -307,17 +313,6 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         meta['prefix'] = raw_prefix
         meta['title'] = m_tab.group(3) or ""
         return ParagraphType.TABLE_CAPTION, meta
-
-    # 6. Подпись рисунка ("Рисунок 1 – ...")
-    m_fig = RE_FIGURE_CAPTION.match(text)
-    if m_fig:
-        raw_num = m_fig.group(2)
-        for lat, cyr in LATIN_TO_CYRILLIC_LOOKALIKES.items():
-            if raw_num.upper().startswith(f"{lat}."):
-                raw_num = f"{cyr}.{raw_num[2:]}"
-        meta['number'] = raw_num
-        meta['title'] = m_fig.group(3) or ""
-        return ParagraphType.FIGURE_CAPTION, meta
 
     # 6b. Лист-разделитель «ПРИЛОЖЕНИЯ» (п. 7.10.8 СТО)
     if current_zone in (DocumentZone.BODY, DocumentZone.REFERENCES, DocumentZone.APPENDIX):
@@ -470,6 +465,7 @@ def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, Doc
     try:
         from .xml_helpers import expand_word_auto_numbered_headings
     except ImportError:
+        debug_exception()
         from sto.xml_helpers import expand_word_auto_numbered_headings
     expand_word_auto_numbered_headings(doc)
     classified_paragraphs = []
@@ -549,6 +545,8 @@ def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, Doc
         if p_type != ParagraphType.EMPTY:
             prev_type = p_type
 
+        debug(f'Абзац {len(classified_paragraphs) + 1}: зона={current_zone.value}, '
+              f'type={p_type.value}, текст={text[:50]!r}')
         classified_paragraphs.append((p, current_zone, p_type, meta))
 
     return classified_paragraphs

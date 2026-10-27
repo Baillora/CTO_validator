@@ -3,6 +3,7 @@
 (СибГУ им. М.Ф. Решетнева, раздел 7.9, Приложение Т, ГОСТ Р 7.0.100–2018 / ГОСТ Р 7.0.5–2008).
 """
 
+from sto.colors import debug_exception
 import os
 import re
 import json
@@ -29,6 +30,7 @@ from sto.config import (
 try:
     from .colors import enable_ansi_support, red, green, yellow, cyan, bold
 except ImportError:
+    debug_exception()
     from sto.colors import enable_ansi_support, red, green, yellow, cyan, bold
 
 
@@ -930,6 +932,7 @@ def interactive_bibliography_cli():
         try:
             choice = input("\nВаш выбор: ").strip()
         except (KeyboardInterrupt, EOFError):
+            debug_exception()
             print("\nВыход из генератора литературы.")
             break
 
@@ -942,6 +945,7 @@ def interactive_bibliography_cli():
                         saved = create_bibliography_docx(sources, out_file)
                         print(f"✓ Список литературы сохранен в: {saved}")
                 except (KeyboardInterrupt, EOFError):
+                    debug_exception()
                     pass
             break
 
@@ -1250,6 +1254,7 @@ def interactive_bibliography_cli():
                                 loaded_count += 1
                         print(f"[+] Успешно загружено источников: {loaded_count}")
             except Exception as e:
+                debug_exception()
                 print(f"[!] Ошибка чтения файла: {e}")
 
         elif choice == '12':
@@ -1275,6 +1280,7 @@ def interactive_bibliography_cli():
                 else:
                     print(f"{red('[!]')} Номер вне диапазона.")
             except ValueError:
+                debug_exception()
                 print(f"{red('[!]')} Некорректный ввод номера.")
 
         elif choice == '14':

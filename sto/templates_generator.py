@@ -9,6 +9,8 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from sto.colors import debug_exception
+
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
@@ -19,6 +21,7 @@ try:
     from . import config as cfg
     from .xml_helpers import set_run_fonts
 except ImportError:
+    debug_exception()
     from sto import config as cfg
     from sto.xml_helpers import set_run_fonts
 
