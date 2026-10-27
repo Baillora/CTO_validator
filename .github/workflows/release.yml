@@ -24,6 +24,10 @@ on:
         type: boolean
         default: false
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 permissions:
   contents: write
 
@@ -60,8 +64,13 @@ jobs:
               if ($isDispatch) {
                   $shouldBuild = $true
               } else {
-                  # Проверяем, был ли изменен файл .version в последнем коммите ветки main
-                  $changed = git diff-tree --no-commit-id --name-only -r ${{ github.sha }}
+                  # Проверяем изменение .version во всем диапазоне коммитов пуша (включая merge-коммиты)
+                  $beforeSha = "${{ github.event.before }}"
+                  if ($beforeSha -and $beforeSha -ne "0000000000000000000000000000000000000000") {
+                      $changed = git diff --name-only $beforeSha ${{ github.sha }}
+                  } else {
+                      $changed = git diff-tree --no-commit-id --name-only -r -m ${{ github.sha }}
+                  }
                   $shouldBuild = ($changed -contains ".version")
               }
           }
@@ -102,12 +111,13 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Установка зависимостей
+      - name: Установка зависимостей и PyInstaller
         if: env.SHOULD_RELEASE == 'true'
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install pyinstaller
 
       - name: Прегенерация эталонных титульных листов
         if: env.SHOULD_RELEASE == 'true'
@@ -115,7 +125,7 @@ jobs:
         run: |
           python -m sto.templates_generator
 
-      - name: Валидация кода перед сборкой (verify_result и тесты v1.3.3.2)
+      - name: Валидация кода перед сборкой (verify_result и тесты)
         if: env.SHOULD_RELEASE == 'true'
         shell: pwsh
         run: |
