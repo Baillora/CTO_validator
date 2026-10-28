@@ -117,7 +117,8 @@ def process_single_file(
     shrink_tables: bool = False,
     keep_table_header_bold: bool = False,
     replace_title: str = None,
-    project_info: dict = None
+    project_info: dict = None,
+    inline_figures: bool = False
 ) -> Dict[str, Any]:
     """
     Обрабатывает один документ DOCX с перехватом PermissionError и экспортом отчета.
@@ -143,7 +144,8 @@ def process_single_file(
             shrink_tables=shrink_tables,
             keep_table_header_bold=keep_table_header_bold,
             replace_title=replace_title,
-            project_info=project_info
+            project_info=project_info,
+            inline_figures=inline_figures
         )
         report.save_to_file(report_path)
         result['success'] = True
@@ -168,7 +170,8 @@ def process_single_file(
                 shrink_tables=shrink_tables,
                 keep_table_header_bold=keep_table_header_bold,
                 replace_title=replace_title,
-                project_info=project_info
+                project_info=project_info,
+                inline_figures=inline_figures
             )
             report.save_to_file(alt_report)
             result['output_path'] = alt_output
@@ -197,7 +200,8 @@ def process_batch(
     shrink_tables: bool = False,
     keep_table_header_bold: bool = False,
     replace_title: str = None,
-    project_info: dict = None
+    project_info: dict = None,
+    inline_figures: bool = False
 ):
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -243,7 +247,8 @@ def process_batch(
             shrink_tables=shrink_tables,
             keep_table_header_bold=keep_table_header_bold,
             replace_title=replace_title,
-            project_info=project_info
+            project_info=project_info,
+            inline_figures=inline_figures
         )
         batch_results.append(res)
 
@@ -631,6 +636,7 @@ def main():
     parser.add_argument('--project-info', metavar='JSON',
                         help='Реквизиты основной надписи ЕСКД для --type kp/dp: путь к JSON')
     parser.add_argument('-d', '--debug', action='store_true', help='Подробная диагностика и стектрейсы')
+    parser.add_argument('--inline-figures', action='store_true', help='Преобразовать отдельные плавающие рисунки с подписями во встроенные')
     parser.add_argument('--check-update', action='store_true', help='Проверить новую версию на GitHub')
     args = parser.parse_args()
     cfg.DEBUG_MODE = args.debug
@@ -729,7 +735,8 @@ def main():
             shrink_tables=args.shrink_tables,
             keep_table_header_bold=args.keep_table_header_bold,
             replace_title=args.replace_title,
-            project_info=project_info
+            project_info=project_info,
+            inline_figures=args.inline_figures
         )
         return
 
@@ -755,7 +762,8 @@ def main():
         shrink_tables=args.shrink_tables,
         keep_table_header_bold=args.keep_table_header_bold,
         replace_title=args.replace_title,
-        project_info=project_info
+        project_info=project_info,
+        inline_figures=args.inline_figures
     )
 
     if res['success']:

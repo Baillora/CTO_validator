@@ -107,50 +107,9 @@ def sort_ppr_elements(pPr):
 
 
 def set_paragraph_text_preserve_bookmarks(p, new_text: str):
-    """
-    Обновляет текст абзаца, сохраняя закладки (<w:bookmarkStart>, <w:bookmarkEnd>)
-    и прочие структурные элементы разметки Word (перекрестные ссылки).
-    Поддерживает переносы строк \\n через <w:br/>.
-    """
-    p_elm = getattr(p, '_p', getattr(p, '_element', None))
-    if p_elm is None:
-        p.text = new_text
-        return
-
-    runs = p_elm.findall(qn('w:r'))
-    if not runs:
-        first_r = OxmlElement('w:r')
-        p_elm.append(first_r)
-    else:
-        first_r = runs[0]
-
-    # Очищаем содержимое first_r (кроме rPr)
-    for ch in list(first_r):
-        if not ch.tag.endswith('rPr'):
-            first_r.remove(ch)
-
-    # Добавляем текст с поддержкой переносов строк \n
-    lines = new_text.split('\n')
-    for idx_line, line_text in enumerate(lines):
-        if idx_line > 0:
-            first_r.append(OxmlElement('w:br'))
-        t = OxmlElement('w:t')
-        t.text = line_text
-        if line_text.startswith(' ') or line_text.endswith(' '):
-            t.set(qn('xml:space'), 'preserve')
-        first_r.append(t)
-
-    # В остальных runs удаляем текст и табуляции, но сохраняем структурные элементы
-    for other_r in runs[1:]:
-        for t in list(other_r.findall(qn('w:t'))):
-            other_r.remove(t)
-        for tab in list(other_r.findall(qn('w:tab'))):
-            other_r.remove(tab)
-        for br in list(other_r.findall(qn('w:br'))):
-            other_r.remove(br)
-        remaining = [c for c in other_r if not c.tag.endswith('rPr')]
-        if not remaining:
-            p_elm.remove(other_r)
+    """Правит текст, сохраняя XML-контейнеры и диапазоны Word."""
+    from .safe_text import replace_text
+    return replace_text(p, new_text)
 
 
 def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_MAIN,
@@ -529,7 +488,8 @@ def detect_header_row_count(table) -> int:
 
     # 1. Если на второй строке явно прописан tblHeader
     trPr1 = table.rows[1]._tr.get_or_add_trPr()
-    if trPr1.find(qn('w:tblHeader')) is not None:
+    header_flag = trPr1.find(qn('w:tblHeader'))
+    if header_flag is not None and header_flag.get(qn('w:val')) not in ('0', 'false', 'off'):
         return 2
 
     # 2. Проверяем наличие двухэтажной шапки при высоте таблицы >= 3 строк
@@ -700,7 +660,7 @@ def remove_paragraph(paragraph):
     if safe_xpath(p, './/w:sectPr'):
         return
     # Защита полей Word (TOC, автооглавление, PAGE и т.д.)
-    if safe_xpath(p, './/w:fldSimple | .//w:fldChar | .//w:instrText'):
+    if safe_xpath(p, './/w:fldSimple | .//w:fldChar | .//w:instrText | .//w:footnoteReference | .//w:endnoteReference | .//w:bookmarkStart | .//w:bookmarkEnd | .//w:commentReference | .//w:ins | .//w:del'):
         return
     p.getparent().remove(p)
     paragraph._p = paragraph._element = None
@@ -828,71 +788,9 @@ def split_paragraph_by_soft_breaks(p_elm) -> List[Any]:
 
 
 def format_footnotes_xml(doc):
-    """
-    Приводит подстрочные сноски в word/footnotes.xml к гарнитуре Liberation Serif 10 pt (п. 7.8.3 СТО).
-    Пропускает служебные разделители (id < 1), настраивает межстрочный интервал абзаца
-    (1.0 интервал, 0 pt до/после) и сохраняет надстрочные знаки ссылок на сноски.
-    """
-    try:
-        for rel in doc.part.rels.values():
-            if 'footnotes' in str(rel.reltype):
-                fn_part = rel.target_part
-                fn_elm = fn_part.element
-                for fn in fn_elm.findall(qn('w:footnote')):
-                    try:
-                        fn_id = int(fn.get(qn('w:id'), '0'))
-                    except (ValueError, TypeError):
-                        debug_exception()
-                        continue
-                    # Служебные разделители Word (id="-1" - separator, id="0" - continuationSeparator) не модифицируем
-                    if fn_id < 1:
-                        continue
-                    fn_type = fn.get(qn('w:type'))
-                    if fn_type in ('separator', 'continuationSeparator'):
-                        continue
-
-                    for p in fn.findall(qn('w:p')):
-                        pPr = p.find(qn('w:pPr'))
-                        if pPr is None:
-                            pPr = OxmlElement('w:pPr')
-                            p.insert(0, pPr)
-
-                        spacing = pPr.find(qn('w:spacing'))
-                        if spacing is None:
-                            spacing = OxmlElement('w:spacing')
-                            pPr.append(spacing)
-                        spacing.set(qn('w:before'), '0')
-                        spacing.set(qn('w:after'), '0')
-                        spacing.set(qn('w:line'), '240')
-                        spacing.set(qn('w:lineRule'), 'auto')
-                        sort_ppr_elements(pPr)
-
-                        for r in p.findall(qn('w:r')):
-                            rPr = r.find(qn('w:rPr'))
-                            if rPr is None:
-                                rPr = OxmlElement('w:rPr')
-                                r.insert(0, rPr)
-                            rFonts = rPr.find(qn('w:rFonts'))
-                            if rFonts is None:
-                                rFonts = OxmlElement('w:rFonts')
-                                rPr.append(rFonts)
-                            rFonts.set(qn('w:ascii'), cfg.PRIMARY_FONT)
-                            rFonts.set(qn('w:hAnsi'), cfg.PRIMARY_FONT)
-                            rFonts.set(qn('w:cs'), cfg.PRIMARY_FONT)
-                            sz = rPr.find(qn('w:sz'))
-                            if sz is None:
-                                sz = OxmlElement('w:sz')
-                                rPr.append(sz)
-                            sz.set(qn('w:val'), '20')  # 10 pt = 20 half-points
-                            szCs = rPr.find(qn('w:szCs'))
-                            if szCs is None:
-                                szCs = OxmlElement('w:szCs')
-                                rPr.append(szCs)
-                            szCs.set(qn('w:val'), '20')
-                            sort_rpr_elements(rPr)
-    except Exception:
-        debug_exception()
-        pass
+    """Форматирует текст, маркеры и разделитель подстрочных сносок."""
+    from .notes import format_notes
+    return format_notes(doc)
 
 
 def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
@@ -1007,7 +905,12 @@ def parse_numbering_definitions(doc):
             if abs_ref is not None:
                 abs_val = abs_ref.get(qn('w:val'))
                 if abs_val in abstract_nums:
-                    definitions[num_id] = abstract_nums[abs_val]
+                    definitions[num_id] = copy.deepcopy(abstract_nums[abs_val])
+                    for override in num.findall(qn('w:lvlOverride')):
+                        level = int(override.get(qn('w:ilvl'), '0'))
+                        start = override.find(qn('w:startOverride'))
+                        if start is not None and level in definitions[num_id]:
+                            definitions[num_id][level]['start'] = int(start.get(qn('w:val'), '1'))
     except Exception:
         debug_exception()
         pass
@@ -1266,7 +1169,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
         # Разворачиваем автонумерацию в явный текст
         prefix = f"{formatted_num} "
         if p.runs:
-            p.runs[0].text = prefix + p.runs[0].text.lstrip()
+            set_paragraph_text_preserve_bookmarks(p, prefix + p.text.lstrip())
         else:
             p.add_run(prefix + p.text.lstrip())
 

@@ -31,9 +31,9 @@ def test_v1332_all():
     print("\n=== ТЕСТЫ РЕЛИЗА v1.3.3.2 ===")
 
     # 1. Проверка версии программы v1.3.3.2
-    assert __version__ == '1.3.3.3', f"Ожидалась версия 1.3.3.3, получено {__version__}"
-    assert cfg.VERSION == '1.3.3.3', f"Ожидалась версия cfg.VERSION 1.3.3.3, получено {cfg.VERSION}"
-    print("  ✓ 1. Версия 1.3.3.3 подтверждена")
+    assert __version__ == '1.4.0', f"Ожидалась версия 1.4.0, получено {__version__}"
+    assert cfg.VERSION == '1.4.0', f"Ожидалась версия cfg.VERSION 1.4.0, получено {cfg.VERSION}"
+    print("  ✓ 1. Версия 1.4.0 подтверждена")
 
     # 2. Очистка старых w:tcBorders и w:tblHeader в строках данных
     doc = Document()

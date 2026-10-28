@@ -106,6 +106,14 @@ def write_figure_caption(paragraph, number, title):
     Повторный запуск не размножает поля. Поле с отсутствующим/несовпадающим
     cached-значением заменяется явным распознанным номером.
     """
+    structured = paragraph._p.xpath('.//w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sdt | .//w:hyperlink | .//w:customXml | .//w:smartTag')
+    other_fields = any(not re.match(r'\s*SEQ\b', n.text or '', re.IGNORECASE)
+                       for n in paragraph._p.xpath('.//w:instrText')) or any(
+                           not re.match(r'\s*SEQ\b', n.get(qn('w:instr'), ''), re.IGNORECASE)
+                           for n in paragraph._p.xpath('.//w:fldSimple'))
+    if structured or other_fields:
+        from .safe_text import replace_text
+        return replace_text(paragraph, f'Рисунок {number} – {normalize_figure_title(title)}')
     parts = _parts(paragraph)
     source = ''.join(_visible(part) for part in parts)
     raw_match = cfg.RE_FIGURE_CAPTION.match(source.strip())
@@ -116,10 +124,12 @@ def write_figure_caption(paragraph, number, title):
     sequence_indices = set(range(primary[0], primary[1] + 1)) if primary else set()
     field_end = sum(len(_visible(p)) for p in parts[:primary[1] + 1]) if primary else None
     markers = {'before_label': [], 'before_number': [], 'after_number': [], 'after_title': []}
-    graphics, offset = [], 0
+    graphics, notes, offset = [], [], 0
     for index, part in enumerate(parts):
         if any(node.tag in {qn('w:drawing'), qn('w:pict'), qn('w:object')} for node in part.iter()):
             graphics.append(part)
+        if any(node.tag in {qn('w:footnoteReference'), qn('w:endnoteReference'), qn('w:commentReference')} for node in part.iter()):
+            notes.append(part)
         if index not in sequence_indices and part.tag in {
             qn('w:bookmarkStart'), qn('w:bookmarkEnd'), qn('w:commentRangeStart'), qn('w:commentRangeEnd')
         }:
@@ -155,5 +165,7 @@ def write_figure_caption(paragraph, number, title):
     paragraph.add_run(' – ' + normalize_figure_title(title))
     for marker in markers['after_title']:
         paragraph._p.append(marker)
+    for note in notes:
+        paragraph._p.append(note)
     for node in paragraph._p.xpath('.//w:r[not(ancestor::w:drawing) and not(ancestor::w:pict)]'):
         set_run_fonts(Run(node, paragraph), font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False)

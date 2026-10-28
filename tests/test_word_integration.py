@@ -1,0 +1,55 @@
+"""Опциональная проверка на установленном Microsoft Word, не эмуляция COM.
+
+Windows: set STO_WORD_INTEGRATION=1, затем python -m unittest tests.test_word_integration -v
+"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+import unittest
+
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Mm
+
+from sto.formatter import process_docx_document
+
+
+@unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
+                     'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
+class WordIntegrationTests(unittest.TestCase):
+    def test_multipage_table_with_merged_two_row_header(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / 'source.docx', Path(folder) / 'output.docx'
+            doc = Document()
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            doc.add_paragraph('Данные представлены в таблице 1.')
+            doc.add_paragraph('Таблица 1 – Исходные данные')
+            table = doc.add_table(rows=62, cols=3)
+            table.cell(0, 0).text = 'Показатель'
+            table.cell(0, 0).merge(table.cell(1, 0))
+            table.cell(0, 1).text = 'Характеристики'
+            table.cell(0, 1).merge(table.cell(0, 2))
+            table.cell(1, 1).text = 'Значение'
+            table.cell(1, 2).text = 'Единица'
+            for row in table.rows[:2]:
+                row._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+            for index in range(2, 62):
+                table.cell(index, 0).text = f'DATA-{index:03}'
+                table.cell(index, 1).text = str(index)
+                table.cell(index, 2).text = 'м'
+                table.rows[index].height = Mm(12)
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kr', update_word=True)
+            self.assertIsNotNone(report.stats['pages_count'], report.warnings)
+            self.assertGreater(report.stats['pages_count'], 1)
+            result = Document(output)
+            self.assertGreater(len(result.tables), 1, report.warnings)
+            contents = [cell.text for t in result.tables for row in t.rows for cell in row.cells]
+            for index in range(2, 62):
+                self.assertEqual(contents.count(f'DATA-{index:03}'), 1)
+            for t in result.tables:
+                self.assertEqual(len(t._tbl.xpath('./w:tr[position() <= 2]/w:trPr/w:tblHeader')), 2)
+            labels = [p.text for p in result.paragraphs if 'таблицы 1' in p.text]
+            self.assertTrue(any(p.startswith('Окончание таблицы 1') for p in labels))

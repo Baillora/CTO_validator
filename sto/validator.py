@@ -61,6 +61,7 @@ class NormocontrolReport:
             'figures_count': 0,
             'appendices_count': 0,
             'sources_count': 0,
+            'pages_count': None,
         }
 
     def add_auto_fixed(self, msg: str):
@@ -86,6 +87,7 @@ class NormocontrolReport:
         lines.append(f"  * Рисунков в документе: {self.stats['figures_count']}")
         lines.append(f"  * Приложений: {self.stats['appendices_count']}")
         lines.append(f"  * Источников в списке литературы: {self.stats['sources_count']}")
+        lines.append(f"  * Страниц: {self.stats['pages_count'] if self.stats['pages_count'] is not None else 'не определено (нужен Word)'}")
         lines.append("-" * 70)
 
         if not self.errors and not self.warnings and not self.auto_fixed:
@@ -114,13 +116,16 @@ class NormocontrolReport:
         if not self.work_type or self.work_type in ('bachelor', 'master', 'specialist', 'kp', 'kr'):
             lines.append("-" * 70)
             lines.append("Готовая строка для раздела АННОТАЦИЯ (СТО п. 6.3.5, Приложение Н):")
-            lines.append(
-                f"  «Работа включает: __ с., {self.stats['tables_count']} табл., "
-                f"{self.stats['figures_count']} рис., {self.stats['appendices_count']} прил. "
-                f"Использованных источников – {self.stats['sources_count']}.»"
-            )
+            lines.append(f'  «{self.annotation_summary()}»')
         lines.append("=" * 70)
         return "\n".join(lines)
+
+    def annotation_summary(self, pages=None):
+        count = self.stats['pages_count'] if pages is None else pages
+        return (f"Работа включает: {count if count is not None else '__'} с., "
+                f"{self.stats['tables_count']} табл., {self.stats['figures_count']} рис., "
+                f"{self.stats['appendices_count']} прил. Использованных источников – "
+                f"{self.stats['sources_count'] if not getattr(self, '_unresolved_reference_numbers', False) else '__'}.")
 
     def print_summary(self):
         try:
@@ -305,6 +310,10 @@ def check_numbering_continuity(items: list, item_name: str, sto_clause: str, rep
             groups[pfx] = []
         groups[pfx].append((idx, num_clean))
 
+    if '' in groups and any(prefix.isdigit() for prefix in groups):
+        report.add_warning(f'{item_name}: смешаны сквозная и пораздельная схемы нумерации '
+                           f'в основном тексте (СТО п. {sto_clause}); выберите одну схему')
+
     for pfx, seq in groups.items():
         if not seq:
             continue
@@ -353,6 +362,10 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     - Антиплагиат (гомоглифы, скрытый текст, белые шрифты, сканы страниц)
     """
     report = NormocontrolReport(work_type=work_type)
+    from .reference_lists import resolve_reference_labels
+    source_labels = {id(p._p): number for _, p, number, _, _ in resolve_reference_labels(doc, classified_items)}
+    source_numbers = {n for n in source_labels.values() if n is not None}
+
 
     # Проверяем все секции, включая исходные перезапуски нумерации.
     for i, sec in enumerate(doc.sections):
@@ -396,6 +409,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     for idx, (p, zone, p_type, meta) in enumerate(classified_items, start=1):
         text = p.text.strip()
+
+        if meta.get('missing_where'):
+            report.add_auto_fixed(f'Абзац {idx}: перед первым пояснением символа формулы добавлено «где» (СТО п. 7.5.5)')
 
         # Контроль пустых строк на титульном листе и проверка шапки (п. 7.1.2 СТО)
         if zone.value == "TITLE_ASSIGNMENT":
@@ -680,7 +696,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             report.stats['sources_count'] += 1
 
             # Проверка нумерации записи (п. 7.9.2 СТО: записи нумеруются арабскими цифрами)
-            if not re.match(r'^\s*(?:\[\d+\]|\d+[\.\)]\s+|\d+\s+)', text):
+            if source_labels.get(id(p._p)) is None and not re.match(r'^\s*(?:\[\d+\]|\d+[\.\)]\s+|\d+\s+)', text):
                 report.add_warning(
                     f"Запись в списке источников («{text[:50]}...») не пронумерована (п. 7.9.2 СТО: записи нумеруются арабскими цифрами)"
                 )
@@ -849,7 +865,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     # Проверка ссылок на библиографические источники (п. 7.8.2, 7.8.4 СТО)
     if report.stats['sources_count'] > 0:
-        bad_refs = [n for n in cited_sources if n > report.stats['sources_count']]
+        bad_refs = [n for n in cited_sources if n not in source_numbers] if all(n is not None for n in source_labels.values()) else []
         if bad_refs:
             report.add_error(
                 f"В тексте документа обнаружена ссылка на несуществующий источник [{', '.join(str(n) for n in sorted(bad_refs))}], "
@@ -863,7 +879,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         # СТО п. 6.9.1, 7.8.4: в список включают только те источники, на которые есть ссылки в тексте
         if cited_sources:
-            unused = set(range(1, report.stats['sources_count'] + 1)) - cited_sources
+            unused = source_numbers - cited_sources
             if unused:
                 unused_sorted = sorted(unused)
                 if len(unused_sorted) <= 5:
@@ -954,6 +970,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             annot_items.append((p_item, pt_item))
 
     if annot_items:
+        if not any(re.search(r'(?:работа|диссертация|записка)\s+(?:включает|содержит)|об[ъь]ем.*работ',
+                             p.text, re.IGNORECASE) for p, _ in annot_items):
+            report.add_warning('В аннотации не найдена итоговая строка об объеме работы, рисунках, таблицах, приложениях и источниках (СТО п. 6.3.5)')
         kw_found = False
         for p_item, pt_item in annot_items:
             t = p_item.text.strip()

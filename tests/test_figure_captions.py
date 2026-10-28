@@ -174,7 +174,7 @@ class FigureCaptionTests(unittest.TestCase):
         self.assertEqual(figure_caption_text(self.captions(out)[0], False), 'Рисунок 7 – Show ip protocols')
 
     def test_release_version(self):
-        self.assertEqual(cfg.VERSION, '1.3.3.3')
+        self.assertEqual(cfg.VERSION, (Path(__file__).resolve().parents[1] / '.version').read_text().strip())
 
 
 if __name__ == '__main__':

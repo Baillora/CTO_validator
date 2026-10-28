@@ -254,7 +254,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     if not text and not has_drawing(p) and not has_omath(p):
         # Защита: абзацы, содержащие разрывы секций (w:sectPr) или поля Word (w:fldSimple, w:fldChar, w:instrText),
         # НЕ должны классифицироваться как EMPTY, чтобы не быть удаленными из документа!
-        if safe_xpath(p, './/w:sectPr | .//w:fldSimple | .//w:fldChar | .//w:instrText'):
+        if safe_xpath(p, './/w:sectPr | .//w:fldSimple | .//w:fldChar | .//w:instrText | .//w:footnoteReference | .//w:endnoteReference | .//w:bookmarkStart | .//w:bookmarkEnd | .//w:commentReference | .//w:ins | .//w:del'):
             return ParagraphType.NORMAL_TEXT, meta
         return ParagraphType.EMPTY, meta
 
@@ -299,9 +299,11 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     if re.match(r'^где\b', text, re.IGNORECASE):
         return ParagraphType.FORMULA_EXPLANATION, meta
 
-    if prev_type == ParagraphType.FORMULA_EXPLANATION:
+    if prev_type in (ParagraphType.FORMULA, ParagraphType.FORMULA_EXPLANATION):
         # Если предыдущий абзац был пояснением к формуле, и текущая строка имеет вид "символ – описание;"
         if re.match(r'^[a-zA-Zа-яёА-ЯЁ0-9_]{1,10}\s*[-—–]\s*.+', text):
+            if prev_type == ParagraphType.FORMULA:
+                meta['missing_where'] = True
             return ParagraphType.FORMULA_EXPLANATION, meta
 
     # 5. Подпись таблицы ("Таблица 1 – ...")

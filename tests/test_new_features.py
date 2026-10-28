@@ -878,9 +878,9 @@ def test_v131_features_and_regressions():
     print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.3.2, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
     from sto import __version__
     import sto.config as cfg
-    assert __version__ == '1.3.3.3', f"Ожидалась версия 1.3.3.3, получено {__version__}"
-    assert cfg.VERSION == '1.3.3.3', f"Ожидалась версия config.VERSION 1.3.3.3, получено {cfg.VERSION}"
-    print("  ✓ Версия программы успешно подтянута из файла .version: 1.3.3.3")
+    assert __version__ == '1.4.0', f"Ожидалась версия 1.4.0, получено {__version__}"
+    assert cfg.VERSION == '1.4.0', f"Ожидалась версия config.VERSION 1.4.0, получено {cfg.VERSION}"
+    print("  ✓ Версия программы успешно подтянута из файла .version: 1.4.0")
 
     # 1. Переход между несколькими приложениями (А -> Б -> В)
     doc_app = Document()

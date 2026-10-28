@@ -9,6 +9,7 @@
 7. Защищает гиперссылки, сноски, поля Word и подстрочные/надстрочные индексы (x_1, m^2)
 """
 from sto.colors import debug_exception
+from .safe_text import replace_text
 import re
 import copy
 from docx.oxml import OxmlElement
@@ -171,13 +172,13 @@ def process_paragraph_typography(p, is_code: bool = False, is_references: bool =
     if not is_code and p.runs:
         first_run = p.runs[0]
         if first_run.text:
-            first_run.text = re.sub(r'^\s*[-–—•*][\t\s\u00A0]+', '–\u00A0', first_run.text)
+            replace_text(first_run, re.sub(r'^\s*[-–—•*][\t\s\u00A0]+', '–\u00A0', first_run.text))
 
     for run in p.runs:
         if run.text:
             new_text = clean_run_text(run.text, is_code=is_code, in_quotes_state=quote_state, is_references=is_references)
             if new_text != run.text:
-                run.text = new_text
+                replace_text(run, new_text)
 
 
 def apply_latin_italics(paragraph):

@@ -12,6 +12,7 @@
 """
 from sto.colors import debug, debug_exception
 from sto.captions import figure_caption_text, write_figure_caption
+from .safe_text import replace_text
 import os
 import sys
 import re
@@ -428,6 +429,11 @@ def merge_split_tables(doc: Document):
                 cols1 = len(grid1.findall(qn('w:gridCol'))) if grid1 is not None else len(t1.columns)
                 cols2 = len(grid2.findall(qn('w:gridCol'))) if grid2 is not None else len(t2.columns)
                 same_cols = (cols1 == cols2)
+                if has_continuation_label and not same_cols:
+                    doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
+                        'Части таблицы с разным числом столбцов не сшиты автоматически; проверьте продолжение вручную']
+                    i += 1
+                    continue
                 hdr_repeated = bool(t1.rows and t2.rows and
                                     [c.text.strip() for c in t1.rows[0].cells] == [c.text.strip() for c in t2.rows[0].cells] and
                                     any(c.text.strip() for c in t1.rows[0].cells))
@@ -441,7 +447,7 @@ def merge_split_tables(doc: Document):
                     r2_0 = [c.text.strip() for c in t2.rows[0].cells]
                     if r1_0 == r2_0 or t2.rows[0]._tr.find(qn('w:tblHeader')) is not None:
                         header_rows_to_skip = 1
-                        if len(t1.rows) > 1 and len(t2.rows) > 1:
+                        if detect_header_row_count(t1) > 1 and detect_header_row_count(t2) > 1:
                             r1_1 = [c.text.strip() for c in t1.rows[1].cells]
                             r2_1 = [c.text.strip() for c in t2.rows[1].cells]
                             if r1_1 == r2_1:
@@ -506,7 +512,7 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
         # Шапка титульного листа пользователя по СТО п. 7.1.2:
         # 1) Министерство: 11 пт, полужирный, ПРОПИСНЫМИ БУКВАМИ, по центру
         if re.search(r'министерство', p_txt, re.IGNORECASE):
-            p.text = p_txt.upper()
+            replace_text(p, p_txt.upper())
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.first_line_indent = Mm(0)
             for run in p.runs:
@@ -524,7 +530,7 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
         # 3) Университет: 14 пт, полужирный, в кавычках «...», по центру
         if re.search(r'сибирский\s+государственный\s+университет', p_txt, re.IGNORECASE):
             c_name = p_txt.strip('«»" \t')
-            p.text = f"«{c_name}»"
+            replace_text(p, f"«{c_name}»")
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.first_line_indent = Mm(0)
             for run in p.runs:
@@ -898,12 +904,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                                 else:
                                     c_text = c_text[0].upper() + c_text[1:]
                             # Сохраняем расположение объектов и границы runs.
-                            offset = 0
-                            for node in text_nodes:
-                                count = len(node.text or '')
-                                node.text = c_text[offset:offset + count]
-                                node.set(qn('xml:space'), 'preserve')
-                                offset += count
+                            replace_text(p, c_text)
 
                         cell_bold = True if (is_header and keep_table_header_bold) else False
                         for run in p.runs:
@@ -1189,9 +1190,9 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     except Exception:
                         debug_exception()
                         pass
-                    p.text = ""
+                    replace_text(p, "")
                     for r in p.runs:
-                        r.text = ""
+                        replace_text(r, "")
                     p.paragraph_format.space_before = Pt(0)
                     p.paragraph_format.space_after = Pt(0)
                     p.paragraph_format.line_spacing = 1.0
@@ -1220,7 +1221,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     p.paragraph_format.space_after = Pt(0)
                     p.paragraph_format.line_spacing = Pt(0.1)
                     for r in p.runs:
-                        r.text = ""
+                        replace_text(r, "")
                 else:
                     remove_paragraph(p)
                 continue
@@ -1632,19 +1633,19 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         body_text = p.text[:m_num.start()].rstrip()
                         if next_is_formula and not body_text.endswith((',', ';')):
                             body_text += ','
-                        p.text = f"{body_text}\t{num_str}"
+                        replace_text(p, f"{body_text}\t{num_str}")
                     else:
                         if next_is_formula and not p.text.rstrip().endswith((',', ';')):
-                            p.text = p.text.rstrip() + ','
+                            replace_text(p, p.text.rstrip() + ',')
                 elif p.runs:
                     # Если формула набрана в OMML, а в последнем run указан её номер через пробелы
                     last_run = p.runs[-1]
                     if last_run.text and re.search(r'\(\s*(?:\d+(?:\.\d+)?|[А-Я]\.\d+)\s*\)\s*$', last_run.text):
-                        last_run.text = re.sub(
+                        replace_text(last_run, re.sub(
                             r'\s*(\(\s*(?:\d+(?:\.\d+)?|[А-Я]\.\d+)\s*\))\s*$',
                             r'\t\1',
                             last_run.text
-                        )
+                        ))
 
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.line_spacing = 1.0
@@ -1659,16 +1660,18 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # ПОЯСНЕНИЕ К ФОРМУЛЕ (п. 7.5.5: со слова 'где' без отступа и без двоеточия)
             if p_type == ParagraphType.FORMULA_EXPLANATION:
+                if meta.get('missing_where'):
+                    replace_text(p, 'где ' + p.text.lstrip())
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.first_line_indent = Mm(0)
-                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
                 for run in p.runs:
                     if run.text:
                         # Удаление запрещенного двоеточия после 'где:' (п. 7.5.5 СТО)
-                        run.text = re.sub(r'^(где)\s*:\s*', r'\1 ', run.text, flags=re.IGNORECASE)
+                        replace_text(run, re.sub(r'^(где)\s*:\s*', r'\1 ', run.text, flags=re.IGNORECASE))
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
                 continue
 
@@ -1795,10 +1798,10 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 marker_found = False
                 for r in p.runs:
                     if not marker_found and marker in r.text:
-                        r.text = re.sub(rf'^\s*{re.escape(marker)}[\s\t\u00A0]*', f'{marker}\u00A0', r.text)
+                        replace_text(r, re.sub(rf'^\s*{re.escape(marker)}[\s\t\u00A0]*', f'{marker}\u00A0', r.text))
                         marker_found = True
                     elif marker_found:
-                        r.text = r.text.lstrip(' \t\u00A0')
+                        replace_text(r, r.text.lstrip(' \t\u00A0'))
                         break
 
                 if m_alpha_list or (m_num_list and m_num_list.group(1).endswith('.')):
@@ -1975,7 +1978,7 @@ def replace_title_page(doc: Document, template_type: str):
         first_kept_p.paragraph_format.page_break_before = True
 
 
-def update_document_via_word_com(docx_path: str) -> bool:
+def update_document_via_word_com(docx_path: str, report=None) -> bool:
     """
     Открывает документ в фоновом режиме через MS Word COM на Windows,
     обновляет оглавление (TOC) и все поля (нумерацию страниц, сноски, ссылки),
@@ -1986,11 +1989,14 @@ def update_document_via_word_com(docx_path: str) -> bool:
     if platform.system() != 'Windows':
         return False
 
+    word, doc_com, pythoncom = None, None, None
+    initialized = False
     try:
         import win32com.client as win32
         import pythoncom
         pythoncom.CoInitialize()
-        word = win32.Dispatch('Word.Application')
+        initialized = True
+        word = win32.DispatchEx('Word.Application')
         word.Visible = False
         word.DisplayAlerts = False
         abs_path = os.path.abspath(docx_path)
@@ -2070,114 +2076,12 @@ def update_document_via_word_com(docx_path: str) -> bool:
             debug_exception()
             pass
 
-        # 2. Многостраничные таблицы (СТО п. 7.6.4, 7.6.10)
+        # Разрезание через XML сохраняет всю шапку и отношения пакета.
+        from .word_layout import paginate_tables, update_page_statistics
+        for warning in paginate_tables(doc_com):
+            if report is not None:
+                report.add_warning(warning)
         wdActiveEndPageNumber = 3
-        t_idx = 1
-        max_tables_check = 100
-        while t_idx <= doc_com.Tables.Count and t_idx <= max_tables_check:
-            tbl = doc_com.Tables(t_idx)
-            try:
-                # Гарантируем одинарный межстрочный интервал (п. 7.6.4 СТО) во всех ячейках
-                tbl.Range.ParagraphFormat.LineSpacingRule = 0  # wdLineSpaceSingle
-                tbl.Range.ParagraphFormat.SpaceBefore = 0
-                tbl.Range.ParagraphFormat.SpaceAfter = 0
-                tbl.Rows(1).HeadingFormat = -1
-                tbl.Rows.AllowBreakAcrossPages = 0
-
-                start_p = tbl.Rows(1).Range.Information(wdActiveEndPageNumber)
-                end_p = tbl.Rows(tbl.Rows.Count).Range.Information(wdActiveEndPageNumber)
-
-                if end_p > start_p and tbl.Rows.Count > 2:
-                    # Ищем первый ряд на следующей странице
-                    split_row_idx = None
-                    for r in range(2, tbl.Rows.Count + 1):
-                        if tbl.Rows(r).Range.Information(wdActiveEndPageNumber) > start_p:
-                            split_row_idx = r
-                            break
-
-                    if split_row_idx and split_row_idx <= tbl.Rows.Count:
-                        # Проверяем доступ к колонкам таблицы.
-                        # Если таблица содержит вертикально объединенные ячейки, обращение к tbl.Columns или tbl.Cell
-                        # вызывает COM-ошибку 5991 ('Cannot access individual columns...').
-                        # В таком случае безопаснее не выполнять ручной Split, полагаясь на уже выставленный
-                        # HeadingFormat = -1 (w:tblHeader), который Word автоматически корректно рендерит на каждой странице.
-                        has_uniform_cols = False
-                        try:
-                            cols_count = tbl.Columns.Count
-                            has_uniform_cols = True
-                        except Exception:
-                            debug_exception()
-                            has_uniform_cols = False
-
-                        if has_uniform_cols:
-                            try:
-                                # Номер таблицы или приложения из предшествующего абзаца
-                                cap_rng = doc_com.Range(max(0, tbl.Range.Start - 800), tbl.Range.Start)
-                                cap_txt = cap_rng.Text
-                                m_tbl = re.search(r'Таблица\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', cap_txt)
-                                m_app = re.search(r'ПРИЛОЖЕНИЕ\s+([А-ЯЁA-Z])', cap_txt, re.IGNORECASE)
-                                is_final = (tbl.Rows(tbl.Rows.Count).Range.Information(wdActiveEndPageNumber) == tbl.Rows(split_row_idx).Range.Information(wdActiveEndPageNumber))
-
-                                if m_tbl:
-                                    tbl_num = m_tbl.group(1)
-                                    label = f"Окончание таблицы {tbl_num}" if is_final else f"Продолжение таблицы {tbl_num}"
-                                elif m_app:
-                                    # п. 7.10.5 СТО для приложений-таблиц
-                                    app_letter = m_app.group(1).upper()
-                                    label = f"Окончание приложения {app_letter}" if is_final else f"Продолжение приложения {app_letter}"
-                                else:
-                                    label = "Окончание таблицы" if is_final else "Продолжение таблицы"
-
-                                # Разрезаем таблицу: метод Split создает пустой абзац между tbl и tbl_next
-                                tbl_next = tbl.Split(tbl.Rows(split_row_idx))
-
-                                # Безопасно добавляем строку шапки во вторую часть таблицы без вызова Paste()
-                                new_header = tbl_next.Rows.Add(tbl_next.Rows(1))
-                                for c in range(1, cols_count + 1):
-                                    new_header.Cells(c).Range.Text = tbl.Cell(1, c).Range.Text.rstrip('\r\x07')
-                                new_header.HeadingFormat = -1
-                                tbl_next.Rows.AllowBreakAcrossPages = 0
-                                tbl_next.Range.ParagraphFormat.LineSpacingRule = 0
-                                tbl_next.Range.ParagraphFormat.SpaceBefore = 0
-                                tbl_next.Range.ParagraphFormat.SpaceAfter = 0
-
-                                # СТО п. 7.6.6: восстанавливаем двойную нижнюю границу под шапкой
-                                try:
-                                    new_header.Borders(-3).LineStyle = 7  # wdLineStyleDouble
-                                    new_header.Borders(-3).LineWidth = 6  # 0.75 pt
-                                except Exception:
-                                    debug_exception()
-                                    pass
-
-                                # Принудительно сбрасываем курсив и полужирное начертание в шапке
-                                try:
-                                    new_header.Range.Font.Italic = False
-                                    new_header.Range.Font.Bold = False
-                                except Exception:
-                                    debug_exception()
-                                    pass
-
-                                # Вставляем строку «Продолжение/Окончание таблицы N» в абзац между частями таблицы
-                                mid_rng = doc_com.Range(tbl.Range.End, tbl_next.Range.Start)
-                                mid_rng.InsertBefore(label)
-                                p_cont = mid_rng.Paragraphs(1)
-                                p_cont.Range.Font.Name = cfg.PRIMARY_FONT
-                                p_cont.Range.Font.Size = cfg.FONT_SIZE_TABLE_TITLE
-                                p_cont.Range.Font.Bold = False
-                                # СТО п. 7.6.10: выравнивание надписи справа, без абзацного отступа, привязка к следующему
-                                p_cont.Alignment = 2  # wdAlignParagraphRight
-                                p_cont.Range.ParagraphFormat.FirstLineIndent = 0
-                                p_cont.Range.ParagraphFormat.LineSpacingRule = 0  # wdLineSpaceSingle
-                                p_cont.Range.ParagraphFormat.SpaceBefore = 0
-                                p_cont.Range.ParagraphFormat.SpaceAfter = 0
-                                p_cont.Range.ParagraphFormat.KeepWithNext = -1
-                            except Exception:
-                                debug_exception()
-                                pass
-            except Exception:
-                debug_exception()
-                pass
-            t_idx += 1
 
         # 3. Лист-разделитель ПРИЛОЖЕНИЯ (п. 7.10.8): центрирование, удаление колонтитула и коррекция нумерации
         try:
@@ -2202,20 +2106,28 @@ def update_document_via_word_com(docx_path: str) -> bool:
             debug_exception()
             pass
 
+        if report is not None:
+            update_page_statistics(doc_com, report)
         doc_com.Save()
-        doc_com.Close()
-        word.Quit()
-        pythoncom.CoUninitialize()
         return True
     except Exception:
         debug_exception()
-        try:
-            word.Quit()
-            pythoncom.CoUninitialize()
-        except Exception:
-            debug_exception()
-            pass
+        if report is not None:
+            report.stats['pages_count'] = None
         return False
+    finally:
+        if doc_com is not None:
+            try:
+                doc_com.Close(SaveChanges=0)
+            except Exception:
+                debug_exception()
+        if word is not None:
+            try:
+                word.Quit()
+            except Exception:
+                debug_exception()
+        if initialized:
+            pythoncom.CoUninitialize()
 
 
 def process_docx_document(
@@ -2226,7 +2138,8 @@ def process_docx_document(
     shrink_tables: bool = False,
     keep_table_header_bold: bool = False,
     replace_title: str = None,
-    project_info: dict = None
+    project_info: dict = None,
+    inline_figures: bool = False
 ) -> object:
     """
     Основная точка входа: выполняет валидацию ДО мутаций и форматирует документ.
@@ -2282,6 +2195,11 @@ def process_docx_document(
     # 4. Анализ структуры и зон документа
     classified_items = analyze_document_zones(doc, work_type=work_type)
 
+    from .reference_lists import normalize_reference_lists
+    from .figures import normalize_floating_figures
+    normalize_reference_lists(doc, classified_items, report)
+    normalize_floating_figures(classified_items, inline_figures, report)
+
     # Исходное состояние уже проверено до любых преобразований.
 
     # 6. Форматирование таблиц (полная сетка + двойная линия под шапкой)
@@ -2292,7 +2210,8 @@ def process_docx_document(
 
     # 8. Нормализация списков (короткое тире –) и сносок (10 pt) по п. 7.4.12, 7.8.3 СТО
     normalize_numbering_bullet_markers(doc)
-    format_footnotes_xml(doc)
+    for warning in format_footnotes_xml(doc):
+        report.add_warning(warning)
 
     if work_type in PROJECT_TYPES:
         apply_project_layout(doc, analyze_document_zones(doc, work_type=work_type), project_info)
@@ -2300,6 +2219,14 @@ def process_docx_document(
         if missing:
             report.add_warning('Основная надпись ЕСКД: заполните реквизиты через --project-info: ' + ', '.join(missing))
         report.add_warning('КП/ДП: созданы формы 1/3 ЕСКД. Проверьте подписи, реквизиты и итоговую верстку в Word. В первой секции текста зарезервировано нижнее поле 60 мм под форму 1; на последующих страницах этой секции остается дополнительное свободное место.')
+
+    for warning in dict.fromkeys(getattr(doc.part, '_text_change_warnings', [])):
+        report.add_warning(warning)
+    for warning in dict.fromkeys(getattr(doc.part, '_layout_warnings', [])):
+        report.add_warning(warning)
+
+    from .document_stats import collect_output_stats
+    report.stats.update(collect_output_stats(doc))
 
     # 9. Сохранение результата
     out_dir = os.path.dirname(os.path.abspath(output_path))
@@ -2310,8 +2237,10 @@ def process_docx_document(
 
     # 9. Автоматическое обновление оглавления и полей через MS Word COM (на Windows)
     if update_word:
-        updated = update_document_via_word_com(output_path)
+        updated = update_document_via_word_com(output_path, report=report)
         if updated:
-            print("[+] Поля, оглавление и таблицы успешно обновлены через движок MS Word.")
+            print("[+] Поля и оглавление обновлены через движок MS Word; замечания по таблицам указаны в отчете.")
+        else:
+            report.add_warning('Word COM недоступен или обновление не завершено: пагинация, оглавление и продолжения таблиц требуют ручной проверки')
 
     return report

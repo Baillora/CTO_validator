@@ -310,9 +310,9 @@ def test_7_v133_fixes():
     from sto.formatter import format_paragraphs
 
     # 7.1 Проверка версии
-    assert __version__ in ('1.3.3', '1.3.3.1', '1.3.3.2', '1.3.3.3'), f"Expected version 1.3.3.2, got {__version__}"
-    assert cfg.VERSION in ('1.3.3', '1.3.3.1', '1.3.3.2', '1.3.3.3'), f"Expected config.VERSION 1.3.3.2, got {cfg.VERSION}"
-    print("  ✓ 7.1 Версия 1.3.3.3 подтверждена")
+    assert __version__ in ('1.3.3', '1.3.3.1', '1.3.3.2', '1.3.3.3', '1.4.0'), f"Expected version 1.4.0, got {__version__}"
+    assert cfg.VERSION in ('1.3.3', '1.3.3.1', '1.3.3.2', '1.3.3.3', '1.4.0'), f"Expected config.VERSION 1.4.0, got {cfg.VERSION}"
+    print("  ✓ 7.1 Версия 1.4.0 подтверждена")
 
     # 7.2 Защита цифровых и многоуровневых списков в numbering.xml
     doc_num = Document()

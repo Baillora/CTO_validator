@@ -1,0 +1,207 @@
+"""Перенос таблиц через Word Range/Cells без обращения к Rows/Columns.
+
+Пакет WordOpenXML сохраняет отношения изображений и полей. Разрез через
+продолжающееся вертикальное объединение запрещен, неподдерживаемое сохраняется.
+"""
+import copy
+import re
+
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import qn
+from lxml.etree import tostring
+
+from .colors import debug_exception
+from . import config as cfg
+
+
+def table_xml(package):
+    root = parse_xml(package.encode('utf-8') if isinstance(package, str) else package)
+    body = next(root.iter(qn('w:body')), None)
+    if body is None:
+        raise ValueError('WordOpenXML не содержит body')
+    tables = [node for node in body if node.tag == qn('w:tbl')]
+    if len(tables) != 1 or next(tables[0].iterdescendants(qn('w:tbl')), None) is not None:
+        raise ValueError('Вложенная/неоднозначная таблица сохранена без разрезания')
+    return root, tables[0]
+
+
+def header_count(table):
+    count = 0
+    for row in table.findall(qn('w:tr')):
+        pr = row.find(qn('w:trPr'))
+        flag = pr.find(qn('w:tblHeader')) if pr is not None else None
+        if flag is None or flag.get(qn('w:val')) in ('0', 'false', 'off'):
+            break
+        count += 1
+    return max(count, 1)
+
+
+def safe_boundary(table, cut):
+    rows = table.findall(qn('w:tr'))
+    if not header_count(table) < cut < len(rows):
+        return False
+    return not any(node.get(qn('w:val'), 'continue') != 'restart'
+                   for node in rows[cut].iter(qn('w:vMerge')))
+
+
+def split_package(package, cut, label):
+    root, table = table_xml(package)
+    if not safe_boundary(table, cut):
+        raise ValueError('Разрез через шапку/вертикальное объединение запрещен')
+    rows = table.findall(qn('w:tr'))
+    for row in rows[:header_count(table)]:
+        if any(node.tag in {qn('w:ins'), qn('w:del'), qn('w:moveFrom'), qn('w:moveTo')}
+               or node.tag == qn('w:instrText') and re.match(r'\s*SEQ\b', node.text or '', re.IGNORECASE)
+               or node.tag == qn('w:fldSimple') and re.match(r'\s*SEQ\b', node.get(qn('w:instr'), ''), re.IGNORECASE)
+               for node in row.iter()):
+            raise ValueError('Шапка с исправлениями/полями SEQ требует ручной проверки перед разрезанием')
+    second = copy.deepcopy(table)
+    for row in list(second.findall(qn('w:tr'))):
+        second.remove(row)
+    next_drawing_id = max([int(n.get('id', '0')) for n in root.iter(qn('wp:docPr'))] + [0]) + 1
+    for index, row in enumerate(rows[:header_count(table)] + rows[cut:]):
+        clone = copy.deepcopy(row)
+        if index < header_count(table):
+            # Закладки исходной шапки остаются в первой части. Повторять их
+            # идентификаторы в том же документе нельзя.
+            for node in list(clone.iter()):
+                if node.tag in {qn('w:bookmarkStart'), qn('w:bookmarkEnd'), qn('w:commentRangeStart'),
+                                qn('w:commentRangeEnd'), qn('w:commentReference')}:
+                    node.getparent().remove(node)
+                elif node.tag == qn('wp:docPr'):
+                    node.set('id', str(next_drawing_id))
+                    next_drawing_id += 1
+        second.append(clone)
+    for row in rows[cut:]:
+        table.remove(row)
+    paragraph = OxmlElement('w:p')
+    props = OxmlElement('w:pPr')
+    paragraph.append(props)
+    for name, attrs in (('keepNext', {}), ('spacing', {'before': '0', 'after': '0'}),
+                        ('ind', {'left': '0', 'firstLine': '0'}), ('jc', {'val': 'right'})):
+        node = OxmlElement('w:' + name)
+        for key, value in attrs.items():
+            node.set(qn('w:' + key), value)
+        props.append(node)
+    run = OxmlElement('w:r')
+    rpr = OxmlElement('w:rPr')
+    fonts = OxmlElement('w:rFonts')
+    for name in ('ascii', 'hAnsi', 'cs'):
+        fonts.set(qn('w:' + name), 'Liberation Serif')
+    rpr.append(fonts)
+    size = OxmlElement('w:sz')
+    size.set(qn('w:val'), '24')
+    rpr.append(size)
+    run.append(rpr)
+    text = OxmlElement('w:t')
+    text.text = label
+    run.append(text)
+    paragraph.append(run)
+    table.addnext(second)
+    table.addnext(paragraph)
+    return tostring(root, encoding='unicode')
+
+
+def paginate_tables(document):
+    warnings, index, operations = [], 1, 0
+    while index <= document.Tables.Count:
+        if operations >= 100:
+            warnings.append('Достигнут предел разрезания таблиц; проверьте оставшиеся продолжения вручную')
+            break
+        table = document.Tables(index)
+        mutating = False
+        try:
+            package = table.Range.WordOpenXML
+            _, xml = table_xml(package)
+            row_pages = {}
+            for cell in table.Range.Cells:
+                start = cell.Range.Duplicate
+                start.Collapse(1)  # wdCollapseStart
+                page = start.Information(3)  # wdActiveEndPageNumber
+                row = cell.RowIndex
+                row_pages[row] = min(row_pages.get(row, page), page)
+            if not row_pages:
+                raise ValueError('Не удалось определить страницы строк')
+            first_page = min(row_pages.values())
+            candidate = next((row - 1 for row in sorted(row_pages)
+                              if row > header_count(xml) + 1 and row_pages[row] > first_page), None)
+            if candidate is None:
+                # Одна ячейка может сама занимать несколько страниц.
+                end = table.Range.Duplicate
+                end.Collapse(0)
+                if end.Information(3) > first_page:
+                    warnings.append(f'Таблица {index}: строка/шапка пересекает страницы; продолжение требует ручной проверки')
+                index += 1
+                continue
+            if not safe_boundary(xml, candidate):
+                raise ValueError('Перенос пересекает вертикально объединенную ячейку')
+            before = document.Range(max(0, table.Range.Start - 800), table.Range.Start)
+            matches = list(re.finditer(r'(?:Таблица|(?:Продолжение|Окончание)\s+таблицы)\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', before.Text, re.IGNORECASE))
+            if matches:
+                suffix = 'таблицы ' + matches[-1].group(1)
+            else:
+                apps = re.findall(r'(?:ПРИЛОЖЕНИЕ|(?:Продолжение|Окончание)\s+приложения)\s+([А-ЯA-Z])', before.Text, re.IGNORECASE)
+                if not apps:
+                    raise ValueError('Не найдена подпись таблицы или приложения')
+                suffix = 'приложения ' + apps[-1].upper()
+            # Если последняя часть снова разрезается, она становится продолжением.
+            previous = before.Paragraphs(before.Paragraphs.Count).Range
+            replacement = split_package(package, candidate, 'Окончание ' + suffix)
+            mutating = True
+            if previous.Text.strip().lower().startswith('окончание '):
+                previous.Text = 'Продолжение ' + suffix + '\r'
+            table.Range.InsertXML(replacement)
+            document.Repaginate()
+            mutating = False
+            operations += 1
+        except Exception as error:
+            debug_exception()
+            if mutating:
+                # COM не обещает атомарности InsertXML. Прерываем обновление:
+                # вызывающая сторона закрывает Word без Save, оставляя DOCX до COM.
+                raise RuntimeError('Word не завершил вставку продолжения таблицы; обновление не сохранено') from error
+            warnings.append(f'Таблица {index}: автоматическое продолжение не выполнено ({error}); исходная структура сохранена, проверьте в Word')
+        index += 1
+    return warnings
+
+
+def update_page_statistics(document, report):
+    document.Repaginate()
+    pages = int(document.ComputeStatistics(2))
+    if getattr(report, '_unresolved_reference_numbers', False):
+        report.add_warning('Статистика аннотации не заполнена: часть номеров источников не определена однозначно')
+        report.stats['pages_count'] = pages
+        return
+    candidates, in_annotation = [], False
+    for paragraph in document.Paragraphs:
+        text = paragraph.Range.Text.strip()
+        if text.upper() in ('АННОТАЦИЯ', 'ABSTRACT'):
+            in_annotation = True
+            continue
+        if in_annotation and (cfg.RE_STANDARD_STRUCTURAL_HEADINGS.match(text)
+                              or re.match(r'^\d+\s+[А-ЯA-Z]', text)):
+            in_annotation = False
+        if in_annotation and re.match(r'^Работа (?:включает|содержит)\b', text, re.IGNORECASE) and re.search(r'_{2,}', text):
+            xml = parse_xml(paragraph.Range.WordOpenXML.encode('utf-8'))
+            body = next(xml.iter(qn('w:body')), xml)
+            if any(n.tag in {qn('w:' + name) for name in ('fldSimple', 'fldChar', 'ins', 'del', 'bookmarkStart',
+                                                          'footnoteReference', 'endnoteReference', 'hyperlink', 'sdt')} for n in body.iter()):
+                report.add_warning('Статистика аннотации содержит поля/правки/сноски и сохранена без замены')
+            else:
+                candidates.append((paragraph, paragraph.Range.Text))
+    for _ in range(3):
+        for paragraph, _original in candidates:
+            paragraph.Range.Text = report.annotation_summary(pages) + '\r'
+        document.Fields.Update()
+        for toc in document.TablesOfContents:
+            toc.Update()
+        document.Repaginate()
+        current = int(document.ComputeStatistics(2))
+        if current == pages:
+            report.stats['pages_count'] = current
+            return
+        pages = current
+    for paragraph, original in candidates:
+        paragraph.Range.Text = original
+    report.stats['pages_count'] = None
+    report.add_warning('Число страниц после обновления полей не стабилизировалось; шаблон статистики восстановлен')
