@@ -103,3 +103,8 @@ def replace_text(owner, new_text):
             node.addprevious(element)
         node.getparent().remove(node)
     return True
+
+
+def visible_text(owner):
+    """Текст, включая cached-результаты полей, без кода полей и изображений."""
+    return ''.join(value for _, value, _ in _tokens(owner._element))

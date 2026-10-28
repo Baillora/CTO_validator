@@ -98,3 +98,7 @@ jobs:
       - name: Регрессии 1.4.0 (сохранность XML, сноски, литература, рисунки и таблицы)
         shell: pwsh
         run: python -m unittest tests.test_v140 tests.test_word_integration -v
+
+      - name: Регрессии 1.4.1 (единицы, латиница, чётные страницы и ширина секций)
+        shell: pwsh
+        run: python -m unittest tests.test_v141 -v

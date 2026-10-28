@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import sys
 import tempfile
 from docx import Document
@@ -588,9 +589,10 @@ def test_fresh_5_bugs_and_part2_improvements():
     tbl_m.rows[1].cells[1].text = "5 А"
     format_tables(doc_tbl_m)
     # Обе ячейки ссылаются на один XML, но форматирование должно запускаться только 1 раз
-    assert any(r.italic for p in cell_0.paragraphs for r in p.runs if 'U_in' in r.text or 'I_out' in r.text), (
-        "Latin italics was wiped out by duplicate cell processing in merged table!"
-    )
+    latin_runs = [r for p in cell_0.paragraphs for r in p.runs
+                  if any(ch.isascii() and ch.isalpha() for ch in r.text)]
+    assert latin_runs and all(r.italic for r in latin_runs), "Latin italics was wiped out in merged table!"
+    assert cell_0.text == 'Параметр U_in и ток I_out', "Text changed while formatting Latin letters"
     print("  ✓ format_tables: защита от повторной обработки объединенных ячеек (seen_tcs) проверена")
 
     # 3. Footnotes XML: сохранение разделителей и одинарный интервал абзаца
@@ -878,9 +880,9 @@ def test_v131_features_and_regressions():
     print("\n=== ТЕСТ 13: ВЕРСИЯ 1.3.3.2, ПЕРЕХОД ПРИЛОЖЕНИЙ, ТАБСТОПЫ TOC И ALL_CAPS ===")
     from sto import __version__
     import sto.config as cfg
-    assert __version__ == '1.4.0', f"Ожидалась версия 1.4.0, получено {__version__}"
-    assert cfg.VERSION == '1.4.0', f"Ожидалась версия config.VERSION 1.4.0, получено {cfg.VERSION}"
-    print("  ✓ Версия программы успешно подтянута из файла .version: 1.4.0")
+    assert __version__ == cfg.VERSION
+    assert cfg.VERSION == (Path(__file__).resolve().parents[1] / '.version').read_text().strip()
+    print(f"  ✓ Версия программы успешно подтянута из файла .version: {cfg.VERSION}")
 
     # 1. Переход между несколькими приложениями (А -> Б -> В)
     doc_app = Document()
@@ -929,6 +931,8 @@ def test_v131_features_and_regressions():
 
     # 3. Настройка табстопов TOC 1..3 с отточием на 170 мм
     doc_toc = Document()
+    from sto.formatter import setup_page_geometry_and_footers
+    setup_page_geometry_and_footers(doc_toc)
     configure_document_styles(doc_toc)
     for toc_name in ['TOC 1', 'TOC 2', 'TOC 3']:
         s = doc_toc.styles[toc_name]

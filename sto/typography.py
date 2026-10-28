@@ -5,11 +5,11 @@
 3. Преобразует парные кавычки "..." в «...»
 4. Привязывает висячие предлоги и союзы к словам неразрывным пробелом (п. 7.4.5)
 5. Приводит маркеры перечислений к короткому тире '–' (п. 7.4.12)
-6. Выделяет одиночные латинские переменные курсивом (п. 7.1.5) с авто-детекцией аббревиатур
+6. Выделяет латиницу курсивом (п. 7.1.5), сохраняя прямыми обозначения единиц при числах
 7. Защищает гиперссылки, сноски, поля Word и подстрочные/надстрочные индексы (x_1, m^2)
 """
 from sto.colors import debug_exception
-from .safe_text import replace_text
+from .safe_text import replace_text, visible_text
 import re
 import copy
 from docx.oxml import OxmlElement
@@ -22,20 +22,6 @@ except ImportError:
     debug_exception()
     from sto.xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath, sort_rpr_elements
     from sto import config as cfg
-
-# Общепринятые технические термины и аббревиатуры
-COMMON_TECH_TERMS = {
-    'TCP', 'UDP', 'IP', 'HTTP', 'HTTPS', 'FTP', 'SSH', 'SSL', 'TLS',
-    'SQL', 'NOSQL', 'REST', 'API', 'JSON', 'XML', 'HTML', 'CSS',
-    'CPU', 'GPU', 'RAM', 'ROM', 'SSD', 'HDD', 'USB', 'LAN', 'WAN', 'VLAN',
-    'OS', 'DOS', 'LINUX', 'WINDOWS', 'UNIX', 'MACOS', 'ANDROID', 'IOS',
-    'C', 'CPP', 'PYTHON', 'JAVA', 'KOTLIN', 'PHP', 'RUST', 'GOLANG',
-    'URL', 'URI', 'DOI', 'ISBN', 'ISSN', 'IEEE', 'ISO', 'GOST', 'W3C',
-    'POSTGRESQL', 'MYSQL', 'CLICKHOUSE', 'NEO4J', 'ORACLE', 'REDIS', 'KAFKA',
-    'ID', 'AI', 'ML', 'DL', 'IT', 'UI', 'UX', 'GIT', 'DOCKER', 'K8S',
-    'WEB', 'DNS', 'DHCP', 'NAT', 'ARP', 'ICMP', 'VPN', 'AES', 'RSA', 'SHA'
-}
-
 
 def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = None, is_references: bool = False) -> str:
     """
@@ -142,8 +128,9 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     text = re.sub(r'(\d+)\s*(?:куб\.?\s*мм\.?|куб\.мм)\b', rf'\1{NBSP}мм³', text, flags=re.IGNORECASE)
     text = re.sub(r'(\d+)\s*сек\.?\b', rf'\1{NBSP}с', text, flags=re.IGNORECASE)
 
-    # Без пробела перед знаками процентов, промилле и угловых градусов
-    text = re.sub(r'(\d+)\s+([%‰°])', r'\1\2', text)
+    # Знаки процентов и единицы температуры отделяются от числа пробелом;
+    # угловые градусы/минуты/секунды пишутся без пробела (ГОСТ 8.417).
+    text = normalize_unit_spacing(text)
 
     # Неразрывный пробел между числом и обозначением единицы измерения
     SI_UNITS = (
@@ -161,133 +148,122 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     return text
 
 
+def normalize_unit_spacing(text):
+    """Нормализует пробелы при единицах, сохраняя URL/email и переносы строк."""
+    horizontal = r'[ \t\u00a0\u202f]*'
+    def normalize(fragment):
+        fragment = re.sub(rf'(?<=\d){horizontal}([%‰])', '\u00a0' + r'\1', fragment)
+        fragment = re.sub(rf'(?<=\d){horizontal}°{horizontal}([CFС])\b', '\u00a0°' + r'\1', fragment)
+        return re.sub(rf'(?<=\d)[ \t\u00a0\u202f]+([°′″])(?!{horizontal}[CFС]\b)', r'\1', fragment)
+    protected = r'(?:https?://|www\.)\S+|\S+@\S+'
+    result, start = [], 0
+    for match in re.finditer(protected, text):
+        result.extend((normalize(text[start:match.start()]), match.group()))
+        start = match.end()
+    result.append(normalize(text[start:]))
+    return ''.join(result)
+
+
 def process_paragraph_typography(p, is_code: bool = False, is_references: bool = False):
     """
-    Применяет очистку типографики ко всем run внутри параграфа.
+    Применяет типографику к полному тексту абзаца, сохраняя защищенные узлы.
     Автоматически нормализует маркеры списков к короткому тире (п. 7.4.12 СТО).
     """
-    quote_state = [False]
+    from itertools import groupby
+    from .safe_text import _tokens
+    tokens = _tokens(p._p)
+    original = ''.join(value for _, value, _ in tokens)
+    marker = '\ue000'
+    while marker in original:
+        marker += '\ue000'
+    saved, fragments = {}, []
+    for protected, group in groupby(tokens, key=lambda item: item[2]):
+        text = ''.join(value for _, value, _ in group)
+        if protected:
+            key = marker + str(len(saved)) + '\ue001'
+            saved[key] = text
+            fragments.append(key)
+        else:
+            fragments.append(text)
+    text = ''.join(fragments)
+    if not is_code:
+        text = re.sub(r'^\s*[-–—•*][\t\s\u00a0]+', '–\u00a0', text)
+    text = clean_run_text(text, is_code=is_code, in_quotes_state=[False], is_references=is_references)
+    for key, value in saved.items():
+        text = text.replace(key, value)
+    replace_text(p, text)
+    if not is_code:
+        # Число может находиться в защищенном cached-результате поля.
+        replace_text(p, normalize_unit_spacing(visible_text(p)))
 
-    # Нормализация маркеров перечислений в начале абзаца (п. 7.4.12 СТО)
-    if not is_code and p.runs:
-        first_run = p.runs[0]
-        if first_run.text:
-            replace_text(first_run, re.sub(r'^\s*[-–—•*][\t\s\u00A0]+', '–\u00A0', first_run.text))
 
-    for run in p.runs:
-        if run.text:
-            new_text = clean_run_text(run.text, is_code=is_code, in_quotes_state=quote_state, is_references=is_references)
-            if new_text != run.text:
-                replace_text(run, new_text)
+def apply_latin_italics(paragraph, units_upright=True):
+    """Курсив для латиницы, включая аббревиатуры, без потери структуры XML.
 
-
-def apply_latin_italics(paragraph):
+    Ссылки и cached-текст полей сохраняются. Прямое начертание обозначений
+    единиц при числах следует ГОСТ 8.417; записанные исправления не изменяем.
     """
-    Выделяет буквы английского алфавита курсивом по п. 7.1.5 СТО.
-    1. Токенизирует без зависимости от границы \\b, поддерживая Uвх, k_п.
-    2. Автоматически распознает аббревиатуры (DNS, IP, MAC, WEB) и не курсивит их.
-    3. Не курсивит латинские слова перед дефисом с кириллицей (WEB-сервер, IP-адрес).
-    4. Защищает гиперссылки, сноски, поля Word, сохраняет sub/superscript и ПОДЧЕРКИВАНИЕ (w:u).
-    5. Заменяет runs in-place, благодаря чему закладки (<w:bookmarkStart>, <w:bookmarkEnd>) не повреждаются!
-    """
-    if has_drawing(paragraph) or has_omath(paragraph):
-        return
-
-    # Защищаем абзацы с гиперссылками или полями (но НЕ пропускаем закладки!)
-    if safe_xpath(paragraph, './/w:hyperlink | .//w:fldSimple | .//w:fldChar | .//w:footnoteReference | .//w:commentRangeStart'):
-        return
-
-    text = paragraph.text
-    if not text or not re.search(r'[a-zA-Z]', text):
-        return
-
-    # Если в параграфе есть URL, пропускаем разбиение
-    if 'http://' in text or 'https://' in text or 'www.' in text:
-        return
-
-    p_elm = getattr(paragraph, '_p', getattr(paragraph, '_element', None))
-    if p_elm is None:
-        return
-
-    for run in list(paragraph.runs):
-        r_elm = getattr(run, '_r', None)
-        if r_elm is None or r_elm.getparent() is None:
+    from .safe_text import _tokens
+    from docx.text.run import Run
+    tokens = _tokens(paragraph._p)
+    offsets, position = {}, 0
+    for node, value, _ in tokens:
+        offsets[node] = position
+        position += len(value)
+    text = ''.join(value for _, value, _ in tokens)
+    unit_positions = set()
+    if units_upright:
+        symbols = r'°[CFС]|kg|mg|mm|cm|km|ms|min|kW|MW|kJ|kPa|MPa|kHz|MHz|GHz|Hz|Pa|m|g|s|h|A|V|W|J|N|K'
+        for match in re.finditer(r'(?<![\w])[+−-]?\d+(?:[.,]\d+)?[ \t\u00a0\u202f]+(?P<unit>' + symbols + r')\b', text):
+            unit_positions.update(range(match.start('unit'), match.end('unit')))
+    protected = {qn('w:ins'), qn('w:del'), qn('w:moveFrom'), qn('w:moveTo'), qn('w:sdt')}
+    for run in list(paragraph._p.iter(qn('w:r'))):
+        nodes = [node for node in run if node.tag == qn('w:t') and node in offsets]
+        if not any(re.search(r'[A-Za-z]', node.text or '') for node in nodes):
             continue
-
-        # Пропускаем run, если он содержит поля, формулы, рисунки, сноски
-        if safe_xpath(r_elm, './/w:drawing | .//w:pict | .//w:fldChar | .//w:instrText | .//w:footnoteReference'):
+        if any(parent.tag in protected for parent in run.iterancestors()) or run.find('./' + qn('w:rPr') + '/' + qn('w:rPrChange')) is not None:
+            paragraph.part._text_change_warnings = getattr(paragraph.part, '_text_change_warnings', []) + [
+                'Курсив латиницы внутри записанных исправлений/элемента управления сохранен; проверьте вручную']
             continue
-
-        r_text = run.text
-        if not r_text or not re.search(r'[a-zA-Z]', r_text):
-            continue
-
-        # Разбиваем строго по цепочкам латиницы (даже если рядом кириллица, например Uвх, k_п)
-        parts = re.split(r'([a-zA-Z][a-zA-Z0-9_]*)', r_text)
-        orig_rPr = r_elm.find(qn('w:rPr'))
-
-        part_items = []
-        for i, part in enumerate(parts):
-            if not part:
+        original = Run(run, paragraph).italic
+        pieces, changed = [], False
+        for child in run:
+            if child.tag == qn('w:rPr'):
                 continue
-
-            if re.match(r'^[a-zA-Z][a-zA-Z0-9_]*$', part):
-                # Проверяем, не идет ли дальше дефис с кириллицей (WEB-сервер, IP-адрес)
-                is_hyphen_cyrillic = False
-                if i + 1 < len(parts) and re.match(r'^-[а-яёА-ЯЁ]', parts[i + 1]):
-                    is_hyphen_cyrillic = True
-
-                # АББРЕВИАТУРЫ (КАПС от 2 букв) и термины не курсивятся принудительно,
-                # но сохраняют авторский курсив (п. 7.1.2, 7.1.5 СТО)
-                is_acronym = (part.isupper() and len(part) >= 2) or (part.upper() in COMMON_TECH_TERMS) or is_hyphen_cyrillic
-                is_italic = bool(run.italic) if is_acronym else True
-                part_items.append((part, is_italic))
-            else:
-                part_items.append((part, run.italic))
-
-        # Если разбиение не привело к изменению начертания (одна часть и начертание совпадает)
-        if len(part_items) == 1 and part_items[0][1] == run.italic:
+            if child not in offsets or child.tag != qn('w:t'):
+                pieces.append((copy.deepcopy(child), None))
+                continue
+            groups = []
+            for index, character in enumerate(child.text or ''):
+                mode = False if offsets[child] + index in unit_positions else True if re.match(r'[A-Za-z]', character) else None
+                if groups and groups[-1][1] == mode:
+                    groups[-1] = (groups[-1][0] + character, mode)
+                else:
+                    groups.append((character, mode))
+                changed = changed or (mode is not None and mode != original)
+            for value, mode in groups:
+                node = OxmlElement('w:t')
+                node.text = value
+                node.set(qn('xml:space'), 'preserve')
+                pieces.append((node, mode))
+        if not changed:
             continue
-
-        # Создаем новые элементы w:r и вставляем их перед r_elm, сохраняя исходный rPr (включая подчеркивание w:u)
-        for part, is_it in part_items:
-            new_r = OxmlElement('w:r')
-            if orig_rPr is not None:
-                new_rPr = copy.deepcopy(orig_rPr)
-            else:
-                new_rPr = OxmlElement('w:rPr')
-
-            if is_it:
-                i_elm = new_rPr.find(qn('w:i'))
-                if i_elm is None:
-                    i_elm = OxmlElement('w:i')
-                    new_rPr.append(i_elm)
-                i_elm.attrib.pop(qn('w:val'), None)
-                iCs_elm = new_rPr.find(qn('w:iCs'))
-                if iCs_elm is None:
-                    iCs_elm = OxmlElement('w:iCs')
-                    new_rPr.append(iCs_elm)
-                iCs_elm.attrib.pop(qn('w:val'), None)
-            else:
-                i_elm = new_rPr.find(qn('w:i'))
-                if i_elm is not None:
-                    new_rPr.remove(i_elm)
-                iCs_elm = new_rPr.find(qn('w:iCs'))
-                if iCs_elm is not None:
-                    new_rPr.remove(iCs_elm)
-
-            sort_rpr_elements(new_rPr)
-            new_r.append(new_rPr)
-
-            from docx.text.run import Run
-            run_obj = Run(new_r, paragraph)
-            run_obj.text = part
-            if part.startswith(' ') or part.endswith(' ') or '  ' in part:
-                for t_elm in new_r.findall(qn('w:t')):
-                    t_elm.set(qn('xml:space'), 'preserve')
-
-            r_elm.addprevious(new_r)
-
-        parent = r_elm.getparent()
-        if parent is not None:
-            parent.remove(r_elm)
+        for node, mode in pieces:
+            replacement = OxmlElement('w:r')
+            replacement.attrib.update(run.attrib)
+            if run.rPr is not None:
+                replacement.append(copy.deepcopy(run.rPr))
+            replacement.append(node)
+            if mode is not None:
+                font = Run(replacement, paragraph).font
+                font.italic = mode
+                properties = replacement.get_or_add_rPr()
+                for name in ('w:i', 'w:iCs'):
+                    flag = properties.find(qn(name))
+                    if flag is None:
+                        flag = OxmlElement(name)
+                        properties.append(flag)
+                    flag.set(qn('w:val'), '1' if mode else '0')
+                sort_rpr_elements(properties)
+            run.addprevious(replacement)
+        run.getparent().remove(run)

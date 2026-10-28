@@ -59,7 +59,7 @@ def test_sto_full_compliance():
     format_paragraphs(doc_bold, classified_bold)
     assert any(r.bold is True and "база данных" in r.text for r in p_body.runs), "Полужирный термин был срезан!"
     assert any(r.italic is True and "HTTP" in r.text for r in p_body.runs), "Авторский курсив аббревиатуры HTTP был снят!"
-    assert any(not r.italic and "DNS" in r.text for r in p_body.runs), "Аббревиатура DNS была ошибочно выделена курсивом!"
+    assert any(r.italic and "DNS" in r.text for r in p_body.runs), "Латинская аббревиатура DNS должна быть выделена курсивом"
     print("  ✓ 3. Сохранение авторского полужирного и курсива (включая аббревиатуры) по п. 7.1.2 подтверждено")
 
     # 4. Перечисления по п. 7.4.12 СТО (набранные а) и вложенные 1))
@@ -168,13 +168,13 @@ def test_sto_full_compliance():
     rep_u = validate_document(doc_units, classified_u)
     assert any("устаревшее обозначение единицы времени «15 сек»" in w for w in rep_u.warnings)
     assert any("устаревшее обозначение единицы площади/объема" in w for w in rep_u.warnings)
-    assert any("перед знаком процента «%» обнаружен лишний пробел" in w for w in rep_u.warnings)
+    assert not any("перед знаком процента «%» обнаружен лишний пробел" in w for w in rep_u.warnings)
 
     cleaned = clean_run_text(sample_text)
     assert "15\u00A0с" in cleaned
     assert "20\u00A0м²" in cleaned
     assert "5\u00A0м³" in cleaned
-    assert "5%" in cleaned
+    assert "5\u00a0%" in cleaned
     assert "10\u00A0кг" in cleaned
     print("  ✓ 10. Валидация и автоисправление единиц измерения по ГОСТ 8.417 (с, м², м³, %, неразрывные пробелы) подтверждены")
 

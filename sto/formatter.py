@@ -12,7 +12,8 @@
 """
 from sto.colors import debug, debug_exception
 from sto.captions import figure_caption_text, write_figure_caption
-from .safe_text import replace_text
+from .safe_text import replace_text, visible_text
+from .page_layout import content_width_mm
 import os
 import sys
 import re
@@ -56,7 +57,7 @@ try:
         expand_word_auto_numbered_headings
     )
     from .classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line
-    from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text
+    from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing
     from .validator import validate_document
 except ImportError:
     debug_exception()
@@ -88,7 +89,7 @@ except ImportError:
         expand_word_auto_numbered_headings
     )
     from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line
-    from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text
+    from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing
     from sto.validator import validate_document
 
 
@@ -263,7 +264,7 @@ def configure_document_styles(doc: Document):
             pf_toc.space_after = Pt(0)
             pf_toc.left_indent = Mm(left_ind_mm)
             pf_toc.first_line_indent = Mm(0)
-            pf_toc.tab_stops.add_tab_stop(Mm(getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM)), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+            pf_toc.tab_stops.add_tab_stop(Mm(content_width_mm(doc)), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
         except Exception:
             debug_exception()
             pass
@@ -333,6 +334,8 @@ def setup_page_geometry_and_footers(doc: Document):
 
         # Обычный колонтитул - строго 12 pt Liberation Serif
         add_page_number_to_footer(section.footer, cfg.PRIMARY_FONT, cfg.FONT_SIZE_FOOTER)
+        if doc.settings.odd_and_even_pages_header_footer:
+            add_page_number_to_footer(section.even_page_footer, cfg.PRIMARY_FONT, cfg.FONT_SIZE_FOOTER)
 
         # Колонтитул первой страницы чист только для титульного листа (п. 7.2.2)
         if is_first_section:
@@ -861,7 +864,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                 continue
 
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
-            set_table_width(table, getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM))
+            set_table_width(table, content_width_mm(doc, table))
             header_rows_count = detect_header_row_count(table)
             set_table_borders_and_styling(table, header_rows_count=header_rows_count)
 
@@ -877,6 +880,8 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                     seen_tcs.add(cell._tc)
                     for p in cell.paragraphs:
                         clear_paragraph_borders(p)
+                        if not looks_like_code_line(p.text):
+                            replace_text(p, normalize_unit_spacing(visible_text(p)))
                         p.paragraph_format.line_spacing = 1.0
                         p.paragraph_format.space_before = Pt(0)
                         p.paragraph_format.space_after = Pt(0)
@@ -1173,6 +1178,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
         try:
             if getattr(p, '_element', None) is None or p._element.getparent() is None:
                 continue
+            current_width = content_width_mm(doc, p)
             if zone != DocumentZone.TOC_ABBR:
                 current_structural_name = ""
             if p_type == ParagraphType.STRUCTURAL_HEADING:
@@ -1250,7 +1256,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # Рисунок с подписью в одном абзаце (Shift+Enter)
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
-                clamp_drawing_width(p, getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM))
+                clamp_drawing_width(p, current_width)
 
                 write_figure_caption(p, meta.get('number', '1'), meta.get('title', ''))
 
@@ -1265,7 +1271,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # Рисунки (абзацы только с изображением)
             if has_drawing(p):
-                clamp_drawing_width(p, getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM))
+                clamp_drawing_width(p, current_width)
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -1297,7 +1303,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         pass
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
-                apply_latin_italics(p)
+                apply_latin_italics(p, units_upright=False)
                 continue
 
             # Структурные заголовки (ВВЕДЕНИЕ, ЗАКЛЮЧЕНИЕ, СПИСОК...)
@@ -1652,7 +1658,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.space_before = Pt(cfg.SPACING_FORMULA_BEFORE)
                 p.paragraph_format.space_after = Pt(cfg.SPACING_FORMULA_AFTER)
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                add_right_tab_stop(p, getattr(doc, '_content_width_mm', cfg.CONTENT_WIDTH_MM))
+                add_right_tab_stop(p, current_width)
 
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
@@ -1718,6 +1724,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                                  'toc' in (getattr(p.style, 'name', '') or '').lower() or \
                                  bool(safe_xpath(p, './/w:fldSimple[contains(@w:instr, "TOC")] | .//w:instrText[contains(., "TOC")]'))
                 if is_toc_section:
+                    add_right_tab_stop(p, current_width, leader='dot')
                     p.paragraph_format.line_spacing = 1.0
                     p.paragraph_format.space_before = Pt(0)
                     p.paragraph_format.space_after = Pt(0)
@@ -2158,8 +2165,6 @@ def process_docx_document(
     original = copy.deepcopy(doc)
     report = validate_document(original, analyze_document_zones(original, work_type=work_type), work_type=work_type)
     from .project_layout import PROJECT_TYPES, INFO_FIELDS, apply_project_layout
-    if work_type in PROJECT_TYPES:
-        doc._content_width_mm = 175.0
 
     # 1. Замена титульного листа на эталонный (при запросе)
     if replace_title:
@@ -2199,6 +2204,9 @@ def process_docx_document(
     from .figures import normalize_floating_figures
     normalize_reference_lists(doc, classified_items, report)
     normalize_floating_figures(classified_items, inline_figures, report)
+    project_first = None
+    if work_type in PROJECT_TYPES:
+        project_first = apply_project_layout(doc, classified_items, project_info)
 
     # Исходное состояние уже проверено до любых преобразований.
 
@@ -2207,6 +2215,9 @@ def process_docx_document(
 
     # 7. Форматирование абзацев по зонам + удаление паразитных пустых строк
     format_paragraphs(doc, classified_items, work_type=work_type)
+    for p, zone, kind, _ in classified_items:
+        if zone in (DocumentZone.BODY, DocumentZone.APPENDIX) and p._element is not None and p._element.getparent() is not None:
+            apply_latin_italics(p, units_upright=kind != ParagraphType.CODE_BLOCK)
 
     # 8. Нормализация списков (короткое тире –) и сносок (10 pt) по п. 7.4.12, 7.8.3 СТО
     normalize_numbering_bullet_markers(doc)
@@ -2214,7 +2225,7 @@ def process_docx_document(
         report.add_warning(warning)
 
     if work_type in PROJECT_TYPES:
-        apply_project_layout(doc, analyze_document_zones(doc, work_type=work_type), project_info)
+        project_first.paragraph_format.page_break_before = False
         missing = [key for key in INFO_FIELDS if not (project_info or {}).get(key)]
         if missing:
             report.add_warning('Основная надпись ЕСКД: заполните реквизиты через --project-info: ' + ', '.join(missing))

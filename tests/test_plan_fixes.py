@@ -8,6 +8,7 @@
 6. Цветной вывод в консоль (CLI) и чистый экспорт отчета без ANSI-кодов в файл.
 """
 import os
+from pathlib import Path
 import sys
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -310,9 +311,9 @@ def test_7_v133_fixes():
     from sto.formatter import format_paragraphs
 
     # 7.1 Проверка версии
-    assert __version__ in ('1.3.3', '1.3.3.1', '1.3.3.2', '1.3.3.3', '1.4.0'), f"Expected version 1.4.0, got {__version__}"
-    assert cfg.VERSION in ('1.3.3', '1.3.3.1', '1.3.3.2', '1.3.3.3', '1.4.0'), f"Expected config.VERSION 1.4.0, got {cfg.VERSION}"
-    print("  ✓ 7.1 Версия 1.4.0 подтверждена")
+    assert __version__ == cfg.VERSION
+    assert cfg.VERSION == (Path(__file__).resolve().parents[1] / '.version').read_text().strip()
+    print(f"  ✓ 7.1 Версия {cfg.VERSION} подтверждена")
 
     # 7.2 Защита цифровых и многоуровневых списков в numbering.xml
     doc_num = Document()

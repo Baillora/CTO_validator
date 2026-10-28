@@ -6,6 +6,7 @@
 3. Межабзацные интервалы: отсутствие двойных пустых строк перед заголовками после таблиц/рисунков и space_after = 0 пт для Heading 3.
 """
 import os
+from pathlib import Path
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if hasattr(sys.stdout, 'reconfigure'):
@@ -31,9 +32,9 @@ def test_v1332_all():
     print("\n=== ТЕСТЫ РЕЛИЗА v1.3.3.2 ===")
 
     # 1. Проверка версии программы v1.3.3.2
-    assert __version__ == '1.4.0', f"Ожидалась версия 1.4.0, получено {__version__}"
-    assert cfg.VERSION == '1.4.0', f"Ожидалась версия cfg.VERSION 1.4.0, получено {cfg.VERSION}"
-    print("  ✓ 1. Версия 1.4.0 подтверждена")
+    assert __version__ == cfg.VERSION
+    assert cfg.VERSION == (Path(__file__).resolve().parents[1] / '.version').read_text().strip()
+    print(f"  ✓ 1. Версия {cfg.VERSION} подтверждена")
 
     # 2. Очистка старых w:tcBorders и w:tblHeader в строках данных
     doc = Document()

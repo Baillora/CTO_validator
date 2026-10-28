@@ -189,8 +189,10 @@ def apply_project_layout(doc, classified_items, info=None):
                 section._sectPr.remove(reference)
         section.header.is_linked_to_previous = False
         section.first_page_header.is_linked_to_previous = False
+        section.even_page_header.is_linked_to_previous = False
         section.footer.is_linked_to_previous = False
         section.first_page_footer.is_linked_to_previous = False
+        section.even_page_footer.is_linked_to_previous = False
         section.different_first_page_header_footer = idx == 0
         section.left_margin, section.right_margin = Mm(25), Mm(10)
         section.top_margin = Mm(20)
@@ -199,7 +201,11 @@ def apply_project_layout(doc, classified_items, info=None):
         width, height = section.page_width.mm, section.page_height.mm
         _frame(section.header, width, height)
         _stamp(section.footer, False, info, width, height)
+        if doc.settings.odd_and_even_pages_header_footer:
+            _frame(section.even_page_header, width, height)
+            _stamp(section.even_page_footer, False, info, width, height)
         if idx == 0:
             _frame(section.first_page_header, width, height)
             _stamp(section.first_page_footer, True, info, width, height)
     first.paragraph_format.page_break_before = False
+    return first

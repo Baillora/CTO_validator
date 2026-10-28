@@ -450,9 +450,9 @@ def suppress_hyphens(paragraph):
     sort_ppr_elements(pPr)
 
 
-def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM):
+def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM, leader=None):
     """
-    Добавляет правый табулятор на позицию 170 мм для выравнивания номера формулы.
+    Добавляет правый табулятор на заданную рабочую ширину секции.
     Строго соблюдает последовательность элементов схемы OOXML (CT_PPr: w:tabs идет перед w:spacing и w:jc).
     """
     if paragraph is None or getattr(paragraph, '_p', None) is None:
@@ -466,8 +466,10 @@ def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM):
         for child in list(tabs):
             tabs.remove(child)
 
-    pos_dxa = str(int(position_mm * 56.7))
+    pos_dxa = str(Mm(position_mm).twips)
     tab = OxmlElement('w:tab')
+    if leader is not None:
+        tab.set(qn('w:leader'), leader)
     tab.set(qn('w:val'), 'right')
     tab.set(qn('w:pos'), pos_dxa)
     tabs.append(tab)
@@ -632,7 +634,7 @@ def set_table_borders_and_styling(table, header_rows_count: int = None):
 
 def set_table_width(table, width_mm: float = cfg.CONTENT_WIDTH_MM):
     """
-    Растягивает таблицу на заданную ширину в мм (рабочая область текста: 170 мм).
+    Устанавливает согласованную ширину таблицы, сетки и ячеек, сохраняя пропорции.
     """
     if table is None or getattr(table, '_tbl', None) is None:
         return
@@ -641,8 +643,33 @@ def set_table_width(table, width_mm: float = cfg.CONTENT_WIDTH_MM):
     if tblW is None:
         tblW = OxmlElement('w:tblW')
         tblPr.append(tblW)
-    tblW.set(qn('w:w'), str(int(width_mm * 56.7)))
+    total = Mm(width_mm).twips
+    tblW.set(qn('w:w'), str(total))
     tblW.set(qn('w:type'), 'dxa')
+    table.autofit = False
+    grid = table._tbl.find(qn('w:tblGrid'))
+    columns = list(grid) if grid is not None else []
+    if not columns:
+        return
+    old = [max(int(col.get(qn('w:w'), '1')), 1) for col in columns]
+    widths = [round(total * width / sum(old)) for width in old]
+    widths[-1] += total - sum(widths)
+    for col, width in zip(columns, widths):
+        col.set(qn('w:w'), str(width))
+    for row in table._tbl.findall(qn('w:tr')):
+        before = row.find('./' + qn('w:trPr') + '/' + qn('w:gridBefore'))
+        offset = int(before.get(qn('w:val'), '0')) if before is not None else 0
+        for cell in row.findall(qn('w:tc')):
+            props = cell.get_or_add_tcPr()
+            span = props.find(qn('w:gridSpan'))
+            count = int(span.get(qn('w:val'), '1')) if span is not None else 1
+            cell_width = props.find(qn('w:tcW'))
+            if cell_width is None:
+                cell_width = OxmlElement('w:tcW')
+                props.insert(0, cell_width)
+            cell_width.set(qn('w:w'), str(sum(widths[offset:offset + count])))
+            cell_width.set(qn('w:type'), 'dxa')
+            offset += count
 
 
 def remove_paragraph(paragraph):
