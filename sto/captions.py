@@ -100,12 +100,31 @@ def normalize_figure_title(title):
     return title
 
 
-def write_figure_caption(paragraph, number, title):
+def split_figure_sheet(title):
+    match = re.fullmatch(r'(.*?)\s*,\s*лист\s+(\d+)\s*\.?', title.strip(), re.IGNORECASE)
+    return (match.group(1).rstrip(',').strip(), int(match.group(2))) if match else (title, None)
+
+
+def figure_caption_label(number, title, sheet=None):
+    title, parsed_sheet = split_figure_sheet(title)
+    sheet = parsed_sheet if sheet is None else sheet
+    label = f'Рисунок {number}'
+    if title or sheet is None:
+        label += ' – ' + normalize_figure_title(title)
+    if sheet is not None:
+        label += f', лист {sheet}'
+    return label
+
+
+def write_figure_caption(paragraph, number, title, sheet=None):
     """Сохраняет номер SEQ перед названием, рисунки и закладки перекрестных ссылок.
 
     Повторный запуск не размножает поля. Поле с отсутствующим/несовпадающим
     cached-значением заменяется явным распознанным номером.
     """
+    title, parsed_sheet = split_figure_sheet(title)
+    sheet = parsed_sheet if sheet is None else sheet
+    label = figure_caption_label(number, title, sheet)
     structured = paragraph._p.xpath('.//w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sdt | .//w:hyperlink | .//w:customXml | .//w:smartTag')
     other_fields = any(not re.match(r'\s*SEQ\b', n.text or '', re.IGNORECASE)
                        for n in paragraph._p.xpath('.//w:instrText')) or any(
@@ -113,7 +132,7 @@ def write_figure_caption(paragraph, number, title):
                            for n in paragraph._p.xpath('.//w:fldSimple'))
     if structured or other_fields:
         from .safe_text import replace_text
-        return replace_text(paragraph, f'Рисунок {number} – {normalize_figure_title(title)}')
+        return replace_text(paragraph, label)
     parts = _parts(paragraph)
     source = ''.join(_visible(part) for part in parts)
     raw_match = cfg.RE_FIGURE_CAPTION.match(source.strip())
@@ -162,7 +181,7 @@ def write_figure_caption(paragraph, number, title):
         paragraph.add_run(number)
     for marker in markers['after_number']:
         paragraph._p.append(marker)
-    paragraph.add_run(' – ' + normalize_figure_title(title))
+    paragraph.add_run(label[len(f'Рисунок {number}'):])
     for marker in markers['after_title']:
         paragraph._p.append(marker)
     for note in notes:

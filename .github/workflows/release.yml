@@ -130,8 +130,13 @@ jobs:
         shell: pwsh
         run: |
           python -m tests.verify_result
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/test_v1332.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/test_compliance.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Компиляция sto.exe через PyInstaller
         if: env.SHOULD_RELEASE == 'true'

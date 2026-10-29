@@ -27,7 +27,7 @@ def _load_version() -> str:
             except Exception:
                 debug_exception()
                 pass
-    return '1.4.1'
+    return '1.4.2'
 
 # Версия программы (подтягивается из .version)
 VERSION = _load_version()
@@ -273,7 +273,7 @@ RE_TABLE_CAPTION = re.compile(
 )
 
 RE_FIGURE_CAPTION = re.compile(
-    r'^(Рисунок|Рис\.)\s*(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)(?:(?:\s*[-—–\.:]\s*|\s+)(.*))?$',
+    r'^(Рисунок|Рис\.)\s*(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)(?:(?:\s*[-—–\.:]\s*|\s+|\s*(?=,\s*лист\s+\d))(.*))?$',
     re.IGNORECASE
 )
 

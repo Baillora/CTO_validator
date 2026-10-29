@@ -1,0 +1,92 @@
+"""Чтение видимого содержимого для проверок без изменения документа."""
+import re
+
+from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
+
+
+def read_visible_text(owner):
+    fields = []
+    def visit(node):
+        if node.tag in {qn(name) for name in ('w:del', 'w:moveFrom', 'w:instrText',
+                       'w:drawing', 'w:pict', 'w:object', 'm:oMath', 'm:oMathPara')}:
+            return ''
+        if node.tag == qn('w:fldChar'):
+            kind = node.get(qn('w:fldCharType'))
+            if kind == 'begin':
+                fields.append(False)
+            elif kind == 'separate' and fields:
+                fields[-1] = True
+            elif kind == 'end' and fields:
+                fields.pop()
+            return ''
+        if node.tag == qn('w:t'):
+            return (node.text or '') if all(fields) else ''
+        if node.tag in {qn('w:tab'), qn('w:br'), qn('w:cr')}:
+            return ('\t' if node.tag == qn('w:tab') else '\n') if all(fields) else ''
+        return ''.join(visit(child) for child in node)
+    return visit(owner._element)
+
+
+def reference_paragraphs(doc, items, include_appendix=True):
+    """Основной текст и ячейки, включая вложенные таблицы, но не оглавление."""
+    metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
+    zone = 'TITLE_ASSIGNMENT'
+    allowed = {'BODY', 'APPENDIX'} if include_appendix else {'BODY'}
+    excluded = {'TABLE_CAPTION', 'FIGURE_CAPTION', 'DRAWING_WITH_CAPTION',
+                'FORMULA', 'CODE_BLOCK', 'APPENDIX_HEADING', 'STRUCTURAL_HEADING'}
+    for block in doc._body._element:
+        if block in metadata:
+            zone, kind = metadata[block]
+            if zone in allowed and kind not in excluded:
+                yield Paragraph(block, doc._body)
+        elif zone in allowed:
+            for node in block.iter(qn('w:p')):
+                if any(a.tag in {qn('w:del'), qn('w:moveFrom')} for a in node.iterancestors()):
+                    continue
+                yield Paragraph(node, doc._body)
+
+
+def normalize_title(text):
+    text = re.sub(r'\s+', ' ', text.replace('\u00a0', ' ').replace('\u202f', ' ')).strip().casefold()
+    return re.sub(r'^(\d+(?:\.\d+)*)\.(?=\s)', r'\1', text)
+
+
+def has_unit_spacing_issue(text):
+    text = re.sub(r'(?:https?://|www\.)\S+|\S+@\S+', '', text)
+    return bool(re.search(r'\d[%‰]|\d°[CFС]\b|°[ \t]+[CFС]\b', text))
+
+
+def extract_appendix_references(text):
+    from .classifier import LATIN_TO_CYRILLIC_LOOKALIKES
+    pattern = r'(?i:\bприложени[еяию](?:х|м|ми)?|(?<!\w)прил\.)\s+([А-ЯЁA-Z]\b(?:\s*(?:,|\bи\b)\s*[А-ЯЁA-Z]\b)*)'
+    return [LATIN_TO_CYRILLIC_LOOKALIKES.get(letter.strip(), letter.strip()) for m in re.finditer(pattern, text)
+            for letter in re.split(r'\s*(?:,|\bи\b)\s*', m.group(1))]
+
+
+def extract_formula_references(text):
+    number = r'(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)'
+    pattern = rf'\bформул[а-яё]*\s*(\({number}\)(?:\s*(?:,|\bи\b)\s*\({number}\))*)'
+    return [number for m in re.finditer(pattern, text, re.IGNORECASE)
+            for number in re.findall(r'\(([^)]+)\)', m.group(1))]
+
+
+def bibliography_issues(text):
+    """Пунктуация вне URL; реквизиты различаются для электронного ресурса."""
+    plain = re.sub(r'(?:https?://|www\.)\S+', '', text)
+    plain = plain.replace('\u00a0', ' ').replace('\u202f', ' ')
+    issues = []
+    if re.search(r'(?<!\s)//|//(?!\s)', plain):
+        issues.append('разделитель «//» должен отделяться пробелами с обеих сторон « // » (СТО Приложение Т)')
+    if re.search(r'(?:[а-яёa-z]|\.)(?:\s*:\s*)(?=[а-яёa-z])', plain, re.IGNORECASE):
+        # Проверяем каждый разделитель, а не наличие хотя бы одного правильного.
+        for match in re.finditer(r'(?<=[а-яёa-z.])\s*:\s*(?=[а-яёa-z])', plain, re.IGNORECASE):
+            if match.group() != ' : ':
+                issues.append('двоеточие в библиографическом описании должно отделяться пробелами « : » (СТО Приложение Т)')
+                break
+    electronic = bool(re.search(r'https?://|www\.|электронный ресурс|режим доступа|\bURL\b', text, re.IGNORECASE))
+    if electronic and not re.search(r'дата\s+обращения\s*:?\s*\d{1,2}\.\d{1,2}\.\d{4}\b', text, re.IGNORECASE):
+        issues.append('для электронного ресурса рекомендуется указать дату обращения в формате ДД.ММ.ГГГГ (СТО Приложение Т)')
+    if not electronic and not re.search(r'\b(?:1[5-9]\d{2}|20\d{2})\b', text):
+        issues.append('не указан год издания; проверьте библиографическое описание (СТО п. 7.9)')
+    return issues

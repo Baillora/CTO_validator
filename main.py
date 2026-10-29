@@ -150,9 +150,9 @@ def process_single_file(
         report.save_to_file(report_path)
         result['success'] = True
         result['errors_count'] = len(report.errors)
-        result['warnings_count'] = len(report.warnings)
+        result['warnings_count'] = len(report.warnings) + len(report.pending_fixes)
         result['errors'] = report.errors
-        result['warnings'] = report.warnings
+        result['warnings'] = report.warnings + report.pending_fixes
         result['report_obj'] = report
 
     except PermissionError:
@@ -178,9 +178,9 @@ def process_single_file(
             result['report_path'] = alt_report
             result['success'] = True
             result['errors_count'] = len(report.errors)
-            result['warnings_count'] = len(report.warnings)
+            result['warnings_count'] = len(report.warnings) + len(report.pending_fixes)
             result['errors'] = report.errors
-            result['warnings'] = report.warnings
+            result['warnings'] = report.warnings + report.pending_fixes
             result['report_obj'] = report
         except Exception as e2:
             debug_exception()

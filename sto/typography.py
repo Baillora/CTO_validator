@@ -15,6 +15,14 @@ import copy
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+# Латинские обозначения СИ и распространённых внесистемных единиц.
+_PREFIX = r'(?:da|[YZEPTGMkhdcmunpfazyμµ])?'
+_BASE = r'(?:mol|kat|rad|sr|Hz|Pa|Wb|Bq|Gy|Sv|Ohm|Ω|cd|[mgsAKNJVWCFSTHL])'
+_POWER = r'(?:\^?[+−-]?\d+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)?'
+_UNIT_ATOM = rf'(?:°[CFС]|min|[hld]|{_PREFIX}{_BASE}){_POWER}'
+_LATIN_UNIT = rf'{_UNIT_ATOM}(?:[ \t]*[/·⋅*][ \t]*{_UNIT_ATOM})*'
+_NUMBER_UNIT = re.compile(rf'(?<![\w])[+−-]?\d+(?:[.,]\d+)?(?:[eE][+−-]?\d+)?[ \t\u00a0\u202f]*(?P<unit>{_LATIN_UNIT})(?![\w])')
+
 try:
     from .xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath, sort_rpr_elements
     from . import config as cfg
@@ -154,7 +162,8 @@ def normalize_unit_spacing(text):
     def normalize(fragment):
         fragment = re.sub(rf'(?<=\d){horizontal}([%‰])', '\u00a0' + r'\1', fragment)
         fragment = re.sub(rf'(?<=\d){horizontal}°{horizontal}([CFС])\b', '\u00a0°' + r'\1', fragment)
-        return re.sub(rf'(?<=\d)[ \t\u00a0\u202f]+([°′″])(?!{horizontal}[CFС]\b)', r'\1', fragment)
+        fragment = re.sub(rf'(?<=\d)[ \t\u00a0\u202f]+([°′″])(?!{horizontal}[CFС]\b)', r'\1', fragment)
+        return _NUMBER_UNIT.sub(lambda m: m.group()[:m.start('unit') - m.start()].rstrip(' \t\u00a0\u202f') + '\u00a0' + m.group('unit'), fragment)
     protected = r'(?:https?://|www\.)\S+|\S+@\S+'
     result, start = [], 0
     for match in re.finditer(protected, text):
@@ -213,9 +222,9 @@ def apply_latin_italics(paragraph, units_upright=True):
     text = ''.join(value for _, value, _ in tokens)
     unit_positions = set()
     if units_upright:
-        symbols = r'°[CFС]|kg|mg|mm|cm|km|ms|min|kW|MW|kJ|kPa|MPa|kHz|MHz|GHz|Hz|Pa|m|g|s|h|A|V|W|J|N|K'
-        for match in re.finditer(r'(?<![\w])[+−-]?\d+(?:[.,]\d+)?[ \t\u00a0\u202f]+(?P<unit>' + symbols + r')\b', text):
+        for match in _NUMBER_UNIT.finditer(text):
             unit_positions.update(range(match.start('unit'), match.end('unit')))
+            unit_positions.update(i for i in range(match.start(), match.start('unit')) if text[i] in 'eE')
     protected = {qn('w:ins'), qn('w:del'), qn('w:moveFrom'), qn('w:moveTo'), qn('w:sdt')}
     for run in list(paragraph._p.iter(qn('w:r'))):
         nodes = [node for node in run if node.tag == qn('w:t') and node in offsets]

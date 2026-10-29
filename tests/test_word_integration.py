@@ -19,6 +19,21 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_project_first_page_and_actual_layout_checks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / 'project.docx', Path(folder) / 'project-out.docx'
+            doc = Document()
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            for index in range(140):
+                doc.add_paragraph(f'Короткая строка проекта номер {index}.')
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kp', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            result = Document(output)
+            self.assertGreaterEqual(len(result.sections), 2, report.warnings)
+            self.assertAlmostEqual(result.sections[0].bottom_margin.mm, 60, delta=.1)
+            self.assertAlmostEqual(result.sections[1].bottom_margin.mm, 35, delta=.1)
+
     def test_multipage_table_with_merged_two_row_header(self):
         with tempfile.TemporaryDirectory() as folder:
             source, output = Path(folder) / 'source.docx', Path(folder) / 'output.docx'

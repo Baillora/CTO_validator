@@ -8,7 +8,7 @@
 - ZONE_APPENDIX: приложения (поддержка подразделов А.1, Б.1.1 по п. 7.10.5)
 """
 from sto.colors import debug, debug_exception
-from sto.captions import figure_caption_text
+from sto.captions import figure_caption_text, split_figure_sheet
 import re
 from enum import Enum
 from typing import List, Tuple
@@ -266,7 +266,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             if raw_num.upper().startswith(f'{lat}.'):
                 raw_num = f'{cyr}.{raw_num[2:]}'
         meta['number'] = raw_num
-        meta['title'] = m_fig.group(3) or ''
+        meta['title'], meta['sheet'] = split_figure_sheet(m_fig.group(3) or '')
         return (ParagraphType.DRAWING_WITH_CAPTION if has_drawing(p) else ParagraphType.FIGURE_CAPTION), meta
 
     # 1. Листинги кода

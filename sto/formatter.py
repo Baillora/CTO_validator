@@ -1258,7 +1258,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
                 clamp_drawing_width(p, current_width)
 
-                write_figure_caption(p, meta.get('number', '1'), meta.get('title', ''))
+                write_figure_caption(p, meta.get('number', '1'), meta.get('title', ''), meta.get('sheet'))
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -1606,7 +1606,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ПОДПИСЬ РИСУНКА (п. 7.7.3: по центру, 12 пт, без точки, не жирный, 0/0 pt)
             if p_type == ParagraphType.FIGURE_CAPTION:
                 number = meta.get('number', '1')
-                write_figure_caption(p, number, meta.get('title') or '')
+                write_figure_caption(p, number, meta.get('title') or '', meta.get('sheet'))
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
@@ -2085,6 +2085,9 @@ def update_document_via_word_com(docx_path: str, report=None) -> bool:
 
         # Разрезание через XML сохраняет всю шапку и отношения пакета.
         from .word_layout import paginate_tables, update_page_statistics
+        if report is not None:
+            from .word_checks import compact_project_first_section
+            compact_project_first_section(doc_com, report)
         for warning in paginate_tables(doc_com):
             if report is not None:
                 report.add_warning(warning)
@@ -2115,12 +2118,21 @@ def update_document_via_word_com(docx_path: str, report=None) -> bool:
 
         if report is not None:
             update_page_statistics(doc_com, report)
+            try:
+                from .word_checks import check_word_layout
+                check_word_layout(doc_com, report, report.work_type)
+            except Exception:
+                debug_exception()
+                report.stats['layout_checked'] = False
+                report.add_warning('Не удалось завершить проверку фактической вёрстки Word; проверьте строки около заголовков, страницы объектов и объём разделов вручную')
         doc_com.Save()
         return True
     except Exception:
         debug_exception()
         if report is not None:
             report.stats['pages_count'] = None
+            report.stats['layout_checked'] = False
+            report.auto_fixed = [msg for msg in report.auto_fixed if not msg.startswith('КП/ДП: резерв 60 мм')]
         return False
     finally:
         if doc_com is not None:
@@ -2164,6 +2176,10 @@ def process_docx_document(
     # чтобы отчет отражал оригинал до замены титула, стилей, полей и таблиц.
     original = copy.deepcopy(doc)
     report = validate_document(original, analyze_document_zones(original, work_type=work_type), work_type=work_type)
+    original_scopes = dict(zip(original._element.iter(qn('w:p')), doc._element.iter(qn('w:p'))))
+    original_scopes.update(zip((s._sectPr for s in original.sections), (s._sectPr for s in doc.sections)))
+    report._proposals = [(rule, original_scopes.get(scope, scope), msg) for rule, scope, msg in report._proposals]
+    initial_warning_count = len(report.warnings)
     from .project_layout import PROJECT_TYPES, INFO_FIELDS, apply_project_layout
 
     # 1. Замена титульного листа на эталонный (при запросе)
@@ -2247,6 +2263,7 @@ def process_docx_document(
     debug(f'DOCX сохранен: {output_path}')
 
     # 9. Автоматическое обновление оглавления и полей через MS Word COM (на Windows)
+    updated = False
     if update_word:
         updated = update_document_via_word_com(output_path, report=report)
         if updated:
@@ -2254,4 +2271,16 @@ def process_docx_document(
         else:
             report.add_warning('Word COM недоступен или обновление не завершено: пагинация, оглавление и продолжения таблиц требуют ручной проверки')
 
+    # Повторно открываем именно сохранённый результат, в том числе после Word.
+    result = Document(output_path)
+    scope_map = dict(zip(doc._element.iter(qn('w:p')), result._element.iter(qn('w:p'))))
+    scope_map.update(zip((s._sectPr for s in doc.sections), (s._sectPr for s in result.sections)))
+    checked = validate_document(result, analyze_document_zones(result, work_type=work_type), work_type=work_type)
+    report.reconcile_fixes(checked, scope_map, conservative=updated)
+    runtime_warnings = report.warnings[initial_warning_count:]
+    report.warnings = list(dict.fromkeys(checked.warnings + runtime_warnings))
+    report.errors = checked.errors
+    report.stats.update(collect_output_stats(result))
+    if not updated:
+        report.add_warning('Не проверено без Microsoft Word: фактическое число строк около заголовков, страницы ссылок и объектов, объём разделов в страницах')
     return report

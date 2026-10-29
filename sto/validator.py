@@ -12,7 +12,10 @@
 9. Экспорт отчета нормоконтроля в отдельный текстовый файл
 """
 from sto.colors import debug_exception
-from sto.captions import figure_caption_text, normalize_figure_title
+from sto.captions import figure_caption_text, figure_caption_label
+from .validation_helpers import (read_visible_text, reference_paragraphs, normalize_title,
+                                 extract_appendix_references, extract_formula_references,
+                                 bibliography_issues, has_unit_spacing_issue)
 import os
 import re
 from typing import List, Dict, Any, Optional, Tuple
@@ -55,6 +58,8 @@ class NormocontrolReport:
         self.auto_fixed: List[str] = []
         self.warnings: List[str] = []
         self.errors: List[str] = []
+        self._proposals = []
+        self._scope = None
         self.stats: Dict[str, Any] = {
             'paragraphs_count': 0,
             'tables_count': 0,
@@ -62,10 +67,41 @@ class NormocontrolReport:
             'appendices_count': 0,
             'sources_count': 0,
             'pages_count': None,
+            'layout_checked': False,
         }
 
     def add_auto_fixed(self, msg: str):
         self.auto_fixed.append(msg)
+
+    def propose_fix(self, rule, msg):
+        self._proposals.append((rule, self._scope, msg))
+
+    @property
+    def pending_fixes(self):
+        labels = {
+            'margins': 'поля страницы', 'page_size': 'формат страницы',
+            'title_footer': 'скрытие номера титульной страницы', 'page_numbers': 'нумерация страниц',
+            'where': 'слово «где» перед пояснением формулы', 'units': 'пробелы при процентах и температуре',
+            'table_period': 'точка в конце подписи таблицы', 'figure_period': 'точка в конце подписи рисунка',
+            'heading_period': 'точка в конце заголовка', 'formula_comma': 'запятая между формулами',
+            'figure_caption': 'формат подписи рисунка',
+        }
+        result = []
+        for rule, _, msg in self._proposals:
+            location = re.match(r'^(?:Секция \d+|Абзац \d+|Строка \d+|Ячейка таблицы)', msg)
+            result.append(f'{location.group() if location else "Документ"}: требуется исправить — {labels.get(rule, rule)}')
+        return result
+
+    def reconcile_fixes(self, after, scope_map=None, conservative=False):
+        """Подтверждает только проверки, исчезнувшие из сохранённого результата."""
+        scope_map = scope_map or {}
+        unresolved = {(rule, scope) for rule, scope, _ in after._proposals}
+        unresolved_rules = {rule for rule, _, _ in after._proposals}
+        for rule, scope, msg in self._proposals:
+            remains = rule in unresolved_rules if conservative else (rule, scope_map.get(scope, scope)) in unresolved
+            if not remains:
+                self.add_auto_fixed(msg)
+        self._proposals = after._proposals
 
     def add_warning(self, msg: str):
         self.warnings.append(msg)
@@ -88,11 +124,15 @@ class NormocontrolReport:
         lines.append(f"  * Приложений: {self.stats['appendices_count']}")
         lines.append(f"  * Источников в списке литературы: {self.stats['sources_count']}")
         lines.append(f"  * Страниц: {self.stats['pages_count'] if self.stats['pages_count'] is not None else 'не определено (нужен Word)'}")
+        lines.append('  * Фактическая вёрстка: ' + ('проверена через Microsoft Word' if self.stats.get('layout_checked') else 'не проверена'))
         lines.append("-" * 70)
 
-        if not self.errors and not self.warnings and not self.auto_fixed:
+        if self.pending_fixes:
+            lines.append(f"Остались исправления, не подтверждённые в результате ({len(self.pending_fixes)}):")
+            lines.extend(f"  [*] {msg}" for msg in self.pending_fixes)
+        if not self.errors and not self.warnings and not self.auto_fixed and not self.pending_fixes:
             lines.append("[OK] Замечаний нормоконтроля не обнаружено. По реализованным проверкам замечаний нет. Это не подтверждает полное соответствие СТО; проверьте итоговую верстку вручную.")
-        elif not self.errors and not self.warnings:
+        elif not self.errors and not self.warnings and not self.pending_fixes:
             lines.append("[OK] По реализованным проверкам ручных замечаний нет. Требуется проверка итоговой верстки.")
             if self.auto_fixed:
                 lines.append(f"\nАвтоматически исправлено скриптом ({len(self.auto_fixed)}):")
@@ -369,31 +409,37 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     # Проверяем все секции, включая исходные перезапуски нумерации.
     for i, sec in enumerate(doc.sections):
+        report._scope = sec._sectPr
         margins = [sec.left_margin, sec.right_margin, sec.top_margin, sec.bottom_margin]
+        expected_margins = (25, 15, 20, 20)
+        if work_type in ('kp', 'dp') and sec.right_margin is not None and abs(sec.right_margin.mm - 10) < 1:
+            bottom = 60 if sec.bottom_margin is not None and abs(sec.bottom_margin.mm - 60) < 1 else 35
+            expected_margins = (25, 10, 20, bottom)
         if any(value is None or abs(value.mm - expected) > 1.0
-               for value, expected in zip(margins, (25, 15, 20, 20))):
-            report.add_auto_fixed(
+               for value, expected in zip(margins, expected_margins)):
+            report.propose_fix('margins',
                 f"Секция {i + 1}: исходные поля документа не соответствовали СТО п. 7.1.4 "
                 "(25 / 15 / 20 / 20 мм). Исправлено скриптом")
         # СТО допускает А3, альбомную ориентацию и большие форматы приложений.
         dims = sorted([sec.page_width.mm, sec.page_height.mm])
         if not any(all(abs(v - e) < 2 for v, e in zip(dims, size))
                    for size in ((210, 297), (297, 420), (420, 594), (594, 841))):
-            report.add_auto_fixed(
+            report.propose_fix('page_size',
                 f"Секция {i + 1}: исходный формат страницы {dims[0]:.1f} x {dims[1]:.1f} мм "
                 "нормализован по СТО п. 7.1.1")
         if i == 0 and not sec.different_first_page_header_footer:
-            report.add_auto_fixed(
+            report.propose_fix('title_footer',
                 "На титульном листе не было настроено скрытие номера страницы "
                 "(СТО п. 7.2.2). Исправлено скриптом")
         for num in sec._sectPr.findall(qn('w:pgNumType')):
             if num.get(qn('w:start')) is not None or num.get(qn('w:fmt'), 'decimal') != 'decimal':
-                report.add_auto_fixed(
+                report.propose_fix('page_numbers',
                     f"Секция {i + 1}: устранен перезапуск/неарабский формат нумерации страниц "
                     "для сквозной арабской нумерации (СТО п. 7.2.1)")
 
     table_numbers = []
     figure_numbers = []
+    figure_sheets = {}
     formula_numbers = []
     section_numbers = []
     appendix_letters = []
@@ -408,10 +454,11 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     current_structural_name = ""
 
     for idx, (p, zone, p_type, meta) in enumerate(classified_items, start=1):
-        text = p.text.strip()
+        report._scope = p._p
+        text = read_visible_text(p).strip()
 
         if meta.get('missing_where'):
-            report.add_auto_fixed(f'Абзац {idx}: перед первым пояснением символа формулы добавлено «где» (СТО п. 7.5.5)')
+            report.propose_fix('where', f'Абзац {idx}: перед первым пояснением символа формулы добавлено «где» (СТО п. 7.5.5)')
 
         # Контроль пустых строк на титульном листе и проверка шапки (п. 7.1.2 СТО)
         if zone.value == "TITLE_ASSIGNMENT":
@@ -551,9 +598,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     f"Абзац {idx}: обнаружено устаревшее обозначение единицы площади/объема «{m_sq.group(0)}» "
                     f"(п. 7.3.5 СТО, ГОСТ 8.417: следует использовать «м²» / «м³»)"
                 )
-            m_unit = re.search(r'\d[%‰]|\d°[CFС]\b|°[ \t]+[CFС]\b', text)
-            if m_unit:
-                report.add_auto_fixed(
+            if has_unit_spacing_issue(text):
+                report.propose_fix('units',
                     f"Абзац {idx}: исправлено отделение числа от знака процента/единицы температуры "
                     "(СТО п. 7.3.5, ГОСТ 8.417: «70 %», «20 °C»; угловые градусы пишутся без пробела)"
                 )
@@ -589,15 +635,15 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             # Проверка точки в конце заголовка и подписей (п. 7.4.4, 7.4.9, 7.6.3, 7.7.3)
             if text.endswith('.'):
                 if p_type.value == "TABLE_CAPTION":
-                    report.add_auto_fixed(
+                    report.propose_fix('table_period',
                         f"Строка {idx} ('{text[:50]}...'): точка в конце подписи таблицы (СТО п. 7.6.3: в конце названия таблицы точка не ставится) — автоматически удалена"
                     )
                 elif p_type.value in ("FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
-                    report.add_auto_fixed(
+                    report.propose_fix('figure_period',
                         f"Строка {idx} ('{text[:50]}...'): точка в конце подписи рисунка (СТО п. 7.7.3: в конце подрисуночной подписи точка не ставится) — автоматически удалена"
                     )
                 else:
-                    report.add_auto_fixed(
+                    report.propose_fix('heading_period',
                         f"Строка {idx} ('{text[:50]}...'): точка в конце заголовка (СТО п. 7.4.4, 7.4.9: заголовки без точки в конце) — автоматически удалена"
                     )
 
@@ -624,13 +670,15 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             if next_p_type == "FORMULA":
                 f_expr = re.sub(r'\s*\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\)\s*$', '', text).strip()
                 if not f_expr.endswith((',', ';')):
-                    report.add_auto_fixed(
+                    report.propose_fix('formula_comma',
                         f"Строка {idx}: формулы, следующие одна за другой и не разделенные текстом, разделены запятой (СТО п. 7.5.8)"
                     )
 
         # 3. Регистрация номеров таблиц и рисунков + проверка нумерации в Приложениях (п. 7.6.5, 7.7.6 СТО)
         if p_type.value == "TABLE_CAPTION":
             report.stats['tables_count'] += 1
+            if not meta.get('title', '').strip():
+                report.add_warning(f'Строка {idx}: необходимо добавить наименование таблицы {meta.get("prefix", "")} (СТО п. 7.6.3)')
             if 'prefix' in meta:
                 t_num_match = re.search(r'(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', meta['prefix'])
                 if t_num_match:
@@ -652,17 +700,27 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         elif p_type.value in ("FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
             title = meta.get('title') or ''
-            expected = f"Рисунок {meta.get('number', '1')} – {normalize_figure_title(title)}"
-            if not title.strip():
+            sheet = meta.get('sheet')
+            expected = figure_caption_label(meta.get('number', '1'), title, sheet)
+            if not title.strip() and sheet in (None, 1):
                 report.add_warning(f'Строка {idx}: у рисунка отсутствует обязательное наименование (СТО п. 7.7.3)')
             elif figure_caption_text(p, drop_extra_sequences=False) != expected:
-                report.add_auto_fixed(
+                report.propose_fix('figure_caption',
                     f'Строка {idx}: подпись рисунка приведена к формату «{expected}» '
                     '(СТО п. 7.7.3: «Рисунок N – Название», с заглавной буквы, без точки в конце)')
-            report.stats['figures_count'] += 1
+            if sheet is None or meta.get('number') not in figure_sheets:
+                report.stats['figures_count'] += 1
             if 'number' in meta:
                 num_val = meta['number']
-                figure_numbers.append(num_val)
+                if sheet is None or num_val not in figure_sheets:
+                    figure_numbers.append(num_val)
+                if sheet is not None:
+                    previous_sheet = figure_sheets.get(num_val, 0)
+                    if sheet != previous_sheet + 1:
+                        report.add_warning(f'Рисунок {num_val}: нарушена последовательность листов — после {previous_sheet} указан лист {sheet} (СТО п. 7.7.4)')
+                    if sheet > 1 and title.strip():
+                        report.add_warning(f'Рисунок {num_val}, лист {sheet}: на продолжении указывают номер рисунка и листа без повторения наименования (СТО п. 7.7.4)')
+                    figure_sheets[num_val] = sheet
                 if zone.value == "APPENDIX" or meta.get('in_appendix'):
                     app_let = meta.get('appendix_letter')
                     if not re.match(r'^[А-ЯA-Z]\.\d+', num_val):
@@ -701,27 +759,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     f"Запись в списке источников («{text[:50]}...») не пронумерована (п. 7.9.2 СТО: записи нумеруются арабскими цифрами)"
                 )
 
-            if not re.search(r'\b(19\d\d|20\d\d)\b', text):
-                report.add_warning(
-                    f"Источник в списке литературы («{text[:50]}...»): не указан год издания (СТО п. 7.9, ГОСТ Р 7.0.5–2008)"
-                )
-            if any(k in text.lower() for k in ['url', 'http://', 'https://', 'электронный ресурс', 'режим доступа']):
-                if not re.search(r'(?:дата\s+обращения|режим\s+доступа)\b', text, re.IGNORECASE):
-                    report.add_warning(
-                        f"Электронный ресурс в списке литературы («{text[:50]}...»): "
-                        f"рекомендуется указать дату обращения / режим доступа (СТО Приложение Т, примеры Т.3, Т.4)"
-                    )
-
-            # Проверка пунктуационных разделителей библиографического описания (СТО Приложение Т, ГОСТ Р 7.0.5–2008)
-            if '//' in text and ' // ' not in text:
-                report.add_warning(
-                    f"Источник в списке литературы («{text[:50]}...»): разделитель «//» должен отделяться пробелами с обеих сторон « // » (СТО Приложение Т)"
-                )
-            if ':' in text and ' : ' not in text and not re.search(r'https?:|ISBN:|ISSN:', text, re.IGNORECASE):
-                if re.search(r'(?:[а-яёА-ЯЁa-zA-Z]|\.)\s*:\s*[а-яёА-ЯЁa-zA-Z]', text):
-                    report.add_warning(
-                        f"Источник в списке литературы («{text[:50]}...»): двоеточие в библиографическом описании должно отделяться пробелами « : » (СТО Приложение Т)"
-                    )
+            for issue in bibliography_issues(text):
+                report.add_warning(f'Источник в списке литературы («{text[:50]}...»): {issue}')
 
             # Проверка порядка иностранных источников (СТО п. 7.9.4: сначала на русском, затем на иностранных языках)
             clean_entry = re.sub(r'^\s*(?:\d+[\.\)]|\(?\d+\)|[-•*])\s*', '', text).strip()
@@ -757,6 +796,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     break
 
         body_tables_count = 0
+        seen_cells = set()
         for table in doc.tables:
             if first_body_idx is not None and table._element in body_oxml:
                 if body_oxml.index(table._element) < first_body_idx:
@@ -765,10 +805,16 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             # Проверка шапки и нумерованных формул внутри таблиц
             for r_idx, row in enumerate(table.rows):
                 for cell in row.cells:
+                    if cell._tc in seen_cells:
+                        continue
+                    seen_cells.add(cell._tc)
                     for p_cell in cell.paragraphs:
-                        c_txt = p_cell.text.strip()
+                        report._scope = p_cell._p
+                        c_txt = read_visible_text(p_cell).strip()
                         if not c_txt:
                             continue
+                        if has_unit_spacing_issue(c_txt):
+                            report.propose_fix('units', 'Ячейка таблицы: исправлено отделение числа от знака процента/единицы температуры (ГОСТ 8.417)')
                         # СТО п. 7.6.8: в конце заголовков и подзаголовков таблиц точки не ставят
                         if r_idx == 0 and c_txt.endswith('.') and not re.search(r'\b(?:т\.д|т\.п|руб|г|с)\.$', c_txt):
                             report.add_warning(
@@ -790,16 +836,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     # 4. Проверка обязательных ссылок в тексте (п. 7.6.7, 7.7.7)
     # Исключаем сами подписи таблиц/рисунков и титульный лист, чтобы исключить самосрабатывание
-    text_corpus_for_refs = []
-    for p_item, z_item, pt_item, _ in classified_items:
-        if z_item.value == "TITLE_ASSIGNMENT":
-            continue
-        if pt_item.value in ("TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
-            continue
-        p_t = p_item.text.strip()
-        if p_t:
-            text_corpus_for_refs.append(p_t)
+    text_corpus_for_refs = [read_visible_text(p) for p in reference_paragraphs(doc, classified_items)]
     ref_search_text = " ".join(text_corpus_for_refs)
+    cited_sources = set().union(*(extract_citation_sources(text) for text in text_corpus_for_refs))
 
     for t_num in table_numbers:
         status, match_text = check_reference_in_text('tab', t_num, ref_search_text)
@@ -864,7 +903,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
 
     # Проверка ссылок на библиографические источники (п. 7.8.2, 7.8.4 СТО)
-    if report.stats['sources_count'] > 0:
+    if report.stats['sources_count'] > 0 or cited_sources:
         bad_refs = [n for n in cited_sources if n not in source_numbers] if all(n is not None for n in source_labels.values()) else []
         if bad_refs:
             report.add_error(
@@ -892,21 +931,27 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 )
 
     # Проверка ссылок на приложения в тексте (СТО п. 7.10.2)
-    body_paragraphs_text = [
-        p_item.text.strip() for p_item, z_item, pt_item, _ in classified_items
-        if pt_item.value != "APPENDIX_HEADING" and z_item.value not in ("TITLE_ASSIGNMENT", "APPENDIX")
-    ]
+    body_paragraphs_text = [read_visible_text(p) for p in reference_paragraphs(doc, classified_items, include_appendix=False)]
     body_text_for_apps = " ".join(body_paragraphs_text)
-
+    app_refs = extract_appendix_references(body_text_for_apps)
+    for app_let in sorted(set(app_refs) - set(appendix_letters)):
+        report.add_error(f'Ссылка на несуществующее приложение {app_let} (СТО п. 7.10.2)')
+    if len(appendix_letters) != len(set(appendix_letters)):
+        report.add_error('Обнаружены повторяющиеся обозначения приложений (СТО п. 7.10.2)')
+    first_mentions = list(dict.fromkeys(letter for letter in app_refs if letter in appendix_letters))
+    if first_mentions != [letter for letter in appendix_letters if letter in first_mentions]:
+        report.add_warning('Порядок приложений не соответствует порядку первого упоминания в тексте (СТО п. 7.10.2)')
     for app_let in sorted(set(appendix_letters)):
         if not app_let or app_let not in VALID_APPENDIX_LETTERS:
             continue
-        ref_pattern = rf'(?:\bприложени[иеях]|(?<!\w)прил\.)\s+{re.escape(app_let)}\b'
-        if not re.search(ref_pattern, body_text_for_apps, re.IGNORECASE):
+        if app_let not in app_refs:
             report.add_warning(
                 f"На Приложение {app_let} не найдена ссылка в основном тексте документа "
                 f"(СТО п. 7.10.2: на каждое приложение в тексте должна быть ссылка вида «...приведено в приложении {app_let}»)"
             )
+
+    for number in sorted(set(extract_formula_references(ref_search_text)) - set(formula_numbers)):
+        report.add_error(f'Ссылка на несуществующую формулу ({number}) (СТО п. 7.5.6)')
 
     # Подсчет объема и содержательных элементов Введения (СТО п. 6.6)
     if not work_type or work_type in ('bachelor', 'master', 'specialist', 'kp', 'kr', 'nkr'):
@@ -924,11 +969,6 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         if intro_paragraphs:
             intro_text_all = " ".join(intro_paragraphs).lower()
-            if 0 < len(intro_paragraphs) < 6:
-                report.add_warning(
-                    f"Объем раздела «ВВЕДЕНИЕ» составляет всего {len(intro_paragraphs)} абз. "
-                    f"(по п. 6.6 СТО рекомендуемый объем введения — 2–4 страницы, обычно не менее 6–8 абзацев)"
-                )
             if 'актуальн' not in intro_text_all:
                 report.add_warning("В разделе «ВВЕДЕНИЕ» не обнаружено обоснование актуальности темы (СТО п. 6.6)")
             if 'цель' not in intro_text_all or 'задач' not in intro_text_all:
@@ -950,8 +990,6 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     in_concl = False
                 elif pt_item.value != "EMPTY" and p_item.text.strip():
                     concl_paragraphs_count += 1
-        if concl_paragraphs_count > 25:
-            report.add_warning("Объем раздела «ЗАКЛЮЧЕНИЕ» для ВКР СПО превышает 5 страниц (СТО п. 6.8)")
 
     # Проверка структуры Аннотации (СТО п. 6.3.3–6.3.6)
     annot_items = []
@@ -1120,9 +1158,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         )
 
     # 8. Проверка соответствия ручного оглавления реальным заголовкам (СТО п. 6.4.1)
-    if len(manual_toc_entries) >= 2:
+    if manual_toc_entries:
         def norm_title(s: str) -> str:
-            return re.sub(r'[^а-яёa-z0-9]', '', s.lower())
+            return normalize_title(s)
 
         toc_norms = [norm_title(t[0]) for t in manual_toc_entries]
 
@@ -1131,10 +1169,10 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             h_norm = norm_title(h_text)
             if not h_norm:
                 continue
-            if h_type in ("HEADING_1", "STRUCTURAL_HEADING"):
+            if h_type in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4", "STRUCTURAL_HEADING", "APPENDIX_HEADING"):
                 if any(k in h_text.upper() for k in ['АННОТАЦИЯ', 'ABSTRACT', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ']):
                     continue
-                matched = any(h_norm == tn or h_norm in tn or tn in h_norm for tn in toc_norms)
+                matched = h_norm in toc_norms
                 if not matched:
                     report.add_warning(
                         f"Раздел «{h_text[:60]}» присутствует в тексте документа, но не найден в содержании "
@@ -1147,11 +1185,17 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             t_norm = norm_title(t_title)
             if not t_norm:
                 continue
-            matched = any(t_norm == dn or t_norm in dn or dn in t_norm for dn in doc_norms)
+            matched = t_norm in doc_norms
             if not matched:
                 report.add_warning(
                     f"Пункт оглавления «{t_title[:60]}» не найден среди заголовков в тексте документа "
                     f"(СТО п. 6.4.1: наименования в содержании должны точно соответствовать заголовкам в тексте)"
                 )
+
+        matched_order = [doc_norms.index(title) for title in toc_norms if title in doc_norms]
+        if matched_order != sorted(matched_order):
+            report.add_warning('Порядок пунктов содержания не соответствует порядку заголовков в тексте (СТО п. 6.4.1)')
+        if len(toc_norms) != len(set(toc_norms)):
+            report.add_warning('В содержании обнаружены повторяющиеся пункты; проверьте номера и заголовки (СТО п. 6.4.1)')
 
     return report

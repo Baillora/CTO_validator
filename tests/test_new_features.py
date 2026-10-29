@@ -105,10 +105,10 @@ def test_report_categories():
     report = validate_document(doc, items, work_type="prac")
     txt = report.generate_report_text()
 
-    assert "Автоматически исправлено скриптом" in txt, "Missing auto-fixed section in report"
-    assert "[✓]" in txt, "Missing [✓] bullet in auto-fixed section"
-    assert "поля документа" in txt.lower(), "Fields not listed in auto-fixed"
-    assert "подписи таблицы" in txt.lower(), "Table caption dot not listed in auto-fixed"
+    assert "не подтверждённые" in txt, "Missing pending fixes in analysis-only report"
+    assert not report.auto_fixed, "Analysis must not claim to have changed the document"
+    assert "поля страницы" in txt.lower(), "Fields not listed in pending fixes"
+    assert "подписи таблицы" in txt.lower(), "Table caption dot not listed in pending fixes"
     print("✓ Тест категорий отчета нормоконтроля успешно пройден!")
 
 

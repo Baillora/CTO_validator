@@ -271,7 +271,7 @@ class V141Tests(unittest.TestCase):
             self.assertAlmostEqual(int(tab.get(qn('w:pos'))) * 25.4 / 1440, width, delta=.1)
 
     def test_release_version(self):
-        self.assertEqual(cfg.VERSION, '1.4.1')
+        self.assertEqual(cfg.VERSION, (Path(__file__).resolve().parents[1] / '.version').read_text().strip())
 
 
 if __name__ == '__main__':
