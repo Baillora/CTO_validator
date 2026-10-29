@@ -135,13 +135,15 @@ def _frame(header, page_width, page_height):
     p.add_run()._r.append(pict)
 
 
-def apply_project_layout(doc, classified_items, info=None):
+def apply_project_layout(doc, classified_items, info=None, frame='standard'):
     """Отделяем титул/задание; первый лист текста — первая распознанная структура.
 
     Нижнее поле 60 мм резервирует место под форму 1 без зависимости от
     наличия Word для переразбивки. Для последующих секций достаточно 35 мм.
     """
     info = info or {}
+    if frame not in ('standard', 'uploaded'):
+        raise ValueError('project_frame: ожидается standard или uploaded')
     if not isinstance(info, dict) or any(key not in INFO_FIELDS or not isinstance(value, str)
                                          for key, value in info.items()):
         raise ValueError('project_info: ожидается словарь строковых реквизитов основной надписи')
@@ -207,5 +209,19 @@ def apply_project_layout(doc, classified_items, info=None):
         if idx == 0:
             _frame(section.first_page_header, width, height)
             _stamp(section.first_page_footer, True, info, width, height)
+        if frame == 'uploaded':
+            if abs(width - 210) < 1 and abs(height - 297) < 1:
+                from .project_frame import apply_reference_header
+                apply_reference_header(section.header, False, info)
+                clear_footer(section.footer)
+                if doc.settings.odd_and_even_pages_header_footer:
+                    apply_reference_header(section.even_page_header, False, info)
+                    clear_footer(section.even_page_footer)
+                if idx == 0:
+                    apply_reference_header(section.first_page_header, True, info)
+                    clear_footer(section.first_page_footer)
+            else:
+                doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
+                    'Образец uploaded поддерживает портретный A4; для другой геометрии сохранена стандартная рамка']
     first.paragraph_format.page_break_before = False
     return first

@@ -19,6 +19,43 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_uploaded_frame_survives_actual_word_update(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / 'frame.docx', Path(folder) / 'frame-out.docx'
+            doc = Document()
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            for index in range(80):
+                doc.add_paragraph(f'Короткая строка проекта номер {index}.')
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kp', update_word=True,
+                                           project_frame='uploaded', project_info={'designation': 'КП-001 ПЗ'})
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            self.assertGreater(report.stats['pages_count'], 1)
+            result = Document(output)
+            first = result.sections[0].first_page_header._element
+            values = first.xpath('.//w:t/text()')
+            self.assertIn('КП-001 ПЗ', ''.join(values))
+            totals = [''.join(field.xpath('.//w:t/text()')) for field in first.xpath('.//w:fldSimple')
+                      if 'NUMPAGES' in field.get(qn('w:instr'), '')]
+            stack = []
+            for node in first.iter():
+                if node.tag == qn('w:fldChar'):
+                    kind = node.get(qn('w:fldCharType'))
+                    if kind == 'begin':
+                        stack.append(['', '', False])
+                    elif kind == 'separate' and stack:
+                        stack[-1][2] = True
+                    elif kind == 'end' and stack:
+                        code, value, _ = stack.pop()
+                        if 'NUMPAGES' in code:
+                            totals.append(value)
+                elif stack and node.tag == qn('w:instrText'):
+                    stack[-1][0] += node.text or ''
+                elif stack and stack[-1][2] and node.tag == qn('w:t'):
+                    stack[-1][1] += node.text or ''
+            self.assertIn(str(report.stats['pages_count']), totals)
+            self.assertTrue(first.xpath('.//wp:anchor'))
+
     def test_project_first_page_and_actual_layout_checks(self):
         with tempfile.TemporaryDirectory() as folder:
             source, output = Path(folder) / 'project.docx', Path(folder) / 'project-out.docx'

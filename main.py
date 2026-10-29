@@ -118,7 +118,8 @@ def process_single_file(
     keep_table_header_bold: bool = False,
     replace_title: str = None,
     project_info: dict = None,
-    inline_figures: bool = False
+    inline_figures: bool = False,
+    project_frame: str = 'standard'
 ) -> Dict[str, Any]:
     """
     Обрабатывает один документ DOCX с перехватом PermissionError и экспортом отчета.
@@ -145,7 +146,8 @@ def process_single_file(
             keep_table_header_bold=keep_table_header_bold,
             replace_title=replace_title,
             project_info=project_info,
-            inline_figures=inline_figures
+            inline_figures=inline_figures,
+            project_frame=project_frame
         )
         report.save_to_file(report_path)
         result['success'] = True
@@ -171,7 +173,8 @@ def process_single_file(
                 keep_table_header_bold=keep_table_header_bold,
                 replace_title=replace_title,
                 project_info=project_info,
-                inline_figures=inline_figures
+                inline_figures=inline_figures,
+                project_frame=project_frame
             )
             report.save_to_file(alt_report)
             result['output_path'] = alt_output
@@ -201,7 +204,8 @@ def process_batch(
     keep_table_header_bold: bool = False,
     replace_title: str = None,
     project_info: dict = None,
-    inline_figures: bool = False
+    inline_figures: bool = False,
+    project_frame: str = 'standard'
 ):
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -248,7 +252,8 @@ def process_batch(
             keep_table_header_bold=keep_table_header_bold,
             replace_title=replace_title,
             project_info=project_info,
-            inline_figures=inline_figures
+            inline_figures=inline_figures,
+            project_frame=project_frame
         )
         batch_results.append(res)
 
@@ -635,6 +640,8 @@ def main():
 
     parser.add_argument('--project-info', metavar='JSON',
                         help='Реквизиты основной надписи ЕСКД для --type kp/dp: путь к JSON')
+    parser.add_argument('--project-frame', choices=['standard', 'uploaded'], default='standard',
+                        help='Рамка КП/ДП: standard или обезличенный пользовательский образец uploaded (A4)')
     parser.add_argument('-d', '--debug', action='store_true', help='Подробная диагностика и стектрейсы')
     parser.add_argument('--inline-figures', action='store_true', help='Преобразовать отдельные плавающие рисунки с подписями во встроенные')
     parser.add_argument('--check-update', action='store_true', help='Проверить новую версию на GitHub')
@@ -653,6 +660,8 @@ def main():
         if args.input_path is None and not (args.bib or args.bib_input):
             return
     project_info = None
+    if args.project_frame != 'standard' and args.type not in ('kp', 'dp'):
+        parser.error('--project-frame uploaded применяется только с --type kp или dp')
     if args.project_info:
         if args.type not in ('kp', 'dp'):
             parser.error('--project-info применяется только с --type kp или dp')
@@ -736,7 +745,8 @@ def main():
             keep_table_header_bold=args.keep_table_header_bold,
             replace_title=args.replace_title,
             project_info=project_info,
-            inline_figures=args.inline_figures
+            inline_figures=args.inline_figures,
+            project_frame=args.project_frame
         )
         return
 
@@ -763,7 +773,8 @@ def main():
         keep_table_header_bold=args.keep_table_header_bold,
         replace_title=args.replace_title,
         project_info=project_info,
-        inline_figures=args.inline_figures
+        inline_figures=args.inline_figures,
+        project_frame=args.project_frame
     )
 
     if res['success']:

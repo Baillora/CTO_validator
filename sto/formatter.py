@@ -2010,7 +2010,8 @@ def update_document_via_word_com(docx_path: str, report=None) -> bool:
         doc_com = word.Documents.Open(abs_path)
 
         # 1. Обновление полей и оглавления
-        doc_com.Fields.Update()
+        from .word_layout import update_word_fields
+        update_word_fields(doc_com)
         for toc in doc_com.TablesOfContents:
             toc.Update()
 
@@ -2158,7 +2159,8 @@ def process_docx_document(
     keep_table_header_bold: bool = False,
     replace_title: str = None,
     project_info: dict = None,
-    inline_figures: bool = False
+    inline_figures: bool = False,
+    project_frame: str = 'standard'
 ) -> object:
     """
     Основная точка входа: выполняет валидацию ДО мутаций и форматирует документ.
@@ -2168,7 +2170,12 @@ def process_docx_document(
     - keep_table_header_bold: сохранение полужирного начертания шапки таблицы
     - replace_title: замена титульного листа на эталонный шаблон
     - project_info: реквизиты основных надписей ЕСКД для kp/dp (dict строк)
+    - project_frame: standard или uploaded (обезличенный встроенный образец, A4)
     """
+    if project_frame not in ('standard', 'uploaded'):
+        raise ValueError('project_frame: ожидается standard или uploaded')
+    if project_frame != 'standard' and work_type not in ('kp', 'dp'):
+        raise ValueError('project_frame uploaded применяется только к КП/ДП')
     doc = Document(input_path)
     debug(f'Обработка DOCX: {input_path} -> {output_path}; тип={work_type}, Word COM={update_word}')
 
@@ -2222,7 +2229,7 @@ def process_docx_document(
     normalize_floating_figures(classified_items, inline_figures, report)
     project_first = None
     if work_type in PROJECT_TYPES:
-        project_first = apply_project_layout(doc, classified_items, project_info)
+        project_first = apply_project_layout(doc, classified_items, project_info, frame=project_frame)
 
     # Исходное состояние уже проверено до любых преобразований.
 
@@ -2242,6 +2249,8 @@ def process_docx_document(
 
     if work_type in PROJECT_TYPES:
         project_first.paragraph_format.page_break_before = False
+        if project_frame == 'uploaded':
+            report.add_warning('КП/ДП: использован обезличенный пользовательский образец рамки; проверьте первый и последующие листы в Word перед печатью')
         missing = [key for key in INFO_FIELDS if not (project_info or {}).get(key)]
         if missing:
             report.add_warning('Основная надпись ЕСКД: заполните реквизиты через --project-info: ' + ', '.join(missing))

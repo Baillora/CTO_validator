@@ -165,6 +165,37 @@ def paginate_tables(document):
     return warnings
 
 
+def update_word_fields(document):
+    """Обновляет также колонтитулы и поля внутри сгруппированных текстовых рамок."""
+    document.Fields.Update()
+    for story in getattr(document, 'StoryRanges', ()):
+        current = story
+        for _ in range(100):
+            if current is None:
+                break
+            current.Fields.Update()
+            current = current.NextStoryRange
+        else:
+            raise RuntimeError('Превышен предел обхода связанных областей Word')
+
+    def update_shape(shape, depth=0):
+        if depth > 20:
+            raise ValueError('Слишком глубокая группа фигур в колонтитуле')
+        kind = int(shape.Type)
+        if kind == 6:  # msoGroup
+            for child in shape.GroupItems:
+                update_shape(child, depth + 1)
+        elif kind in (1, 17) and shape.TextFrame.HasText:  # msoAutoShape, msoTextBox
+            shape.TextFrame.TextRange.Fields.Update()
+    for section in getattr(document, 'Sections', ()):
+        for collection in (section.Headers, section.Footers):
+            for header in collection:
+                if header.Exists:
+                    header.Range.Fields.Update()
+                    for shape in header.Shapes:
+                        update_shape(shape)
+
+
 def update_page_statistics(document, report):
     document.Repaginate()
     pages = int(document.ComputeStatistics(2))
@@ -192,7 +223,7 @@ def update_page_statistics(document, report):
     for _ in range(3):
         for paragraph, _original in candidates:
             paragraph.Range.Text = report.annotation_summary(pages) + '\r'
-        document.Fields.Update()
+        update_word_fields(document)
         for toc in document.TablesOfContents:
             toc.Update()
         document.Repaginate()

@@ -135,7 +135,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/test_compliance.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
+          python -m unittest tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Компиляция sto.exe через PyInstaller
@@ -148,6 +148,7 @@ jobs:
             --hidden-import win32com.client `
             --hidden-import pythoncom `
             --add-data "templates;templates" `
+            --add-data "sto/assets;sto/assets" `
             --add-data ".version;." `
             main.py
 
@@ -170,6 +171,16 @@ jobs:
           }
           Remove-Item "samples\sample_unformatted_СТО.docx", "samples\sample_unformatted_СТО_report.txt" -ErrorAction SilentlyContinue
           Write-Host "Smoke-тесты успешно пройдены!"
+
+      - name: Проверка встроенной рамки в sto.exe
+        if: env.SHOULD_RELEASE == 'true'
+        shell: pwsh
+        run: |
+          $frameOutput = Join-Path $env:RUNNER_TEMP 'project-frame-smoke.docx'
+          & .\dist\sto.exe samples\sample_unformatted.docx $frameOutput --type kp --project-frame uploaded --no-word-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import sys; from docx import Document; d=Document(sys.argv[1]); assert any(s.header._element.xpath('.//wp:anchor') for s in d.sections), 'Нет встроенной рамки'; assert any(s.first_page_header._element.xpath('.//w:fldSimple') for s in d.sections), 'Нет полей первого листа'" $frameOutput
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Создание портативного ZIP-архива
         if: env.SHOULD_RELEASE == 'true'

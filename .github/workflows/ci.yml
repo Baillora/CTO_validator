@@ -106,3 +106,7 @@ jobs:
       - name: Регрессии 1.4.2 (отчёт, ссылки, продолжения рисунков и вёрстка)
         shell: pwsh
         run: python -m unittest tests.test_v142 -v
+
+      - name: Пользовательская рамка (реквизиты, поля Word, секции и CLI)
+        shell: pwsh
+        run: python -m unittest tests.test_project_frame -v
