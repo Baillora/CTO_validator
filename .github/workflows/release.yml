@@ -195,7 +195,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: "СТО 7.5.04–2019 Нормоконтроль и автоформатирование ${{ env.RELEASE_TAG }}"
+          name: "${{ env.RELEASE_TAG }}"
           generate_release_notes: true
           draft: ${{ github.event.inputs.draft == 'true' }}
           prerelease: ${{ github.event.inputs.prerelease == 'true' }}
