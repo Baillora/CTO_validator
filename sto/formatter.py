@@ -2070,6 +2070,10 @@ def update_document_via_word_com(docx_path: str, report=None) -> bool:
         word.DisplayAlerts = False
         abs_path = os.path.abspath(docx_path)
         doc_com = word.Documents.Open(abs_path)
+        # В Web/Draft скрытое окно Word может отдавать одну страницу в Range.Information.
+        doc_com.ActiveWindow.View.Type = 3  # wdPrintView
+        doc_com.Repaginate()
+        debug(f'Word {word.Version}: включена разметка страницы, выполнена переразбивка')
 
         # 1. Обновление полей и оглавления
         from .word_layout import update_word_fields
@@ -2184,10 +2188,10 @@ def update_document_via_word_com(docx_path: str, report=None) -> bool:
             try:
                 from .word_checks import check_word_layout
                 check_word_layout(doc_com, report, report.work_type)
-            except Exception:
+            except Exception as layout_error:
                 debug_exception()
                 report.stats['layout_checked'] = False
-                report.add_warning('Не удалось завершить проверку фактической вёрстки Word; проверьте строки около заголовков, страницы объектов и объём разделов вручную')
+                report.add_warning(f'Не удалось завершить проверку фактической вёрстки Word ({type(layout_error).__name__}: {layout_error}); проверьте итоговые страницы вручную')
         doc_com.Save()
         return True
     except Exception:
@@ -2351,6 +2355,14 @@ def process_docx_document(
     if update_word:
         updated = update_document_via_word_com(output_path, report=report)
         if updated:
+            if report.stats.get('pages_count') is not None:
+                try:
+                    from .field_cache import sync_total_page_caches
+                    fixed_caches = sync_total_page_caches(output_path, report.stats['pages_count'])
+                    debug(f'Word: синхронизированы cached-результаты NUMPAGES: {fixed_caches}')
+                except Exception as cache_error:
+                    debug_exception()
+                    report.add_warning(f'Не удалось синхронизировать отображаемое число листов в полях NUMPAGES: {cache_error}')
             print("[+] Поля и оглавление обновлены через движок MS Word; замечания по таблицам указаны в отчете.")
         else:
             report.add_warning('Word COM недоступен или обновление не завершено: пагинация, оглавление и продолжения таблиц требуют ручной проверки')

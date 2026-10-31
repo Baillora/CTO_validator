@@ -14,6 +14,7 @@ dist/
 *.tmp
 
 # Temporary outputs & test documents
+word-test-results/
 test_*.docx
 test_*.txt
 *_СТО.docx

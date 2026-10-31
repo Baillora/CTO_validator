@@ -114,3 +114,7 @@ jobs:
       - name: Регрессии вёрстки (шапка таблицы, подмены букв, формулы и рисунки)
         shell: pwsh
         run: python -m unittest tests.test_layout_fixes -v
+
+      - name: Регрессии Word COM (пагинация, объединённые ячейки и поля NUMPAGES)
+        shell: pwsh
+        run: python -m unittest tests.test_word_com_regressions -v

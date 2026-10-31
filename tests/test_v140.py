@@ -301,7 +301,7 @@ class V140Tests(unittest.TestCase):
         replacement = range_.InsertXML.call_args.args[0]
         root = parse_xml(replacement.encode())
         self.assertEqual([header_count(t) for t in root.xpath('./w:body/w:tbl')], [2, 2])
-        word.Repaginate.assert_called_once()
+        self.assertEqual(word.Repaginate.call_count, 2)
         range_.InsertXML.side_effect = RuntimeError('insert failed')
         with self.assertRaises(RuntimeError):
             paginate_tables(word)

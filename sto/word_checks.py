@@ -8,6 +8,7 @@ from . import config as cfg
 from .captions import split_figure_sheet
 from .validation_helpers import normalize_title
 from .validator import check_reference_in_text
+from .colors import debug
 
 
 def compact_project_first_section(document, report):
@@ -24,11 +25,16 @@ def compact_project_first_section(document, report):
         section = document.Sections(index)
         if abs(float(section.PageSetup.BottomMargin) * 25.4 / 72 - 60) > .5:
             continue
-        if 'sto-project-frame' not in section.Headers(1).Range.WordOpenXML:
+        # Word преобразует VML и может переименовать id рамки при открытии.
+        # Резерв формы 1 распознаём по установленной нами геометрии секции.
+        margins = [(section.PageSetup.LeftMargin, 25), (section.PageSetup.RightMargin, 10),
+                   (section.PageSetup.TopMargin, 20)]
+        if any(abs(float(value) * 25.4 / 72 - mm) > .5 for value, mm in margins):
             continue
         start, end = int(section.Range.Start), int(section.Range.End)
         first_page = int(document.Range(start, start).Information(3))
         last_page = int(document.Range(max(start, end - 2), max(start, end - 2)).Information(3))
+        debug(f'Word: первая секция проекта {index}, страницы {first_page}–{last_page}, резерв 60 мм')
         if last_page <= first_page:
             return
         boundary = int(document.GoTo(What=1, Which=1, Count=first_page + 1).Start)
@@ -122,6 +128,7 @@ def check_word_layout(document, report, work_type=None):
         return int(rng.ComputeStatistics(1)) if rng.Text.strip() else 0
 
     records, objects = [], []
+    floating_positions = [int(shape.Anchor.Start) for shape in getattr(document, 'Shapes', ())]
     in_toc = False
     zone = 'TITLE_ASSIGNMENT'
     for paragraph in document.Paragraphs:
@@ -130,14 +137,16 @@ def check_word_layout(document, report, work_type=None):
         start, end = int(rng.Start), max(int(rng.Start), int(rng.End) - 1)
         page = int(point(start).Information(3))
         end_page = int(point(end).Information(3))
-        heading_level = int(paragraph.OutlineLevel)
+        in_table = bool(rng.Information(12))
+        heading_level = int(paragraph.OutlineLevel) if not in_table else 10
         structural = bool(cfg.RE_STANDARD_STRUCTURAL_HEADINGS.fullmatch(text))
-        heading = structural or heading_level in (1, 2, 3, 4) or bool(re.match(r'^\d+(?:\.\d+){0,3}\s+[А-ЯЁA-Z]', text))
+        heading = not in_table and (structural or heading_level in (1, 2, 3, 4) or bool(re.match(r'^\d+(?:\.\d+){0,3}\s+[А-ЯЁA-Z]', text)))
         if text.upper() in ('СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ'):
             in_toc = True
         elif heading and not re.search(r'(?:\t|\.{2,}|…)\s*\d+$', text):
             in_toc = False
-        style = str(rng.Style.NameLocal).casefold()
+        style_ref = rng.Style if not in_table else ''
+        style = str(style_ref if isinstance(style_ref, (str, int, float)) else style_ref.NameLocal).casefold()
         toc = in_toc or bool(re.match(r'^(?:toc|оглавление)\s*\d', style))
         upper = text.upper()
         if upper in ('АННОТАЦИЯ', 'ABSTRACT'):
@@ -150,17 +159,18 @@ def check_word_layout(document, report, work_type=None):
             zone = 'BODY'
         tab = cfg.RE_TABLE_CAPTION.match(text)
         fig = cfg.RE_FIGURE_CAPTION.match(text)
-        drawing = bool(rng.InlineShapes.Count)
-        if not drawing:
-            drawing = '<wp:anchor' in rng.WordOpenXML
+        drawing = bool(rng.InlineShapes.Count) or any(start <= offset < int(rng.End) for offset in floating_positions)
         record = dict(text=text, zone=zone, start=start, end=int(rng.End), page=page, end_page=end_page,
-                      printed_page=int(point(start).Information(1)), table=bool(rng.Information(12)),
+                      printed_page=int(point(start).Information(1)), table=in_table,
                       heading=heading and not toc, toc=toc, caption=bool(tab or fig), drawing=drawing,
                       subheading=not toc and (heading_level in (2, 3, 4) or bool(re.match(r'^\d+(?:\.\d+){1,3}\s+', text))))
-        first_end = min(end, page_start(page + 1)) if end_page > page else end
-        last_start = max(start, page_start(end_page))
-        record['first_lines'], record['last_lines'] = lines(start, first_end), lines(last_start, end)
-        record['at_top'] = not document.Range(page_start(page), start).Text.strip()
+        if in_table:
+            record['first_lines'], record['last_lines'], record['at_top'] = 0, 0, False
+        else:
+            first_end = min(end, page_start(page + 1)) if end_page > page else end
+            last_start = max(start, page_start(end_page))
+            record['first_lines'], record['last_lines'] = lines(start, first_end), lines(last_start, end)
+            record['at_top'] = not document.Range(page_start(page), start).Text.strip()
         records.append(record)
         if fig and not toc:
             _, sheet = split_figure_sheet(fig.group(3) or '')

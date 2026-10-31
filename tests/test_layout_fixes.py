@@ -322,7 +322,7 @@ class HeaderPaginationTests(unittest.TestCase):
                                 ParagraphFormat=SimpleNamespace(PageBreakBefore=False, KeepWithNext=False))
         before = SimpleNamespace(Paragraphs=Collection([SimpleNamespace(Range=prior)]))
         word = SimpleNamespace(Tables=Collection([SimpleNamespace(Range=TableRange())]), Range=Mock(return_value=before),
-                               Repaginate=Mock(side_effect=lambda: pages.update({1: 2})))
+                               Repaginate=Mock(side_effect=lambda: pages.update({1: 2}) if prior.ParagraphFormat.PageBreakBefore else None))
         return word, prior
 
     def test_header_only_page_moves_caption_and_table_instead_of_splitting(self):

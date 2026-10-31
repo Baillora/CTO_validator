@@ -7,6 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 import unittest
+from contextlib import nullcontext
 
 from docx import Document
 from docx.oxml import OxmlElement
@@ -19,10 +20,18 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def document_folder(self):
+        artifacts = os.environ.get('STO_WORD_TEST_ARTIFACTS')
+        if not artifacts:
+            return tempfile.TemporaryDirectory()
+        folder = Path(artifacts)
+        folder.mkdir(parents=True, exist_ok=True)
+        return nullcontext(tempfile.mkdtemp(prefix=self._testMethodName + '-', dir=folder))
+
     def test_table_header_and_first_data_row_share_physical_page(self):
         import pythoncom
         import win32com.client
-        with tempfile.TemporaryDirectory() as folder:
+        with self.document_folder() as folder:
             source, output = Path(folder) / 'header.docx', Path(folder) / 'header-out.docx'
             doc = Document()
             doc.add_paragraph('ВВЕДЕНИЕ')
@@ -43,6 +52,7 @@ class WordIntegrationTests(unittest.TestCase):
                 word.Visible = False
                 word.DisplayAlerts = False
                 opened = word.Documents.Open(str(output), ReadOnly=True)
+                opened.ActiveWindow.View.Type = 3  # wdPrintView: реальные физические страницы
                 opened.Repaginate()
                 for table in opened.Tables:
                     pages = {}
@@ -60,7 +70,7 @@ class WordIntegrationTests(unittest.TestCase):
                 pythoncom.CoUninitialize()
 
     def test_uploaded_frame_survives_actual_word_update(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with self.document_folder() as folder:
             source, output = Path(folder) / 'frame.docx', Path(folder) / 'frame-out.docx'
             doc = Document()
             doc.add_paragraph('ВВЕДЕНИЕ')
@@ -97,7 +107,7 @@ class WordIntegrationTests(unittest.TestCase):
             self.assertTrue(first.xpath('.//wp:anchor'))
 
     def test_project_first_page_and_actual_layout_checks(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with self.document_folder() as folder:
             source, output = Path(folder) / 'project.docx', Path(folder) / 'project-out.docx'
             doc = Document()
             doc.add_paragraph('ВВЕДЕНИЕ')
@@ -112,7 +122,7 @@ class WordIntegrationTests(unittest.TestCase):
             self.assertAlmostEqual(result.sections[1].bottom_margin.mm, 35, delta=.1)
 
     def test_multipage_table_with_merged_two_row_header(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with self.document_folder() as folder:
             source, output = Path(folder) / 'source.docx', Path(folder) / 'output.docx'
             doc = Document()
             doc.add_paragraph('ВВЕДЕНИЕ')

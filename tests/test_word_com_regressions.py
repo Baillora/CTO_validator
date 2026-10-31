@@ -1,0 +1,223 @@
+"""Регрессии из логов реального Word: страницы, объединённые ячейки и NUMPAGES."""
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from docx import Document
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import qn
+
+from sto.field_cache import sync_total_page_caches, update_total_page_caches
+from sto.formatter import update_document_via_word_com
+from sto.validator import NormocontrolReport
+from sto.word_checks import check_word_layout
+from sto.word_layout import paginate_tables
+
+
+def simple_field(parent, code, value):
+    field, run, text = OxmlElement('w:fldSimple'), OxmlElement('w:r'), OxmlElement('w:t')
+    field.set(qn('w:instr'), code)
+    text.text = value
+    run.append(text)
+    field.append(run)
+    parent.append(field)
+    return field
+
+
+def complex_field(parent, codes, value):
+    nodes = [('fldChar', 'begin')]
+    nodes += [('instrText', code) for code in codes]
+    nodes += [('fldChar', 'separate'), ('t', value), ('fldChar', 'end')]
+    for tag, value in nodes:
+        run, node = OxmlElement('w:r'), OxmlElement('w:' + tag)
+        if tag == 'fldChar':
+            node.set(qn('w:fldCharType'), value)
+        else:
+            node.text = value
+        run.append(node)
+        parent.append(run)
+
+
+class TotalPageCacheTests(unittest.TestCase):
+    def test_both_alternate_representations_update_without_losing_field_codes(self):
+        doc = Document()
+        alternate = parse_xml('<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+                              'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+                              '<mc:Choice Requires="wps"/><mc:Fallback/></mc:AlternateContent>')
+        doc.sections[0].header._element.append(alternate)
+        fields = [simple_field(branch, ' NUMPAGES \\* ARABIC \\* MERGEFORMAT ', '1')
+                  for branch in alternate]
+        page = simple_field(doc.sections[0].header._element, ' PAGE ', '2')
+        self.assertEqual(update_total_page_caches(doc.sections[0].header._element, 3), 2)
+        for field in fields:
+            self.assertEqual([node.text for node in field.iter(qn('w:t'))], ['3'])
+            self.assertIn('NUMPAGES', field.get(qn('w:instr')))
+        self.assertEqual([node.text for node in page.iter(qn('w:t'))], ['2'])
+        self.assertEqual(update_total_page_caches(doc.sections[0].header._element, 3), 0)
+
+    def test_split_instruction_and_result_runs_preserve_format_and_bookmark(self):
+        p = Document().add_paragraph()
+        complex_field(p._p, [' NUM', 'PAGES \\* MERGEFORMAT '], '1')
+        first = p._p.xpath('.//w:t')[0]
+        first.getparent().insert(0, OxmlElement('w:rPr'))
+        second = OxmlElement('w:t')
+        second.text = '0'
+        first.addnext(second)
+        bookmark = OxmlElement('w:bookmarkStart')
+        bookmark.set(qn('w:id'), '31')
+        p._p.append(bookmark)
+        self.assertEqual(update_total_page_caches(p._p, 12), 1)
+        self.assertEqual(''.join(p._p.xpath('.//w:t/text()')), '12')
+        self.assertEqual(p._p.xpath('.//w:instrText/text()'), [' NUM', 'PAGES \\* MERGEFORMAT '])
+        self.assertIsNotNone(first.getparent().find(qn('w:rPr')))
+        self.assertEqual(p._p.xpath('.//w:bookmarkStart/@w:id'), ['31'])
+
+    def test_other_fields_roman_totals_and_nested_if_result_are_untouched(self):
+        p = Document().add_paragraph()
+        for code in ('PAGE', 'SECTIONPAGES', 'NUMPAGES \\* ROMAN', 'SEQ NUMPAGES'):
+            simple_field(p._p, code, 'I')
+        complex_field(p._p, [' IF 1 = 1 "yes" "no" '], 'yes')
+        # Вложенное поле во внешнем IF обновляется, результат самого IF сохраняется.
+        separator = p._p.xpath('.//w:fldChar[@w:fldCharType="separate"]')[0]
+        outer_result = separator.getparent().getnext()
+        container = OxmlElement('w:p')
+        complex_field(container, [' NUMPAGES '], '1')
+        for run in list(container):
+            outer_result.addprevious(run)
+        self.assertEqual(update_total_page_caches(p._p, 3), 1)
+        self.assertEqual(p._p.xpath('.//w:fldSimple//w:t/text()'), ['I'] * 4)
+        self.assertEqual(p._p.xpath('./w:r/w:t/text()'), ['3', 'yes'])
+
+    def test_zip_patch_keeps_unrelated_bytes_and_reopens_as_docx(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'frame.docx'
+            doc = Document()
+            doc.add_paragraph('Текст документа')
+            simple_field(doc.sections[0].header._element, ' NUMPAGES ', '1')
+            doc.save(path)
+            with ZipFile(path, 'a', compression=ZIP_DEFLATED) as archive:
+                archive.comment = b'preserved'
+                archive.writestr('word/media/probe.bin', b'\x00\xffsample')
+            with ZipFile(path) as archive:
+                before = {name: archive.read(name) for name in archive.namelist()}
+            self.assertEqual(sync_total_page_caches(path, 3), 1)
+            with ZipFile(path) as archive:
+                self.assertEqual(archive.comment, b'preserved')
+                self.assertEqual(archive.namelist(), list(before))
+                for name, data in before.items():
+                    if name != 'word/header1.xml':
+                        self.assertEqual(archive.read(name), data, name)
+            output = Document(path)
+            self.assertEqual(output.sections[0].header._element.xpath('.//w:t/text()'), ['3'])
+            self.assertEqual(output.paragraphs[0].text, 'Текст документа')
+            once = path.read_bytes()
+            self.assertEqual(sync_total_page_caches(path, 3), 0)
+            self.assertEqual(path.read_bytes(), once)
+
+    def test_invalid_count_cannot_replace_source_archive(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'source.docx'
+            Document().save(path)
+            original = path.read_bytes()
+            with self.assertRaises(ValueError):
+                sync_total_page_caches(path, 0)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(Path(folder).iterdir()), [path])
+
+
+class WordAdapterRegressionTests(unittest.TestCase):
+    def test_hidden_word_uses_print_layout_before_fields_and_saves_then_closes(self):
+        document = MagicMock()
+        document.Tables.Count = document.Sections.Count = document.Paragraphs.Count = 0
+        application = SimpleNamespace(Documents=SimpleNamespace(Open=Mock(return_value=document)),
+                                      Version='16.0', Quit=Mock())
+        client = SimpleNamespace(DispatchEx=Mock(return_value=application))
+        pythoncom = SimpleNamespace(CoInitialize=Mock(), CoUninitialize=Mock())
+        modules = {'win32com': SimpleNamespace(client=client), 'win32com.client': client,
+                   'pythoncom': pythoncom}
+        def check_view():
+            self.assertEqual(document.ActiveWindow.View.Type, 3)
+        document.Repaginate.side_effect = check_view
+        with patch('platform.system', return_value='Windows'), patch.dict(sys.modules, modules):
+            self.assertTrue(update_document_via_word_com('test.docx'))
+        methods = [call[0] for call in document.mock_calls]
+        self.assertLess(methods.index('Repaginate'), methods.index('Fields.Update'))
+        self.assertLess(methods.index('Save'), methods.index('Close'))
+        document.Close.assert_called_once_with(SaveChanges=0)
+        application.Quit.assert_called_once()
+        pythoncom.CoUninitialize.assert_called_once()
+
+    def test_pagination_refreshes_stale_page_numbers_before_deciding_split(self):
+        doc = Document()
+        table = doc.add_table(rows=6, cols=2)
+        for row in table.rows[:2]:
+            row._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+        table.cell(0, 0).merge(table.cell(1, 0))
+        ready = False
+        def repaginate():
+            nonlocal ready
+            ready = True
+        def cell(index):
+            point = SimpleNamespace(Collapse=Mock(), Information=lambda _: 2 if ready and index > 4 else 1)
+            return SimpleNamespace(RowIndex=index, Range=SimpleNamespace(Duplicate=point))
+        rng = SimpleNamespace(WordOpenXML=doc._element.xml, Start=1000,
+                              Cells=[cell(i) for i in range(1, 7)], InsertXML=Mock())
+        prior = SimpleNamespace(Text='Таблица 1 – Данные\r')
+        before = SimpleNamespace(Text=prior.Text, Paragraphs=Mock(return_value=SimpleNamespace(Range=prior), Count=1))
+        tables = Mock(return_value=SimpleNamespace(Range=rng), Count=1)
+        word = SimpleNamespace(Repaginate=repaginate, Tables=tables, Range=Mock(return_value=before))
+        self.assertEqual(paginate_tables(word), [])
+        rng.InsertXML.assert_called_once()
+        result = parse_xml(rng.InsertXML.call_args.args[0].encode())
+        self.assertEqual(len(result.xpath('./w:body/w:tbl')), 2)
+        self.assertEqual(result.xpath('./w:body/w:p//w:t/text()'), ['Окончание таблицы 1'])
+
+    def test_merged_cell_layout_avoids_unsupported_range_properties(self):
+        class CellRange:
+            Start, End, Text = 10, 20, 'Характеристики\r\x07'
+            InlineShapes = SimpleNamespace(Count=0)
+            def Information(self, kind):
+                return kind == 12
+            @property
+            def Style(self):
+                raise AssertionError('Style не определён для объединённых ячеек')
+            @property
+            def WordOpenXML(self):
+                raise AssertionError('Не нужно экспортировать XML каждой ячейки')
+        class CellParagraph:
+            Range = CellRange()
+            @property
+            def OutlineLevel(self):
+                raise AssertionError('OutlineLevel не определён для объединённых ячеек')
+        word = SimpleNamespace(Repaginate=Mock(), Paragraphs=[CellParagraph()], Shapes=[], Tables=[],
+                               Range=Mock(return_value=SimpleNamespace(Information=lambda _: 1)))
+        report = NormocontrolReport()
+        with patch('sto.word_checks.check_layout_records') as check:
+            check_word_layout(word, report)
+        word.Range.assert_any_call(10, 10)
+        self.assertTrue(all(call.args[0] == call.args[1] for call in word.Range.call_args_list))
+        self.assertTrue(check.call_args.args[0][0]['table'])
+        self.assertTrue(report.stats['layout_checked'])
+
+    def test_body_with_undefined_style_and_floating_anchor_is_readable(self):
+        rng = SimpleNamespace(Start=10, End=20, Text='Текст\r', Style=9999999,
+                              Information=lambda _: False, InlineShapes=SimpleNamespace(Count=0))
+        def span(start, end):
+            return SimpleNamespace(Information=lambda _: 1, Text='Текст' if end > start else '',
+                                   ComputeStatistics=lambda _: 1)
+        word = SimpleNamespace(Repaginate=Mock(), Paragraphs=[SimpleNamespace(Range=rng, OutlineLevel=10)],
+                               Shapes=[SimpleNamespace(Anchor=SimpleNamespace(Start=12))], Tables=[],
+                               Range=span, GoTo=lambda **_: SimpleNamespace(Start=0))
+        report = NormocontrolReport()
+        with patch('sto.word_checks.check_layout_records') as check:
+            check_word_layout(word, report)
+        self.assertTrue(check.call_args.args[0][0]['drawing'])
+        self.assertTrue(report.stats['layout_checked'])
+
+
+if __name__ == '__main__':
+    unittest.main()

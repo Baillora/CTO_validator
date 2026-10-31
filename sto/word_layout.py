@@ -10,7 +10,7 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
 from lxml.etree import tostring
 
-from .colors import debug_exception
+from .colors import debug, debug_exception
 from . import config as cfg
 
 
@@ -141,6 +141,8 @@ def _move_orphan_header(document, table, xml, row_pages):
 
 
 def paginate_tables(document):
+    # Fields.Update и открытие документа не гарантируют готовность номеров страниц.
+    document.Repaginate()
     warnings, index, operations = [], 1, 0
     while index <= document.Tables.Count:
         if operations >= 100:
@@ -152,6 +154,7 @@ def paginate_tables(document):
             package = table.Range.WordOpenXML
             _, xml = table_xml(package)
             row_pages = _table_row_pages(table)
+            debug(f'Word: таблица {index}, строки/страницы {row_pages}')
             if not row_pages:
                 raise ValueError('Не удалось определить страницы строк')
             row_pages, orphan_warning = _move_orphan_header(document, table, xml, row_pages)

@@ -325,7 +325,8 @@ class ProjectWordBoundaryTests(unittest.TestCase):
             def InsertBreak(self, kind):
                 self.assert_kind = kind
                 doc.inserted = True
-        first = SimpleNamespace(Range=Range(0, 300), PageSetup=SimpleNamespace(BottomMargin=60 * 72 / 25.4),
+        first = SimpleNamespace(Range=Range(0, 300), PageSetup=SimpleNamespace(BottomMargin=60 * 72 / 25.4,
+                                LeftMargin=25 * 72 / 25.4, RightMargin=10 * 72 / 25.4, TopMargin=20 * 72 / 25.4),
                                 Headers=lambda i: SimpleNamespace(Range=SimpleNamespace(WordOpenXML='sto-project-frame')))
         second = SimpleNamespace(Range=Range(201 if wrong_page else 101, 301),
                                  PageSetup=SimpleNamespace(DifferentFirstPageHeaderFooter=True, BottomMargin=60 * 72 / 25.4))
@@ -345,6 +346,12 @@ class ProjectWordBoundaryTests(unittest.TestCase):
         self.assertAlmostEqual(second.PageSetup.BottomMargin * 25.4 / 72, 35)
         self.assertFalse(second.PageSetup.DifferentFirstPageHeaderFooter)
         self.assertEqual(len(report.auto_fixed), 1)
+
+    def test_word_renaming_vml_frame_does_not_disable_compaction(self):
+        doc, _ = self.document()
+        doc.Sections(1).Headers = lambda _: SimpleNamespace(Range=SimpleNamespace(WordOpenXML='Rectangle 1'))
+        compact_project_first_section(doc, NormocontrolReport('kp'))
+        self.assertTrue(doc.inserted)
 
     def test_boundary_inside_paragraph_keeps_original_geometry(self):
         doc, second = self.document(inside_paragraph=True)
