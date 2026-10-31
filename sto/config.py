@@ -27,7 +27,7 @@ def _load_version() -> str:
             except Exception:
                 debug_exception()
                 pass
-    return '1.4.2'
+    return '1.4.3'
 
 # Версия программы (подтягивается из .version)
 VERSION = _load_version()
@@ -66,8 +66,8 @@ SPACING_HEADING_2_BEFORE = 1 * LINE_SPACING_PT  # 16.0 pt (один пробел
 SPACING_HEADING_2_AFTER = 1 * LINE_SPACING_PT   # 16.0 pt (один пробел после подраздела)
 SPACING_HEADING_3_BEFORE = 0.0  # п. 7.4.7: расстояние как в основном тексте, без пустой строки
 SPACING_HEADING_3_AFTER = 0.0                   # 0.0 pt после заголовка пункта по п. 7.4.7 СТО (расстояние как в тексте)
-SPACING_FORMULA_BEFORE = 1 * LINE_SPACING_PT    # 16.0 pt (одна свободная строка сверху формулы)
-SPACING_FORMULA_AFTER = 1 * LINE_SPACING_PT     # 16.0 pt (одна свободная строка снизу формулы)
+SPACING_FORMULA_BEFORE = 0.0  # Свободная строка по п. 7.5.1 создаётся отдельным абзацем.
+SPACING_FORMULA_AFTER = 0.0
 
 # Размеры шрифтов (пт)
 FONT_SIZE_MAIN = 14.0

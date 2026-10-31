@@ -15,7 +15,7 @@ from .xml_helpers import set_run_fonts
 
 
 def _visible(element):
-    if element.tag in {qn('w:drawing'), qn('w:pict'), qn('w:object'), qn('w:instrText'), qn('w:del')}:
+    if element.tag in {qn('w:pPr'), qn('w:rPr'), qn('w:drawing'), qn('w:pict'), qn('w:object'), qn('w:instrText'), qn('w:del')}:
         return ''
     if element.tag == qn('w:t'):
         return element.text or ''

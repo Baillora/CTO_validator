@@ -128,7 +128,7 @@ class V140Tests(unittest.TestCase):
         doc.add_paragraph('k – коэффициент;')
         doc.add_paragraph('N – число элементов.')
         out, report = self.format(doc)
-        paragraphs = {p.text.replace('\u00a0', ' '): p for p in out.paragraphs}
+        paragraphs = {p.text.replace('\u00a0', ' ').replace('\t', ' ').strip(): p for p in out.paragraphs}
         self.assertIn('где k – коэффициент;', paragraphs)
         self.assertEqual(paragraphs['где k – коэффициент;'].paragraph_format.first_line_indent.mm, 0)
         self.assertEqual(paragraphs['N – число элементов.'].alignment, WD_ALIGN_PARAGRAPH.LEFT)

@@ -11,7 +11,7 @@ def _tokens(root):
     protected_tags = {qn('w:fldSimple'), qn('w:ins'), qn('w:del'),
                       qn('w:moveFrom'), qn('w:moveTo'), qn('w:sdt')}
     def visit(node, protected=False):
-        if node.tag in {qn('w:drawing'), qn('w:pict'), qn('w:object'), qn('m:oMath'), qn('m:oMathPara')}:
+        if node.tag in {qn('w:pPr'), qn('w:rPr'), qn('w:drawing'), qn('w:pict'), qn('w:object'), qn('m:oMath'), qn('m:oMathPara')}:
             return
         if node.tag == qn('w:fldChar'):
             kind = node.get(qn('w:fldCharType'))

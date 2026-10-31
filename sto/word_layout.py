@@ -102,6 +102,44 @@ def split_package(package, cut, label):
     return tostring(root, encoding='unicode')
 
 
+def _table_row_pages(table):
+    pages = {}
+    for cell in table.Range.Cells:
+        start = cell.Range.Duplicate
+        start.Collapse(1)
+        page = start.Information(3)
+        row = cell.RowIndex
+        pages[row] = min(pages.get(row, page), page)
+    return pages
+
+
+def _move_orphan_header(document, table, xml, row_pages):
+    count = header_count(xml)
+    first_data = row_pages.get(count + 1)
+    if first_data is None or not any(page < first_data for row, page in row_pages.items() if row <= count):
+        return row_pages, None
+    before = document.Range(max(0, table.Range.Start - 800), table.Range.Start)
+    caption = None
+    for index in range(before.Paragraphs.Count, 0, -1):
+        candidate = before.Paragraphs(index).Range
+        value = candidate.Text.strip()
+        if not value:
+            continue
+        if re.match(r'^(?:Таблица\s+|(?:Продолжение|Окончание)\s+(?:таблицы|приложения)\s+)', value, re.IGNORECASE):
+            caption = candidate
+        break
+    if caption is None:
+        return row_pages, 'шапка осталась без строки данных; не найдена безопасная подпись для переноса'
+    caption.ParagraphFormat.KeepWithNext = True
+    caption.ParagraphFormat.PageBreakBefore = True
+    document.Repaginate()
+    updated = _table_row_pages(table)
+    first_data = updated.get(count + 1)
+    if first_data is None or any(page < first_data for row, page in updated.items() if row <= count):
+        return updated, 'шапка и первая строка данных не помещаются вместе; проверьте высоту строк'
+    return updated, None
+
+
 def paginate_tables(document):
     warnings, index, operations = [], 1, 0
     while index <= document.Tables.Count:
@@ -113,15 +151,14 @@ def paginate_tables(document):
         try:
             package = table.Range.WordOpenXML
             _, xml = table_xml(package)
-            row_pages = {}
-            for cell in table.Range.Cells:
-                start = cell.Range.Duplicate
-                start.Collapse(1)  # wdCollapseStart
-                page = start.Information(3)  # wdActiveEndPageNumber
-                row = cell.RowIndex
-                row_pages[row] = min(row_pages.get(row, page), page)
+            row_pages = _table_row_pages(table)
             if not row_pages:
                 raise ValueError('Не удалось определить страницы строк')
+            row_pages, orphan_warning = _move_orphan_header(document, table, xml, row_pages)
+            if orphan_warning:
+                warnings.append(f'Таблица {index}: {orphan_warning}; разрезание не выполнено')
+                index += 1
+                continue
             first_page = min(row_pages.values())
             candidate = next((row - 1 for row in sorted(row_pages)
                               if row > header_count(xml) + 1 and row_pages[row] > first_page), None)

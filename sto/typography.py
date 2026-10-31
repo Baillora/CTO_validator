@@ -206,12 +206,84 @@ def process_paragraph_typography(p, is_code: bool = False, is_references: bool =
         replace_text(p, normalize_unit_spacing(visible_text(p)))
 
 
+_CYRILLIC_LOOKALIKES = str.maketrans({
+    'A': 'А', 'a': 'а', 'B': 'В', 'C': 'С', 'c': 'с', 'E': 'Е', 'e': 'е',
+    'H': 'Н', 'K': 'К', 'k': 'к', 'M': 'М', 'O': 'О', 'o': 'о', 'P': 'Р',
+    'p': 'р', 'T': 'Т', 'X': 'Х', 'x': 'х', 'Y': 'У', 'y': 'у',
+})
+
+
+def homoglyph_replacements(text):
+    """Только преимущественно русские слова из однозначных похожих букв."""
+    protected = [m.span() for m in re.finditer(r'(?:https?://|www\.)\S+|\S+@\S+', text, re.IGNORECASE)]
+    replacements = []
+    for match in re.finditer(r'\b[А-Яа-яЁёA-Za-z0-9_]+\b', text):
+        word = match.group()
+        if any(a <= match.start() < b for a, b in protected) or word.lower() in cfg.LEGITIMATE_MIXED_TOKENS:
+            continue
+        cyrillic = len(re.findall(r'[А-Яа-яЁё]', word))
+        latin = re.findall(r'[A-Za-z]', word)
+        if cyrillic < 2 or not latin or len(latin) >= cyrillic or re.search(r'[\d_]', word):
+            continue
+        if not all(ord(ch) in _CYRILLIC_LOOKALIKES for ch in latin):
+            continue
+        replacements.append((match.start(), word, word.translate(_CYRILLIC_LOOKALIKES)))
+    return replacements
+
+
+def correct_homoglyphs(paragraph):
+    from itertools import groupby
+    from .safe_text import _tokens
+    from docx.text.run import Run
+    tokens = _tokens(paragraph._p)
+    # Поля, записанные исправления и контролы Word остаются без перезаписи.
+    pieces, replacements, position = [], [], 0
+    for protected, group in groupby(tokens, key=lambda item: item[2]):
+        value = ''.join(text for _, text, _ in group)
+        changes = [] if protected else homoglyph_replacements(value)
+        result = value
+        for start, before, after in changes:
+            result = result[:start] + after + result[start + len(before):]
+            replacements.append((position + start, before, after))
+        pieces.append(result)
+        position += len(value)
+    if not replacements:
+        return False
+    original = ''.join(value for _, value, _ in tokens)
+    italic_by_position = []
+    for node, value, _ in tokens:
+        run = node.getparent()
+        italic = Run(run, paragraph).italic if run.tag == qn('w:r') else None
+        if italic is None:
+            italic = paragraph.style.font.italic
+        italic_by_position.extend([bool(italic)] * len(value))
+    modes = {}
+    for start, before, after in replacements:
+        neighbors = [italic_by_position[start + i] for i, ch in enumerate(before) if re.match(r'[А-Яа-яЁё]', ch)]
+        italic = sum(neighbors) > len(neighbors) / 2
+        modes.update({start + i: italic for i, (a, b) in enumerate(zip(before, after)) if a != b})
+    if not replace_text(paragraph, ''.join(pieces)):
+        return False
+    _apply_character_italics(paragraph, modes)
+    return original != visible_text(paragraph)
+
+
 def apply_latin_italics(paragraph, units_upright=True):
     """Курсив для латиницы, включая аббревиатуры, без потери структуры XML.
 
     Ссылки и cached-текст полей сохраняются. Прямое начертание обозначений
     единиц при числах следует ГОСТ 8.417; записанные исправления не изменяем.
     """
+    text = visible_text(paragraph)
+    modes = {i: True for i, ch in enumerate(text) if re.match(r'[A-Za-z]', ch)}
+    if units_upright:
+        for match in _NUMBER_UNIT.finditer(text):
+            modes.update({i: False for i in range(match.start('unit'), match.end('unit'))})
+            modes.update({i: False for i in range(match.start(), match.start('unit')) if text[i] in 'eE'})
+    _apply_character_italics(paragraph, modes)
+
+
+def _apply_character_italics(paragraph, modes):
     from .safe_text import _tokens
     from docx.text.run import Run
     tokens = _tokens(paragraph._p)
@@ -219,16 +291,10 @@ def apply_latin_italics(paragraph, units_upright=True):
     for node, value, _ in tokens:
         offsets[node] = position
         position += len(value)
-    text = ''.join(value for _, value, _ in tokens)
-    unit_positions = set()
-    if units_upright:
-        for match in _NUMBER_UNIT.finditer(text):
-            unit_positions.update(range(match.start('unit'), match.end('unit')))
-            unit_positions.update(i for i in range(match.start(), match.start('unit')) if text[i] in 'eE')
     protected = {qn('w:ins'), qn('w:del'), qn('w:moveFrom'), qn('w:moveTo'), qn('w:sdt')}
     for run in list(paragraph._p.iter(qn('w:r'))):
         nodes = [node for node in run if node.tag == qn('w:t') and node in offsets]
-        if not any(re.search(r'[A-Za-z]', node.text or '') for node in nodes):
+        if not any(i in modes for node in nodes for i in range(offsets[node], offsets[node] + len(node.text or ''))):
             continue
         if any(parent.tag in protected for parent in run.iterancestors()) or run.find('./' + qn('w:rPr') + '/' + qn('w:rPrChange')) is not None:
             paragraph.part._text_change_warnings = getattr(paragraph.part, '_text_change_warnings', []) + [
@@ -244,7 +310,7 @@ def apply_latin_italics(paragraph, units_upright=True):
                 continue
             groups = []
             for index, character in enumerate(child.text or ''):
-                mode = False if offsets[child] + index in unit_positions else True if re.match(r'[A-Za-z]', character) else None
+                mode = modes.get(offsets[child] + index)
                 if groups and groups[-1][1] == mode:
                     groups[-1] = (groups[-1][0] + character, mode)
                 else:

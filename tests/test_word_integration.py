@@ -19,6 +19,46 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_table_header_and_first_data_row_share_physical_page(self):
+        import pythoncom
+        import win32com.client
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / 'header.docx', Path(folder) / 'header-out.docx'
+            doc = Document()
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            for index in range(39):
+                doc.add_paragraph(f'Строка основного текста {index}.')
+            doc.add_paragraph('Данные представлены в таблице 1.')
+            doc.add_paragraph('Таблица 1 – Сравнение показателей')
+            table = doc.add_table(rows=20, cols=2)
+            for index, row in enumerate(table.rows):
+                row.cells[0].text = 'Показатель' if index == 0 else f'Данные {index}'
+                row.cells[1].text = 'Значение' if index == 0 else str(index)
+            doc.save(source)
+            process_docx_document(str(source), str(output), work_type='kr', update_word=True)
+            pythoncom.CoInitialize()
+            word, opened = None, None
+            try:
+                word = win32com.client.DispatchEx('Word.Application')
+                word.Visible = False
+                word.DisplayAlerts = False
+                opened = word.Documents.Open(str(output), ReadOnly=True)
+                opened.Repaginate()
+                for table in opened.Tables:
+                    pages = {}
+                    for cell in table.Range.Cells:
+                        point = cell.Range.Duplicate
+                        point.Collapse(1)
+                        pages.setdefault(cell.RowIndex, int(point.Information(3)))
+                    self.assertIn(2, pages)
+                    self.assertEqual(pages[1], pages[2])
+            finally:
+                if opened is not None:
+                    opened.Close(SaveChanges=0)
+                if word is not None:
+                    word.Quit()
+                pythoncom.CoUninitialize()
+
     def test_uploaded_frame_survives_actual_word_update(self):
         with tempfile.TemporaryDirectory() as folder:
             source, output = Path(folder) / 'frame.docx', Path(folder) / 'frame-out.docx'

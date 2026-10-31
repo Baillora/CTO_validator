@@ -40,9 +40,9 @@ def test_sto_full_compliance():
     assert cfg.SPACING_HEADING_1_AFTER == 16.0
     assert cfg.SPACING_HEADING_2_BEFORE == 16.0
     assert cfg.SPACING_HEADING_2_AFTER == 16.0
-    assert cfg.SPACING_FORMULA_BEFORE == 16.0
-    assert cfg.SPACING_FORMULA_AFTER == 16.0
-    print("  ✓ 2. Абзацные интервалы LINE=16 pt (заголовок 1: 32/16 пт, заголовок 2: 16/16 пт, формулы: 16/16 пт) подтверждены")
+    assert cfg.SPACING_FORMULA_BEFORE == 0.0
+    assert cfg.SPACING_FORMULA_AFTER == 0.0
+    print("  ✓ 2. Интервалы заголовков 32/16 и 16/16 пт; у формул 0/0 пт с отдельными пустыми абзацами")
 
     # 3. Сохранение полужирного и курсива в тексте (п. 7.1.2) и защита авторского курсива аббревиатур
     doc_bold = Document()

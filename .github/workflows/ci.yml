@@ -110,3 +110,7 @@ jobs:
       - name: Пользовательская рамка (реквизиты, поля Word, секции и CLI)
         shell: pwsh
         run: python -m unittest tests.test_project_frame -v
+
+      - name: Регрессии вёрстки (шапка таблицы, подмены букв, формулы и рисунки)
+        shell: pwsh
+        run: python -m unittest tests.test_layout_fixes -v

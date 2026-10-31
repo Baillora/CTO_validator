@@ -57,7 +57,7 @@ try:
         expand_word_auto_numbered_headings
     )
     from .classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line
-    from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing
+    from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing, correct_homoglyphs
     from .validator import validate_document
 except ImportError:
     debug_exception()
@@ -89,7 +89,7 @@ except ImportError:
         expand_word_auto_numbered_headings
     )
     from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line
-    from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing
+    from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing, correct_homoglyphs
     from sto.validator import validate_document
 
 
@@ -655,6 +655,36 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
 
     first_body_idx = body_elm.index(first_body_elm) if (first_body_elm is not None and first_body_elm in body_elm) else 0
 
+    from .figures import unlabelled_figure_caption
+    # Восстанавливаем подпись из уже имеющегося названия, не добавляя пустой дубль.
+    pending_titles = {}
+    for elem in list(body_elm)[first_body_idx:]:
+        if elem.tag != qn('w:p'):
+            continue
+        picture = Paragraph(elem, doc)
+        if not has_drawing(picture) or cfg.RE_FIGURE_CAPTION.match(figure_caption_text(picture)):
+            continue
+        target = picture
+        candidate = unlabelled_figure_caption(target)
+        if candidate is None and not figure_caption_text(picture).strip():
+            following = elem.getnext()
+            while following is not None and following.tag == qn('w:p'):
+                other = Paragraph(following, doc)
+                if figure_caption_text(other).strip() or has_drawing(other) or other._p.xpath('.//w:sectPr'):
+                    target, candidate = other, unlabelled_figure_caption(other)
+                    break
+                following = following.getnext()
+        if candidate is None:
+            continue
+        number, title = candidate
+        if number is None:
+            pending_titles[elem] = (target, title)
+        else:
+            write_figure_caption(target, number, title)
+            if cfg.RE_FIGURE_CAPTION.match(figure_caption_text(target)):
+                doc.part._caption_recoveries = getattr(doc.part, '_caption_recoveries', []) + [
+                    f'Рисунок {number}: подпись восстановлена из существующего названия «{title}»']
+
     last_body_table_num = 0
     appendix_table_counters = {}
 
@@ -743,6 +773,14 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                         else:
                             last_body_fig_num += 1
                             fig_num_str = str(last_body_fig_num)
+
+                        if elem in pending_titles:
+                            target, title = pending_titles[elem]
+                            write_figure_caption(target, fig_num_str, title)
+                            if cfg.RE_FIGURE_CAPTION.match(figure_caption_text(target)):
+                                doc.part._caption_recoveries = getattr(doc.part, '_caption_recoveries', []) + [
+                                    f'Рисунок {fig_num_str}: подпись восстановлена из существующего названия «{title}»']
+                                continue
 
                         new_fig_p = doc.add_paragraph(f"Рисунок {fig_num_str} – ")
                         new_fig_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -921,6 +959,8 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                                 color_hex='000000'
                             )
                         # Курсив для латинских обозначений внутри ячеек таблиц (п. 7.6.11 СТО)
+                        if not looks_like_code_line(p.text):
+                            correct_homoglyphs(p)
                         apply_latin_italics(p)
         except Exception as t_err:
             debug_exception()
@@ -1259,12 +1299,19 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 clamp_drawing_width(p, current_width)
 
                 write_figure_caption(p, meta.get('number', '1'), meta.get('title', ''), meta.get('sheet'))
+                p.style = get_or_create_style(doc, 'Normal')
+                for tag in ('w:numPr', 'w:outlineLvl'):
+                    node = p._p.get_or_add_pPr().find(qn(tag))
+                    if node is not None:
+                        node.getparent().remove(node)
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.line_spacing = 1.0
+                p.paragraph_format.keep_together = True
+                p.paragraph_format.keep_with_next = False
                 if idx in insert_empty_after:
                     create_empty_spacer(p, 'after', doc)
                 continue
@@ -1607,6 +1654,14 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             if p_type == ParagraphType.FIGURE_CAPTION:
                 number = meta.get('number', '1')
                 write_figure_caption(p, number, meta.get('title') or '', meta.get('sheet'))
+                p.style = get_or_create_style(doc, 'Normal')
+                for tag in ('w:numPr', 'w:outlineLvl'):
+                    node = p._p.get_or_add_pPr().find(qn(tag))
+                    if node is not None:
+                        node.getparent().remove(node)
+                p.paragraph_format.page_break_before = False
+                p.paragraph_format.keep_with_next = False
+                p.paragraph_format.keep_together = True
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
@@ -1657,6 +1712,13 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.space_before = Pt(cfg.SPACING_FORMULA_BEFORE)
                 p.paragraph_format.space_after = Pt(cfg.SPACING_FORMULA_AFTER)
+                p.paragraph_format.left_indent = p.paragraph_format.right_indent = Mm(0)
+                spacing = p._p.get_or_add_pPr().find(qn('w:spacing'))
+                for attribute in ('w:beforeAutospacing', 'w:afterAutospacing', 'w:beforeLines', 'w:afterLines'):
+                    spacing.attrib.pop(qn(attribute), None)
+                contextual = p._p.get_or_add_pPr().find(qn('w:contextualSpacing'))
+                if contextual is not None:
+                    contextual.getparent().remove(contextual)
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
                 add_right_tab_stop(p, current_width)
 
@@ -2205,10 +2267,15 @@ def process_docx_document(
     # 2d. Разделение абзацев с мягкими переносами <w:br/> перед кодовыми конструкциями
     split_paragraphs_on_code_soft_breaks(doc, work_type=work_type)
 
+    from .figures import separate_picture_from_text
+    separate_picture_from_text(doc, analyze_document_zones(doc, work_type=work_type), inline_figures, report)
+
     # 2e. Автоматическое обнаружение и подписание неподписанных таблиц и рисунков (N + 1)
     uncaptioned_tables, uncaptioned_figures = ensure_captions_for_tables_and_figures(doc, work_type=work_type)
     doc._uncaptioned_tables = uncaptioned_tables
     doc._uncaptioned_figures = uncaptioned_figures
+    for recovery in getattr(doc.part, '_caption_recoveries', []):
+        report.add_auto_fixed(recovery)
     for kind, numbers in (('Таблица', uncaptioned_tables), ('Рисунок', uncaptioned_figures)):
         for number in numbers:
             report.add_warning(f'{kind} {number}: автоматически добавлена подпись без наименования; заполните ее по содержанию объекта')
@@ -2238,8 +2305,16 @@ def process_docx_document(
 
     # 7. Форматирование абзацев по зонам + удаление паразитных пустых строк
     format_paragraphs(doc, classified_items, work_type=work_type)
+    from .formulas import finalize_formula_blocks
+    finalize_formula_blocks(doc, classified_items)
+    from .figures import keep_figure_captions_together
+    keep_figure_captions_together(doc, [p for p, zone, _, _ in classified_items
+                                      if zone in (DocumentZone.BODY, DocumentZone.APPENDIX)
+                                      and p._p is not None and p._p.getparent() is not None])
     for p, zone, kind, _ in classified_items:
         if zone in (DocumentZone.BODY, DocumentZone.APPENDIX) and p._element is not None and p._element.getparent() is not None:
+            if kind not in (ParagraphType.CODE_BLOCK, ParagraphType.FORMULA):
+                correct_homoglyphs(p)
             apply_latin_italics(p, units_upright=kind != ParagraphType.CODE_BLOCK)
 
     # 8. Нормализация списков (короткое тире –) и сносок (10 pt) по п. 7.4.12, 7.8.3 СТО

@@ -85,6 +85,7 @@ class NormocontrolReport:
             'table_period': 'точка в конце подписи таблицы', 'figure_period': 'точка в конце подписи рисунка',
             'heading_period': 'точка в конце заголовка', 'formula_comma': 'запятая между формулами',
             'figure_caption': 'формат подписи рисунка',
+            'homoglyph': 'латинские подмены в русском слове',
         }
         result = []
         for rule, _, msg in self._proposals:
@@ -98,7 +99,8 @@ class NormocontrolReport:
         unresolved = {(rule, scope) for rule, scope, _ in after._proposals}
         unresolved_rules = {rule for rule, _, _ in after._proposals}
         for rule, scope, msg in self._proposals:
-            remains = rule in unresolved_rules if conservative else (rule, scope_map.get(scope, scope)) in unresolved
+            removed = scope is not None and scope not in scope_map and scope.getparent() is None
+            remains = rule in unresolved_rules if conservative or removed else (rule, scope_map.get(scope, scope)) in unresolved
             if not remains:
                 self.add_auto_fixed(msg)
         self._proposals = after._proposals
@@ -567,9 +569,14 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     )
 
             # Проверка гомоглифов (смешивание кириллицы и латиницы внутри одного слова)
+            from .typography import homoglyph_replacements
+            fixable = {before: after for _, before, after in homoglyph_replacements(text)} if p_type.value not in ('CODE_BLOCK', 'FORMULA') else {}
             words = re.findall(r'\b[а-яёА-ЯЁa-zA-Z0-9_]+\b', text)
             for word in words:
                 if re.search(r'[а-яёА-ЯЁ]', word) and re.search(r'[a-zA-Z]', word):
+                    if word in fixable:
+                        report.propose_fix('homoglyph', f'Абзац {idx}: латинская подмена (гомоглиф) «{word}» заменена на «{fixable[word]}»')
+                        continue
                     w_lower = word.lower()
                     if w_lower in LEGITIMATE_MIXED_TOKENS:
                         continue
@@ -578,7 +585,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         continue
                     report.add_warning(
                         f"Абзац {idx}: обнаружен подозрительный смешанный токен «{word}» "
-                        f"(гомоглиф: смесь кириллицы и латиницы, возможная попытка обхода антиплагиата)"
+                        "(смешение кириллицы и латиницы; проверьте написание)"
                     )
 
             # Сбор ссылок на источники в квадратных скобках вида [1], [1, 2], [1-3], [1, с. 47], [2; 3, с. 40-46] (СТО п. 7.8.2)

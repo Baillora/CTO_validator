@@ -269,6 +269,27 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         meta['title'], meta['sheet'] = split_figure_sheet(m_fig.group(3) or '')
         return (ParagraphType.DRAWING_WITH_CAPTION if has_drawing(p) else ParagraphType.FIGURE_CAPTION), meta
 
+    from .formulas import formula_text, DEFINITION
+    if re.match(r'^где\b', text, re.IGNORECASE):
+        return ParagraphType.FORMULA_EXPLANATION, meta
+    if prev_type in (ParagraphType.FORMULA, ParagraphType.FORMULA_EXPLANATION) and DEFINITION.match(formula_text(p)):
+        if prev_type == ParagraphType.FORMULA:
+            meta['missing_where'] = True
+        return ParagraphType.FORMULA_EXPLANATION, meta
+
+    # Математический объект не является кодом даже с моноширинным шрифтом.
+    if has_omath(p):
+        return ParagraphType.FORMULA, meta
+    style_name = (getattr(p.style, 'name', '') or '').lower()
+    explicit_code_style = any(name in style_name for name in ('code', 'listing', 'source', 'программ'))
+    numbered = re.search(r'\s+\(\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\)\s*$', text)
+    if numbered and not explicit_code_style and len(text) < 120:
+        expression = text[:numbered.start()]
+        if len(re.findall(r'[А-Яа-яЁё]{3,}', expression)) <= 2 and re.search(r'[=≈≠≤≥±+−*×/^∑∫√].*[\w)]', expression):
+            function_call = bool(re.search(r'\b[A-Za-z_][A-Za-z0-9_]+\s*$', expression)) and is_code_block(p)
+            if not function_call and not re.search(r'\b(?:print|return|SELECT|INSERT|UPDATE|DELETE|def|class)\b|;', expression, re.IGNORECASE):
+                return ParagraphType.FORMULA, meta
+
     # 1. Листинги кода
     if is_code_block(p):
         return ParagraphType.CODE_BLOCK, meta
@@ -377,7 +398,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     # 9. Заголовки разделов / глав (СТРОГО ТОЛЬКО В ZONE_BODY)
     # Зона TOC_ABBR исключена, чтобы строки оглавления не превращались в главы!
     if current_zone == DocumentZone.BODY:
-        is_word_list = bool(safe_xpath(p, './/w:numPr'))
+        is_word_list = bool(safe_xpath(p, './/w:numPr')) or 'list' in (p.style.name or '').lower() or 'список' in (p.style.name or '').lower()
         is_heading_style = 'heading' in (p.style.name or '').lower() or 'заголовок' in (p.style.name or '').lower()
         is_all_bold_or_caps = text.isupper() or (p.runs and all(r.bold for r in p.runs if r.text.strip()))
 

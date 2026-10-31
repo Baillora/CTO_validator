@@ -8,7 +8,7 @@ from docx.text.paragraph import Paragraph
 def read_visible_text(owner):
     fields = []
     def visit(node):
-        if node.tag in {qn(name) for name in ('w:del', 'w:moveFrom', 'w:instrText',
+        if node.tag in {qn(name) for name in ('w:pPr', 'w:rPr', 'w:del', 'w:moveFrom', 'w:instrText',
                        'w:drawing', 'w:pict', 'w:object', 'm:oMath', 'm:oMathPara')}:
             return ''
         if node.tag == qn('w:fldChar'):

@@ -604,6 +604,13 @@ def set_table_borders_and_styling(table, header_rows_count: int = None):
             if tbl_hdr is not None:
                 trPr.remove(tbl_hdr)
 
+        # Повтор шапки и cantSplit не связывают её с первой строкой данных.
+        # Цепочка keepNext заканчивается на строке данных, а не на конце таблицы.
+        for cell in row.cells:
+            for paragraph in cell.paragraphs:
+                paragraph.paragraph_format.keep_with_next = idx < header_rows_count and idx < len(table.rows) - 1
+                paragraph.paragraph_format.keep_together = True
+
         # Очищаем индивидуальные границы ячеек во всех строках таблицы
         for cell in row.cells:
             tcPr = cell._tc.find(qn('w:tcPr'))
