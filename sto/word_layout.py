@@ -144,13 +144,17 @@ def _replace_table_block(document, table, index, package, row_counts):
     """Вставляет части на уровне body, проверяя результат импорта Word.
 
     Начало Table.Range находится в первой ячейке. InsertXML непосредственно
-    в этот Range может импортировать части внутрь исходной таблицы. Сначала
-    удаляем таблицу, затем создаём новый Range в освободившейся позиции.
+    в этот Range может импортировать части внутрь исходной таблицы. Создаём
+    отдельную точку вставки до удаления: Word сдвинет её вместе с границей
+    документа, если Delete удалит также граничный абзац хвостовой таблицы.
+    После удаления вставляем части в этот отслеживаемый Range.
     Ошибка после Delete отменяет COM-обновление целиком у вызывающей стороны.
     """
     start, old_count = int(table.Range.Start), int(document.Tables.Count)
-    table.Delete()
     target = document.Range(start, start)
+    table.Delete()
+    target.Collapse(1)  # wdCollapseStart: диапазон уже учитывает результат Delete
+    debug(f'Word: таблица {index}, точка вставки после удаления: {start} → {int(target.Start)}')
     if target.Information(12):  # wdWithInTable
         raise RuntimeError('Точка вставки продолжения осталась внутри таблицы')
     target.InsertXML(package)

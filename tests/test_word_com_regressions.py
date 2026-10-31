@@ -174,7 +174,7 @@ class WordAdapterRegressionTests(unittest.TestCase):
     def test_table_is_removed_before_inserting_two_body_tables(self):
         word = self.table_document()
         self.assertEqual(paginate_tables(word), [])
-        self.assertEqual(word.events, ['delete', 'outside-range', 'insert'])
+        self.assertEqual(word.events, ['anchor', 'delete', 'insert'])
         self.assertEqual(word.Tables.Count, 2)
         values = [text for table in word.Tables
                   for text in parse_xml(table.Range.WordOpenXML.encode()).xpath('.//w:t/text()')]
@@ -191,6 +191,21 @@ class WordAdapterRegressionTests(unittest.TestCase):
                   for text in parse_xml(table.Range.WordOpenXML.encode()).xpath('.//w:t/text()')]
         for index in range(2, 6):
             self.assertEqual(values.count(f'row-{index}'), 1)
+
+    def test_second_split_tracks_boundary_moved_by_deleting_the_trailing_table(self):
+        for pages in ({1: 1, 2: 1, 3: 1, 4: 1, 5: 2, 6: 3},
+                      {1: 1, 2: 1, 3: 1, 4: 2, 5: 3, 6: 4}):
+            with self.subTest(pages=pages):
+                word = self.table_document(pages, shift_trailing_boundary=True)
+                count = max(pages.values())
+                self.assertEqual(paginate_tables(word), [])
+                self.assertEqual(word.Tables.Count, count)
+                self.assertEqual(word.moved_positions, [(i * 1000, i * 1000 - 1) for i in range(2, count)])
+                self.assertEqual(word.target.InsertXML.call_count, count - 1)
+                values = [text for table in word.Tables
+                          for text in parse_xml(table.Range.WordOpenXML.encode()).xpath('.//w:t/text()')]
+                for index in range(2, 6):
+                    self.assertEqual(values.count(f'row-{index}'), 1)
 
     def test_silent_failed_import_aborts_the_com_update(self):
         word = self.table_document()

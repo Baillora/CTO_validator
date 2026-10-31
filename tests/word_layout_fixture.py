@@ -24,18 +24,22 @@ class Collection(list):
 
 
 class FakeTableDocument:
-    def __init__(self, package, pages, stale=False):
+    def __init__(self, package, pages, stale=False, shift_trailing_boundary=False):
         _, table = table_xml(package)
         self.ready = not stale
         self.events = []
         self.pending = None
+        self.document_end = 10000
+        self.shift_trailing_boundary = shift_trailing_boundary
+        self.moved_positions = []
         self.ignore_import = self.corrupt_import = False
         self.insert_error = None
         self.data_pages = {row_key(row): pages[i + 1]
                            for i, row in enumerate(table.findall(qn('w:tr')))}
         self.Tables = Collection([self.make_table(table, pages, 'Таблица 1 – Данные\r')])
         self.Repaginate = Mock(side_effect=self.repaginate)
-        self.target = SimpleNamespace(Information=lambda _: False, InsertXML=Mock(side_effect=self.insert))
+        self.target = SimpleNamespace(Start=0, End=0, Collapse=Mock(),
+                                      Information=lambda _: False, InsertXML=Mock(side_effect=self.insert))
 
     def repaginate(self):
         self.ready = True
@@ -70,6 +74,14 @@ class FakeTableDocument:
         def delete():
             document.events.append('delete')
             index = document.Tables.index(table)
+            # После первого импорта удаление хвостовой таблицы может убрать
+            # граничный абзац. Старое целое Start становится недействительным,
+            # а уже созданные диапазоны Word перемещает вместе с текстом.
+            if document.shift_trailing_boundary and document.target.InsertXML.call_count and index == document.Tables.Count - 1:
+                document.document_end = table.Range.Start - 1
+                if document.target.Start > document.document_end:
+                    document.moved_positions.append((document.target.Start, document.document_end))
+                    document.target.Start = document.target.End = document.document_end
             document.pending = index
             document.pending_caption = table.caption.Text
             document.Tables.pop(index)
@@ -79,9 +91,10 @@ class FakeTableDocument:
 
     def Range(self, start, end):
         if start == end:
-            if self.pending is None:
-                raise AssertionError('Сначала необходимо удалить исходную таблицу')
-            self.events.append('outside-range')
+            if start > self.document_end:
+                raise ValueError('Значение лежит вне допустимого диапазона')
+            self.events.append('anchor')
+            self.target.Start, self.target.End = start, end
             return self.target
         table = next(t for t in self.Tables if t.Range.Start == end)
         return SimpleNamespace(Text=table.caption.Text,
@@ -89,6 +102,8 @@ class FakeTableDocument:
 
     def insert(self, package):
         self.events.append('insert')
+        if self.pending is None:
+            raise AssertionError('Нельзя вставлять XML до удаления исходной таблицы')
         if self.insert_error:
             raise self.insert_error
         if self.ignore_import:
@@ -109,3 +124,4 @@ class FakeTableDocument:
             parts.append(self.make_table(xml, pages, caption))
         self.Tables[self.pending:self.pending] = parts
         self.pending = None
+        self.document_end = 10000
