@@ -219,8 +219,19 @@ def paginate_tables(document):
             previous = before.Paragraphs(before.Paragraphs.Count).Range
             replacement = split_package(package, candidate, 'Окончание ' + suffix)
             mutating = True
-            if previous.Text.strip().lower().startswith('окончание '):
-                previous.Text = 'Продолжение ' + suffix + '\r'
+            ending = re.match(r'^[^\S\r\n]*(Окончание)(?=\s)', previous.Text, re.IGNORECASE)
+            if ending:
+                tables_before_rename = int(document.Tables.Count)
+                # Полный Paragraph.Range включает \r. Его замена склеивает
+                # соседние таблицы, даже при добавлении нового \r в Text.
+                # Меняем только слово: номер, поля и разделитель остаются живыми.
+                prefix = previous.Duplicate
+                prefix.SetRange(Start=int(previous.Start) + ending.start(1),
+                                End=int(previous.Start) + ending.end(1))
+                prefix.Text = 'Продолжение'
+                if int(document.Tables.Count) != tables_before_rename:
+                    raise RuntimeError('Word склеил части таблицы при изменении подписи; обновление не сохранено')
+                debug(f'Word: подпись таблицы {index} изменена на «Продолжение» с сохранением знака абзаца')
             row_count = len(xml.findall(qn('w:tr')))
             _replace_table_block(document, table, index, replacement,
                                  (candidate, header_count(xml) + row_count - candidate))

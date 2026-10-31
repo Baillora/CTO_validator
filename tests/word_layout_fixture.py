@@ -23,14 +23,50 @@ class Collection(list):
         return self[index - 1]
 
 
+class CaptionRange:
+    """Диапазон подписи, включая значимый знак абзаца между таблицами."""
+    def __init__(self, text, document, source=None):
+        self._source = source if source is not None else self
+        self._document, self._text = document, text
+        self.Start, self.End = 0, len(text)
+
+    @property
+    def Duplicate(self):
+        result = CaptionRange(self._source._text, self._document, self._source)
+        result.Start, result.End = self.Start, self.End
+        return result
+
+    def SetRange(self, Start, End):
+        self.Start, self.End = Start, End
+
+    @property
+    def Text(self):
+        return self._source._text[self.Start:self.End]
+
+    @Text.setter
+    def Text(self, value):
+        source, document = self._source, self._document
+        selected = self.Text
+        source._text = source._text[:self.Start] + value + source._text[self.End:]
+        source.End = len(source._text)
+        self.End = self.Start + len(value)
+        if '\r' in selected and document.merge_on_caption_mark and document.Tables.Count > 1:
+            # Word склеивает соседние таблицы при удалении разделяющего знака
+            # абзаца, даже если новое значение Text также заканчивается \r.
+            document.caption_mark_deletions += 1
+            document.Tables.pop(0)
+
+
 class FakeTableDocument:
-    def __init__(self, package, pages, stale=False, shift_trailing_boundary=False):
+    def __init__(self, package, pages, stale=False, shift_trailing_boundary=False, merge_on_caption_mark=False):
         _, table = table_xml(package)
         self.ready = not stale
         self.events = []
         self.pending = None
         self.document_end = 10000
         self.shift_trailing_boundary = shift_trailing_boundary
+        self.merge_on_caption_mark = merge_on_caption_mark
+        self.caption_mark_deletions = 0
         self.moved_positions = []
         self.ignore_import = self.corrupt_import = False
         self.insert_error = None
@@ -86,7 +122,7 @@ class FakeTableDocument:
             document.pending_caption = table.caption.Text
             document.Tables.pop(index)
         table = SimpleNamespace(Range=TableRange(), Delete=Mock(side_effect=delete),
-                                caption=SimpleNamespace(Text=caption))
+                                caption=CaptionRange(caption, self))
         return table
 
     def Range(self, start, end):

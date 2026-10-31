@@ -146,6 +146,7 @@ class WordIntegrationTests(unittest.TestCase):
             report = process_docx_document(str(source), str(output), work_type='kr', update_word=True)
             self.assertIsNotNone(report.stats['pages_count'], report.warnings)
             self.assertGreater(report.stats['pages_count'], 1)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
             result = Document(output)
             self.assertGreater(len(result.tables), 1, report.warnings)
             contents = [cell.text for t in result.tables for row in t.rows for cell in row.cells]
@@ -153,5 +154,5 @@ class WordIntegrationTests(unittest.TestCase):
                 self.assertEqual(contents.count(f'DATA-{index:03}'), 1)
             for t in result.tables:
                 self.assertEqual(len(t._tbl.xpath('./w:tr[position() <= 2]/w:trPr/w:tblHeader')), 2)
-            labels = [p.text for p in result.paragraphs if 'таблицы 1' in p.text]
-            self.assertTrue(any(p.startswith('Окончание таблицы 1') for p in labels))
+            labels = [p.text.replace('\u00a0', ' ').strip() for p in result.paragraphs if 'таблицы 1' in p.text]
+            self.assertEqual(labels, ['Продолжение таблицы 1'] * (len(result.tables) - 2) + ['Окончание таблицы 1'])

@@ -207,6 +207,19 @@ class WordAdapterRegressionTests(unittest.TestCase):
                 for index in range(2, 6):
                     self.assertEqual(values.count(f'row-{index}'), 1)
 
+    def test_renaming_ending_preserves_the_paragraph_separating_tables(self):
+        word = self.table_document({1: 1, 2: 1, 3: 1, 4: 2, 5: 3, 6: 4}, merge_on_caption_mark=True)
+        self.assertEqual(paginate_tables(word), [])
+        self.assertEqual(word.caption_mark_deletions, 0)
+        self.assertEqual(word.Tables.Count, 4)
+        self.assertEqual([t.caption.Text for t in word.Tables],
+                         ['Таблица 1 – Данные\r', 'Продолжение таблицы 1\r',
+                          'Продолжение таблицы 1\r', 'Окончание таблицы 1\r'])
+        values = [text for table in word.Tables
+                  for text in parse_xml(table.Range.WordOpenXML.encode()).xpath('.//w:t/text()')]
+        for index in range(2, 6):
+            self.assertEqual(values.count(f'row-{index}'), 1)
+
     def test_silent_failed_import_aborts_the_com_update(self):
         word = self.table_document()
         word.ignore_import = True
