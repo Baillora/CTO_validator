@@ -13,6 +13,8 @@ sys.path.insert(0, str(ROOT))
 def main():
     parser = argparse.ArgumentParser(description='Проверки Microsoft Word с логом и сохранением тестовых документов')
     parser.add_argument('--output', default=str(ROOT / 'word-test-results'), help='Папка для лога и DOCX')
+    parser.add_argument('--test', action='append', metavar='NAME',
+                        help='Запустить только указанный метод теста Word (можно повторить)')
     args = parser.parse_args()
     if sys.platform != 'win32':
         parser.error('Нужны Windows и установленный настольный Microsoft Word')
@@ -42,7 +44,11 @@ def main():
         with contextlib.redirect_stdout(tee), contextlib.redirect_stderr(tee):
             print(f'СТО {cfg.VERSION}; Python {sys.version}')
             print(f'Лог и тестовые DOCX: {folder}')
-            suite = unittest.defaultTestLoader.loadTestsFromName('tests.test_word_integration')
+            if args.test:
+                names = ['tests.test_word_integration.WordIntegrationTests.' + name for name in args.test]
+            else:
+                names = ['tests.test_word_integration']
+            suite = unittest.defaultTestLoader.loadTestsFromNames(names)
             result = unittest.TextTestRunner(stream=tee, verbosity=2).run(suite)
     print(f'Лог сохранён: {log_path}')
     return 0 if result.wasSuccessful() else 1

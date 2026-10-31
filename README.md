@@ -636,6 +636,12 @@ python -m unittest tests.test_sto_audit -v
 python scripts\run_word_tests.py
 ```
 
+Отдельный тест можно выбрать через `--test`, например проверку переноса таблицы:
+
+```console
+python scripts\run_word_tests.py --test test_multipage_table_with_merged_two_row_header
+```
+
 Скрипт включает отладку и сохраняет лог `word-test-results\tests-word-debug.log`,
 а также исходные и обработанные DOCX в отдельных подпапках. При ошибке эти
 файлы помогут проверить фактическую разбивку страниц и оформление в Word.

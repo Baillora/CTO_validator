@@ -151,30 +151,83 @@ class WordAdapterRegressionTests(unittest.TestCase):
         application.Quit.assert_called_once()
         pythoncom.CoUninitialize.assert_called_once()
 
-    def test_pagination_refreshes_stale_page_numbers_before_deciding_split(self):
+    def table_document(self, pages=None, **kwargs):
+        from tests.word_layout_fixture import FakeTableDocument
         doc = Document()
         table = doc.add_table(rows=6, cols=2)
+        for i, row in enumerate(table.rows):
+            row.cells[0].text = f'row-{i}'
         for row in table.rows[:2]:
             row._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
         table.cell(0, 0).merge(table.cell(1, 0))
-        ready = False
-        def repaginate():
-            nonlocal ready
-            ready = True
-        def cell(index):
-            point = SimpleNamespace(Collapse=Mock(), Information=lambda _: 2 if ready and index > 4 else 1)
-            return SimpleNamespace(RowIndex=index, Range=SimpleNamespace(Duplicate=point))
-        rng = SimpleNamespace(WordOpenXML=doc._element.xml, Start=1000,
-                              Cells=[cell(i) for i in range(1, 7)], InsertXML=Mock())
-        prior = SimpleNamespace(Text='Таблица 1 – Данные\r')
-        before = SimpleNamespace(Text=prior.Text, Paragraphs=Mock(return_value=SimpleNamespace(Range=prior), Count=1))
-        tables = Mock(return_value=SimpleNamespace(Range=rng), Count=1)
-        word = SimpleNamespace(Repaginate=repaginate, Tables=tables, Range=Mock(return_value=before))
+        pages = pages or {i: 1 if i <= 4 else 2 for i in range(1, 7)}
+        return FakeTableDocument(doc._element.xml, pages, **kwargs)
+
+    def test_pagination_refreshes_stale_page_numbers_before_deciding_split(self):
+        word = self.table_document(stale=True)
         self.assertEqual(paginate_tables(word), [])
-        rng.InsertXML.assert_called_once()
-        result = parse_xml(rng.InsertXML.call_args.args[0].encode())
+        word.target.InsertXML.assert_called_once()
+        result = parse_xml(word.target.InsertXML.call_args.args[0].encode())
         self.assertEqual(len(result.xpath('./w:body/w:tbl')), 2)
         self.assertEqual(result.xpath('./w:body/w:p//w:t/text()'), ['Окончание таблицы 1'])
+
+    def test_table_is_removed_before_inserting_two_body_tables(self):
+        word = self.table_document()
+        self.assertEqual(paginate_tables(word), [])
+        self.assertEqual(word.events, ['delete', 'outside-range', 'insert'])
+        self.assertEqual(word.Tables.Count, 2)
+        values = [text for table in word.Tables
+                  for text in parse_xml(table.Range.WordOpenXML.encode()).xpath('.//w:t/text()')]
+        for index in range(2, 6):
+            self.assertEqual(values.count(f'row-{index}'), 1)
+
+    def test_multiple_splits_keep_data_and_change_previous_ending_to_continuation(self):
+        word = self.table_document({1: 1, 2: 1, 3: 1, 4: 1, 5: 2, 6: 3})
+        self.assertEqual(paginate_tables(word), [])
+        self.assertEqual(word.Tables.Count, 3)
+        self.assertEqual([t.caption.Text.strip() for t in word.Tables],
+                         ['Таблица 1 – Данные', 'Продолжение таблицы 1', 'Окончание таблицы 1'])
+        values = [text for table in word.Tables
+                  for text in parse_xml(table.Range.WordOpenXML.encode()).xpath('.//w:t/text()')]
+        for index in range(2, 6):
+            self.assertEqual(values.count(f'row-{index}'), 1)
+
+    def test_silent_failed_import_aborts_the_com_update(self):
+        word = self.table_document()
+        word.ignore_import = True
+        with self.assertRaises(RuntimeError) as error:
+            paginate_tables(word)
+        self.assertIn('не создал две отдельные таблицы', str(error.exception.__cause__))
+
+    def test_import_losing_a_row_aborts_the_com_update(self):
+        word = self.table_document()
+        word.corrupt_import = True
+        with self.assertRaises(RuntimeError) as error:
+            paginate_tables(word)
+        self.assertIn('число строк', str(error.exception.__cause__))
+
+    def test_insertion_point_inside_another_table_aborts_before_import(self):
+        word = self.table_document()
+        word.target.Information = lambda _: True
+        with self.assertRaises(RuntimeError) as error:
+            paginate_tables(word)
+        self.assertIn('внутри таблицы', str(error.exception.__cause__))
+        word.target.InsertXML.assert_not_called()
+
+    def test_failed_table_replacement_closes_word_without_saving(self):
+        document = MagicMock()
+        document.Paragraphs.Count = 0
+        application = SimpleNamespace(Documents=SimpleNamespace(Open=Mock(return_value=document)),
+                                      Version='16.0', Quit=Mock())
+        client = SimpleNamespace(DispatchEx=Mock(return_value=application))
+        modules = {'win32com': SimpleNamespace(client=client), 'win32com.client': client,
+                   'pythoncom': SimpleNamespace(CoInitialize=Mock(), CoUninitialize=Mock())}
+        with patch('platform.system', return_value='Windows'), patch.dict(sys.modules, modules), \
+                patch('sto.word_layout.paginate_tables', side_effect=RuntimeError('Не удалось вставить части таблицы')):
+            self.assertFalse(update_document_via_word_com('test.docx'))
+        document.Save.assert_not_called()
+        document.Close.assert_called_once_with(SaveChanges=0)
+        application.Quit.assert_called_once()
 
     def test_merged_cell_layout_avoids_unsupported_range_properties(self):
         class CellRange:

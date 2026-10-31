@@ -284,25 +284,17 @@ class V140Tests(unittest.TestCase):
         self.assertEqual(tostring(root, encoding='unicode'), package)
 
     def test_word_adapter_uses_cells_and_inserts_both_header_rows(self):
-        class Collection:
-            def __init__(self, items):
-                self.items = items
-                self.Count = len(items)
-            def __call__(self, index):
-                return self.items[index - 1]
-        cells = [SimpleNamespace(RowIndex=i + 1, Range=SimpleNamespace(
-            Duplicate=SimpleNamespace(Collapse=Mock(), Information=Mock(return_value=1 if i < 4 else 2)))) for i in range(6)]
-        range_ = SimpleNamespace(WordOpenXML=self.package(), Cells=cells, Start=2000, InsertXML=Mock())
-        table = SimpleNamespace(Range=range_)  # Rows и Columns намеренно отсутствуют.
-        prior = SimpleNamespace(Text='Таблица 1 – Данные\r')
-        before = SimpleNamespace(Text=prior.Text, Paragraphs=Collection([SimpleNamespace(Range=prior)]))
-        word = SimpleNamespace(Tables=Collection([table]), Range=Mock(return_value=before), Repaginate=Mock())
+        from tests.word_layout_fixture import FakeTableDocument
+        pages = {i: 1 if i <= 4 else 2 for i in range(1, 7)}
+        word = FakeTableDocument(self.package(), pages)  # Нет Rows и Columns.
         self.assertEqual(paginate_tables(word), [])
-        replacement = range_.InsertXML.call_args.args[0]
+        replacement = word.target.InsertXML.call_args.args[0]
         root = parse_xml(replacement.encode())
         self.assertEqual([header_count(t) for t in root.xpath('./w:body/w:tbl')], [2, 2])
+        self.assertEqual(word.Tables.Count, 2)
         self.assertEqual(word.Repaginate.call_count, 2)
-        range_.InsertXML.side_effect = RuntimeError('insert failed')
+        word = FakeTableDocument(self.package(), pages)
+        word.insert_error = RuntimeError('insert failed')
         with self.assertRaises(RuntimeError):
             paginate_tables(word)
 

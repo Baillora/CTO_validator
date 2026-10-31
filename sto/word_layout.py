@@ -140,6 +140,32 @@ def _move_orphan_header(document, table, xml, row_pages):
     return updated, None
 
 
+def _replace_table_block(document, table, index, package, row_counts):
+    """Вставляет части на уровне body, проверяя результат импорта Word.
+
+    Начало Table.Range находится в первой ячейке. InsertXML непосредственно
+    в этот Range может импортировать части внутрь исходной таблицы. Сначала
+    удаляем таблицу, затем создаём новый Range в освободившейся позиции.
+    Ошибка после Delete отменяет COM-обновление целиком у вызывающей стороны.
+    """
+    start, old_count = int(table.Range.Start), int(document.Tables.Count)
+    table.Delete()
+    target = document.Range(start, start)
+    if target.Information(12):  # wdWithInTable
+        raise RuntimeError('Точка вставки продолжения осталась внутри таблицы')
+    target.InsertXML(package)
+    document.Repaginate()
+    new_count = int(document.Tables.Count)
+    debug(f'Word: вставка частей таблицы {index}, таблиц до/после: {old_count}/{new_count}')
+    if new_count != old_count + 1:
+        raise RuntimeError(f'Word не создал две отдельные таблицы: до {old_count}, после {new_count}')
+    for offset, expected in enumerate(row_counts):
+        _, imported = table_xml(document.Tables(index + offset).Range.WordOpenXML)
+        actual = len(imported.findall(qn('w:tr')))
+        if actual != expected:
+            raise RuntimeError(f'Word изменил число строк части таблицы {index + offset}: {actual} вместо {expected}')
+
+
 def paginate_tables(document):
     # Fields.Update и открытие документа не гарантируют готовность номеров страниц.
     document.Repaginate()
@@ -165,6 +191,7 @@ def paginate_tables(document):
             first_page = min(row_pages.values())
             candidate = next((row - 1 for row in sorted(row_pages)
                               if row > header_count(xml) + 1 and row_pages[row] > first_page), None)
+            debug(f'Word: таблица {index}, строк шапки {header_count(xml)}, разрез после строки {candidate}')
             if candidate is None:
                 # Одна ячейка может сама занимать несколько страниц.
                 end = table.Range.Duplicate
@@ -190,8 +217,9 @@ def paginate_tables(document):
             mutating = True
             if previous.Text.strip().lower().startswith('окончание '):
                 previous.Text = 'Продолжение ' + suffix + '\r'
-            table.Range.InsertXML(replacement)
-            document.Repaginate()
+            row_count = len(xml.findall(qn('w:tr')))
+            _replace_table_block(document, table, index, replacement,
+                                 (candidate, header_count(xml) + row_count - candidate))
             mutating = False
             operations += 1
         except Exception as error:
