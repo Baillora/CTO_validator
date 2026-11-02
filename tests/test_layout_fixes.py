@@ -19,7 +19,7 @@ from sto.word_layout import paginate_tables
 from sto.safe_text import visible_text
 
 
-def lab_screenshot_report(image):
+def lab_screenshot_report(image, stacked=False):
     """Отчёт из пользовательского лога с полноценными якорями Word."""
     def picture(paragraph, floating=False, wrap='wp:wrapTopAndBottom'):
         shape = paragraph.add_run().add_picture(str(image), width=Mm(30))
@@ -45,6 +45,17 @@ def lab_screenshot_report(image):
                 anchor.append(OxmlElement(wrap))
             anchor.append(child)
         inline.getparent().replace(inline, anchor)
+        if stacked:
+            props = anchor.find(qn('wp:docPr'))
+            props.set('descr', 'Screenshot ' + props.get('id'))
+        return anchor
+
+    def stack(paragraph, offsets, relative='line'):
+        for offset in offsets:
+            anchor = picture(paragraph, floating=True)
+            position = anchor.find(qn('wp:positionV'))
+            position.set('relativeFrom', relative)
+            position.find(qn('wp:posOffset')).text = str(offset)
 
     doc = Document()
     doc.add_paragraph('МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ')
@@ -67,11 +78,22 @@ def lab_screenshot_report(image):
             node.set(qn('w:val'), value)
             props.append(node)
         p._p.get_or_add_pPr().append(props)
-        picture(p, floating=True, wrap='wp:wrapTopAndBottom')
-        p.add_run(title).bold = True
+        if stacked and title == 'Сортировка записей':
+            stack(p, [0, 2400000, 3600000, 1200000])
+        elif not stacked or title != 'Поиск по записям':
+            picture(p, floating=True, wrap='wp:wrapTopAndBottom')
+        title_run = p.add_run(title)
+        title_run.bold = True
+        if stacked:
+            p._p.insert(1, title_run._r)  # Как в исходнике: текст перед якорями рисунков.
         p = doc.add_paragraph('Как видно из скриншота, программа работает корректно.')
         if title == 'Сортировка записей':
-            picture(p, floating=True, wrap='wp:wrapTopAndBottom')
+            if stacked:
+                stack(p, [0, 1200000], relative='page')
+            else:
+                picture(p, floating=True, wrap='wp:wrapTopAndBottom')
+        elif stacked and title == 'Поиск по записям':
+            stack(p, [0, 1200000, 2400000], relative='page')
     return doc
 
 
@@ -399,6 +421,92 @@ class LayoutFixTests(unittest.TestCase):
         self.assertTrue(all(kind.value != 'STRUCTURAL_HEADING'
                             for p, _, kind, _ in analyze_document_zones(doc, work_type='bachelor')
                             if p.text in ('Задача:', 'Программа:', 'Тестирование:')))
+
+    def test_stacked_screenshots_split_in_visual_order_without_losing_numbered_text(self):
+        doc = lab_screenshot_report(self.image, stacked=True)
+        expected = []
+        for p in doc.paragraphs:
+            anchors = p._p.xpath('.//wp:anchor')
+            expected.extend(a.find(qn('wp:docPr')).get('id') for a in sorted(
+                anchors, key=lambda a: int(a.find('./' + qn('wp:positionV') + '/' + qn('wp:posOffset')).text)))
+        output, report = self.format(doc, work_type='lab', replace_title='lab')
+        self.assertEqual(report.stats['figures_count'], 11)
+        self.assertEqual(len(output.inline_shapes), 11)
+        self.assertFalse(output._element.xpath('.//wp:anchor'))
+        self.assertEqual(output._element.xpath('.//wp:docPr/@id'), expected)
+        self.assertEqual(len(set(expected)), 11)
+        title = next(p for p in output.paragraphs if 'Сортировка записей' == p.text)
+        self.assertTrue(title._p.xpath('./w:pPr/w:numPr'))
+        self.assertTrue(title.paragraph_format.keep_with_next)
+        after_title = title._p.getnext()
+        while after_title is not None and not after_title.xpath('.//wp:inline'):
+            self.assertFalse(''.join(after_title.xpath('.//w:t/text()')).strip())
+            after_title = after_title.getnext()
+        self.assertIsNotNone(after_title)
+        for p in output.paragraphs:
+            self.assertLessEqual(len(p._p.xpath('.//wp:inline')), 1)
+        again, again_report = self.format(output, name='stacked-again', work_type='lab')
+        self.assertEqual([p.text for p in again.paragraphs], [p.text for p in output.paragraphs])
+        self.assertEqual(again_report.stats['figures_count'], 11)
+        self.assertEqual(again._element.xpath('.//wp:docPr/@id'), expected)
+
+    def test_overlapping_stacked_images_are_preserved_for_manual_review(self):
+        from sto.figures import separate_picture_from_text
+        from sto.validator import NormocontrolReport
+        doc = lab_screenshot_report(self.image, stacked=True)
+        p = next(p for p in doc.paragraphs if 'Сортировка записей' == p.text)
+        anchors = p._p.xpath('.//wp:anchor')
+        anchors[1].find('./' + qn('wp:positionV') + '/' + qn('wp:posOffset')).text = '0'
+        before = p._p.xml
+        report = NormocontrolReport()
+        separate_picture_from_text(doc, analyze_document_zones(doc, work_type='lab'), False, report)
+        self.assertEqual(p._p.xml, before)
+        self.assertTrue(any('порядок' in warning for warning in report.warnings))
+
+    def test_subpoint_rounding_overlap_does_not_hide_separate_screenshots(self):
+        from sto.figures import _vertical_picture_order
+        doc = lab_screenshot_report(self.image, stacked=True)
+        p = next(p for p in doc.paragraphs if 'Сортировка записей' == p.text)
+        anchors = p._p.xpath('.//wp:anchor')
+        # В исходном отчёте границы соседних скриншотов отличаются на 6570 EMU.
+        first_height = int(anchors[0].find(qn('wp:extent')).get('cy'))
+        anchors[3].find('./' + qn('wp:positionV') + '/' + qn('wp:posOffset')).text = str(first_height - 6570)
+        self.assertEqual(_vertical_picture_order(anchors, p), [0, 3, 1, 2])
+
+    def test_shared_caption_does_not_split_an_author_composition(self):
+        from sto.figures import separate_picture_from_text
+        from sto.validator import NormocontrolReport
+        doc = lab_screenshot_report(self.image, stacked=True)
+        p = next(p for p in doc.paragraphs if 'Сортировка записей' == p.text)
+        following = p._p.getnext()
+        from docx.text.paragraph import Paragraph
+        Paragraph(following, doc._body).text = 'Рисунок 1 – Общая схема'
+        before = p._p.xml
+        separate_picture_from_text(doc, analyze_document_zones(doc, work_type='lab'), False, NormocontrolReport())
+        self.assertEqual(p._p.xml, before)
+
+    def test_replaced_lab_title_keeps_explicit_multiline_names_discipline_and_year(self):
+        doc = lab_screenshot_report(self.image)
+        author = next(p for p in doc.paragraphs if p.text.startswith('Работу выполнил:'))
+        author.text = 'Работу выполнил:\nИванов Иван Иванович.\nРаботу проверил:\nДоцент Петров П.П.'
+        output, report = self.format(doc, work_type='lab', replace_title='lab')
+        text = '\n'.join(p.text for p in output.paragraphs)
+        table_text = '\n'.join(c.text for t in output.tables for row in t.rows for c in row.cells)
+        self.assertIn('Иванов Иван Иванович.', table_text)
+        self.assertIn('Доцент Петров П.П.', table_text)
+        self.assertIn('Красноярск 2019', text)
+        self.assertIn('По дисциплине «Программирование»', text)
+        self.assertIn('ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ № 1', text)
+        self.assertTrue(any('исходные реквизиты' in fix for fix in report.auto_fixed))
+
+    def test_missing_author_does_not_take_discipline_from_following_line(self):
+        doc = lab_screenshot_report(self.image)
+        author = next(p for p in doc.paragraphs if p.text.startswith('Работу выполнил:'))
+        author.text = 'Работу выполнил:\nПо дисциплине «Программирование»'
+        output, _ = self.format(doc, work_type='lab', replace_title='lab')
+        student = next(row for table in output.tables for row in table.rows
+                       if row.cells[0].text.startswith('Обучающийся'))
+        self.assertNotIn('дисциплине', student.cells[-1].text)
 
     def test_tab_stop_setting_is_not_a_character_in_paragraph_text(self):
         paragraph = self.doc().add_paragraph('Обычный текст')

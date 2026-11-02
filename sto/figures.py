@@ -8,8 +8,8 @@ from docx.text.paragraph import Paragraph
 
 
 def _automatic_inline_picture(anchor):
-    return anchor.find(qn('wp:wrapTopAndBottom')) is not None or (
-        anchor.find(qn('wp:wrapNone')) is not None and anchor.get('behindDoc', '0') == '0')
+    return anchor.get('behindDoc', '0') == '0' and (
+        anchor.find(qn('wp:wrapTopAndBottom')) is not None or anchor.find(qn('wp:wrapNone')) is not None)
 
 
 def _single_picture(anchor):
@@ -20,36 +20,124 @@ def _single_picture(anchor):
     return data is not None and data.get('uri') == 'http://schemas.openxmlformats.org/drawingml/2006/picture'
 
 
-def separate_picture_from_text(doc, items, enabled, report):
-    """Выносит простое изображение из абзаца текста, сохраняя текст и нумерацию."""
+def _vertical_picture_order(anchors, paragraph):
+    """Порядок только для неперекрывающихся изображений с общим началом отсчёта."""
+    positions, origins = [], set()
+    try:
+        for index, anchor in enumerate(anchors):
+            position, extent = anchor.find(qn('wp:positionV')), anchor.find(qn('wp:extent'))
+            offset = position.find(qn('wp:posOffset')) if position is not None else None
+            if offset is None or extent is None:
+                return None
+            origins.add(position.get('relativeFrom'))
+            start, height = int(offset.text), int(extent.get('cy', '0'))
+            if height <= 0:
+                return None
+            positions.append((start, start + height, index))
+    except (TypeError, ValueError):
+        from .colors import debug_exception
+        debug_exception()
+        return None
+    if len(origins) != 1 or not origins <= {'line', 'paragraph', 'page', 'margin'}:
+        return None
+    if paragraph._p.xpath('.//w:br | .//w:cr'):
+        return None  # При нескольких строках якоря могут иметь разные начала отсчёта.
+    positions.sort()
+    if any(right[0] < left[1] - 12700 for left, right in zip(positions, positions[1:])):
+        return None  # Допускаем лишь погрешность округления до одного пункта.
+    return [index for _, _, index in positions]
+
+
+def _shared_figure_caption(paragraph, doc):
     from .captions import figure_caption_text
-    for paragraph, zone, kind, _ in items:
+    from .config import RE_FIGURE_CAPTION
+    from .embedded_captions import embedded_captions
+    from .xml_helpers import has_drawing
+    if any(embedded_captions(paragraph)) or unlabelled_figure_caption(paragraph):
+        return True
+    node = paragraph._p.getnext()
+    while node is not None and node.tag == qn('w:p'):
+        following = Paragraph(node, doc._body)
+        text = figure_caption_text(following).strip()
+        if text:
+            return bool(RE_FIGURE_CAPTION.match(text) or unlabelled_figure_caption(following))
+        if has_drawing(following) or node.xpath('./w:pPr/w:sectPr'):
+            break
+        node = node.getnext()
+    return False
+
+
+def separate_picture_from_text(doc, items, enabled, report):
+    """Отделяет одиночные картинки и однозначные вертикальные наборы от текста."""
+    from .captions import figure_caption_text
+    recovered_groups = recovered_images = 0
+    for index, (paragraph, zone, kind, _) in enumerate(items, 1):
         if zone.value not in ('BODY', 'APPENDIX') or kind.value == 'DRAWING_WITH_CAPTION':
-            continue
-        if not figure_caption_text(paragraph).strip():
             continue
         drawings = paragraph._p.xpath('.//w:drawing')
         anchors = paragraph._p.xpath('.//wp:anchor')
-        if len(drawings) != 1 or len(anchors) != 1 or not _single_picture(anchors[0]):
+        if not drawings or len(drawings) != len(anchors):
             continue
-        if not enabled and not _automatic_inline_picture(anchors[0]):
+        if len(drawings) == 1 and not figure_caption_text(paragraph).strip():
             continue
-        drawing = drawings[0]
-        run = drawing.getparent()
-        if run.tag != qn('w:r') or run.getparent() is not paragraph._p:
+        if not all(_single_picture(anchor) and (enabled or _automatic_inline_picture(anchor)) for anchor in anchors):
             continue
-        image_p = OxmlElement('w:p')
-        image_run = OxmlElement('w:r')
-        if run.rPr is not None:
-            image_run.append(copy.deepcopy(run.rPr))
-        image_run.append(copy.deepcopy(drawing))
-        image_p.append(image_run)
-        paragraph._p.addprevious(image_p)
-        run.remove(drawing)
+        if paragraph._p.xpath('.//w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sdt | .//w:pict | .//m:oMath | .//w:sectPr | .//w:br[@w:type="page"]'):
+            continue
+        if not all(len(drawing.xpath('./wp:anchor')) == 1 and drawing.getparent().tag == qn('w:r')
+                   and drawing.getparent().getparent() is paragraph._p for drawing in drawings):
+            continue
+        order = list(range(len(drawings)))
+        if len(drawings) > 1:
+            if _shared_figure_caption(paragraph, doc):
+                continue  # Общая подпись может относиться к авторской составной иллюстрации.
+            order = _vertical_picture_order(anchors, paragraph)
+            if order is None:
+                report.add_warning(f'Абзац {index}: порядок нескольких рисунков неоднозначен; проверьте композицию и подписи в Word')
+                continue
+        first_image = None
+        text_before_picture = False
+        for node in paragraph._p.iter():
+            if node.tag == qn('w:drawing'):
+                break
+            if node.tag == qn('w:t') and (node.text or '').strip():
+                text_before_picture = True
+        insertion = paragraph._p
+        for picture_index in order:
+            drawing = drawings[picture_index]
+            run = drawing.getparent()
+            image_p = OxmlElement('w:p')
+            image_run = OxmlElement('w:r')
+            if run.rPr is not None:
+                image_run.append(copy.deepcopy(run.rPr))
+            image_run.append(copy.deepcopy(drawing))
+            image_p.append(image_run)
+            if text_before_picture:
+                insertion.addnext(image_p)
+                insertion = image_p
+            else:
+                paragraph._p.addprevious(image_p)
+            run.remove(drawing)
+            if first_image is None:
+                first_image = Paragraph(image_p, doc._body)
+        if not text_before_picture and paragraph.paragraph_format.page_break_before:
+            first_image.paragraph_format.page_break_before = True
+            paragraph.paragraph_format.page_break_before = False
         style = (getattr(paragraph.style, 'name', '') or '').lower()
         if not any(name in style for name in ('heading', 'заголовок')) and re.match(r'^\s*\d+[.)]\s+', paragraph.text):
             paragraph.style = doc.styles['List Paragraph']
-        report.add_auto_fixed('Плавающее изображение вынесено в отдельный абзац; исходный нумерованный текст сохранён')
+        if text_before_picture and paragraph._p.xpath('./w:pPr/w:numPr/w:numId[not(@w:val="0")]'):
+            paragraph.paragraph_format.keep_with_next = True
+        if len(drawings) > 1:
+            recovered_groups += 1
+            recovered_images += len(drawings)
+            report.add_auto_fixed(f'Абзац {index}: отдельные рисунки ({len(drawings)}) вынесены из текста и расположены по вертикальным координатам; исходный текст и нумерация сохранены')
+            report.add_warning(f'Абзац {index}: после разделения нескольких рисунков проверьте соответствие поясняющему тексту и названия подписей')
+        else:
+            report.add_auto_fixed('Плавающее изображение вынесено в отдельный абзац; исходный нумерованный текст сохранён')
+    if recovered_groups:
+        report.set_check('Порядок восстановленных рисунков', 'needs_review',
+                         f'Разделено абзацев: {recovered_groups}; рисунков: {recovered_images}. Порядок восстановлен по положению, соответствие пояснениям проверяет автор.')
 
 
 def unlabelled_figure_caption(paragraph):

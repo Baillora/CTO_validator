@@ -379,10 +379,7 @@ RE_TABLE_CONTINUATION = re.compile(
     re.IGNORECASE
 )
 
-RE_CITY_YEAR = re.compile(
-    r'^\s*(?:г\.\s*)?(?:Красноярск|Железногорск|Лесосибирск|[А-ЯЁ][а-яё\-]{2,15})\s*[,–\-]?\s*'
-    r'(?:19\d\d|20\d\d|20_{1,4})\s*(?:г\.?)?\s*$', re.IGNORECASE
-)
+from .title_data import RE_CITY_YEAR
 
 
 def merge_split_tables(doc: Document):
@@ -1887,7 +1884,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             print(f"[!] Предупреждение: абзац {idx} пропущен из-за ошибки: {err}")
 
 
-def replace_title_page(doc: Document, template_type: str):
+def replace_title_page(doc: Document, template_type: str, report=None):
     """
     Заменяет титульный лист в doc на эталонный из папки templates/ по типу работы.
     """
@@ -1988,6 +1985,11 @@ def replace_title_page(doc: Document, template_type: str):
 
     first_kept_elm = first_kept_p._element if first_kept_p is not None else None
     body_elm = doc._body._element
+    if template_type in ('lab', 'prac'):
+        from .title_data import transfer_lab_title_details
+        filled = transfer_lab_title_details(doc, tpl_doc, first_kept_elm)
+        if filled and report is not None:
+            report.add_auto_fixed('При замене титула перенесены исходные реквизиты: ' + ', '.join(filled))
 
     # Удаляем параграфы (<w:p>) и таблицы (<w:tbl>) ТОЛЬКО титульного листа (до границы)
     if first_kept_elm is not None and first_kept_elm in body_elm:
@@ -2238,7 +2240,7 @@ def process_docx_document(
 
     # 1. Замена титульного листа на эталонный (при запросе)
     if replace_title:
-        replace_title_page(doc, replace_title)
+        replace_title_page(doc, replace_title, report=report)
 
     # 2. Настройка геометрии полей и нижнего колонтитула (12 pt)
     setup_page_geometry_and_footers(doc)

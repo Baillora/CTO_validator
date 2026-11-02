@@ -161,19 +161,50 @@ class WordIntegrationTests(unittest.TestCase):
             p = next(p for p in result.paragraphs if p.text.replace('\u00a0', ' ') == 'Сортировка записей')
             self.assertIsNotNone(get_paragraph_numpr_info(p)[0])
             self.assertFalse(p._p.xpath('.//w:drawing'))
-            with self.open_in_word(output) as opened:
-                image_page, captions = None, 0
-                for paragraph in opened.Paragraphs:
-                    rng = paragraph.Range
-                    if int(rng.InlineShapes.Count):
-                        point = opened.Range(int(rng.End) - 1, int(rng.End) - 1)
-                        image_page = int(point.Information(3))
-                    if rng.Text.strip().startswith('Рисунок'):
-                        self.assertIsNotNone(image_page)
-                        self.assertEqual(int(rng.Information(3)), image_page)
-                        image_page = None
-                        captions += 1
-                self.assertEqual(captions, 5)
+            self.assert_lab_caption_pages(output, 5)
+
+    def assert_lab_caption_pages(self, path, count):
+        with self.open_in_word(path) as opened:
+            image_page, captions = None, 0
+            for paragraph in opened.Paragraphs:
+                rng = paragraph.Range
+                if int(rng.InlineShapes.Count):
+                    point = opened.Range(int(rng.End) - 1, int(rng.End) - 1)
+                    image_page = int(point.Information(3))
+                if rng.Text.strip().startswith('Рисунок'):
+                    self.assertIsNotNone(image_page)
+                    point = opened.Range(int(rng.Start), int(rng.Start))
+                    self.assertEqual(int(point.Information(3)), image_page)
+                    image_page = None
+                    captions += 1
+            self.assertEqual(captions, count)
+
+    def test_stacked_lab_screenshots_keep_visual_order_and_caption_pages(self):
+        from tests.test_layout_fixes import lab_screenshot_report
+        from tests.test_remaining_compliance import PIXEL
+        from sto.xml_helpers import get_paragraph_numpr_info
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'stacked-lab.docx', Path(folder) / 'stacked-lab-out.docx'
+            image = Path(folder) / 'pixel.png'
+            image.write_bytes(PIXEL)
+            doc = lab_screenshot_report(image, stacked=True)
+            expected = []
+            for p in doc.paragraphs:
+                anchors = p._p.xpath('.//wp:anchor')
+                expected.extend(a.find(qn('wp:docPr')).get('descr') for a in sorted(
+                    anchors, key=lambda a: int(a.find('./' + qn('wp:positionV') + '/' + qn('wp:posOffset')).text)))
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='lab',
+                                           replace_title='lab', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            self.assertEqual(report.stats['figures_count'], 11)
+            result = Document(output)
+            self.assertEqual(len(result.inline_shapes), 11)
+            self.assertFalse(result._element.xpath('.//wp:anchor'))
+            self.assertEqual(result._element.xpath('.//wp:docPr/@descr'), expected)
+            p = next(p for p in result.paragraphs if p.text == 'Сортировка записей')
+            self.assertIsNotNone(get_paragraph_numpr_info(p)[0])
+            self.assert_lab_caption_pages(output, 11)
 
     def test_textbox_caption_and_sequence_field_survive_word(self):
         from tests.test_remaining_compliance import textbox_caption
