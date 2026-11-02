@@ -513,8 +513,8 @@ def test_part2_features():
     doc_annot.add_paragraph("ВВЕДЕНИЕ")
     classified_annot = analyze_document_zones(doc_annot)
     rep_annot = validate_document(doc_annot, classified_annot, work_type="bachelor")
-    assert any("ссылка на литературу" in w for w in rep_annot.warnings), "Annotation reference warning missing!"
-    assert any("рисунки, таблицы или формулы" in w for w in rep_annot.warnings), "Annotation figure warning missing!"
+    assert any("ссылка на первоисточник" in w and "6.3.6" in w for w in rep_annot.warnings), "Annotation reference warning missing!"
+    assert any("обнаружен рисунок" in w and "6.3.6" in w for w in rep_annot.warnings), "Annotation figure warning missing!"
     assert any("приведено 3 ключевых слов" in w for w in rep_annot.warnings), "Annotation keywords count warning missing!"
     assert any("написаны с прописной буквы" in w for w in rep_annot.warnings), "Annotation keywords lowercase warning missing!"
     print("  ✓ Валидация структуры аннотации и ключевых слов подтверждена")

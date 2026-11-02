@@ -494,7 +494,7 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
         st = structural_title(p, work_type=work_type)
         if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT') or \
            (work_type in ('lab', 'prac') and st in getattr(cfg, 'LAB_HEADINGS_NAMES', set())) or \
-           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
+           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\d*\.?\s+[А-ЯЁ]', t_upper):
             first_body_elm = p._element
             break
 
@@ -589,7 +589,7 @@ def split_paragraphs_on_code_soft_breaks(doc: Document, work_type: str = None):
         st = structural_title(p, work_type=work_type)
         if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'РЕФЕРАТ', 'АННОТАЦИЯ', 'ABSTRACT') or \
            (work_type in ('lab', 'prac') and st in getattr(cfg, 'LAB_HEADINGS_NAMES', set())) or \
-           re.match(r'^(?:РАЗДЕЛ|ГЛАВА)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
+           re.match(r'^(?:РАЗДЕЛ|ГЛАВА)?\s*[1-9]\d*\.?\s+[А-ЯЁ]', t_upper):
             first_body_elm = p._element
             break
 
@@ -646,7 +646,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
         st = structural_title(p, work_type=work_type)
         if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT') or \
            (work_type in ('lab', 'prac') and st in getattr(cfg, 'LAB_HEADINGS_NAMES', set())) or \
-           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
+           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\d*\.?\s+[А-ЯЁ]', t_upper):
             first_body_elm = p._element
             break
 
@@ -807,7 +807,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                 while prev_sib is not None:
                     if prev_sib.tag.endswith('}p'):
                         cand_p = Paragraph(prev_sib, doc)
-                        if cand_p.text.strip():
+                        if figure_caption_text(cand_p).strip():
                             prev_p = cand_p
                             break
                     elif prev_sib.tag.endswith('}tbl'):
@@ -816,7 +816,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
 
                 has_tbl_caption = False
                 if prev_p is not None:
-                    p_txt = prev_p.text.strip()
+                    p_txt = figure_caption_text(prev_p)
                     if cfg.RE_TABLE_CAPTION.match(p_txt) or RE_TABLE_CONTINUATION.match(p_txt):
                         has_tbl_caption = True
 
@@ -872,7 +872,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
         st = structural_title(p, work_type=work_type)
         if st in ('ВВЕДЕНИЕ', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ', 'АННОТАЦИЯ', 'ABSTRACT') or \
            (work_type in ('lab', 'prac') and st in getattr(cfg, 'LAB_HEADINGS_NAMES', set())) or \
-           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t_upper):
+           re.match(r'^(?:Глава|Раздел)?\s*[1-9]\d*\.?\s+[А-ЯЁ]', t_upper):
             first_body_elm = p._element
             break
 
@@ -931,22 +931,8 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                             # Очистка точки в конце заголовков/подзаголовков граф (п. 7.6.8 СТО)
                             # Меняем только текстовые узлы: p.text стирает формулы,
                             # рисунки, поля и гиперссылки вместе с форматированием.
-                            text_nodes = p._p.xpath('.//w:t[not(ancestor::w:instrText)]')
-                            c_text = ''.join(node.text or '' for node in text_nodes).strip().rstrip('.')
-                            if row_idx == 0 and c_text:
-                                c_text = c_text[0].upper() + c_text[1:]
-                            elif c_text:
-                                # Подзаголовки граф (п. 7.6.8 СТО):
-                                # Пишутся со строчной буквы, если составляют одно предложение с заголовком
-                                # (начинаются с предлогов «в том числе», «из них» и т.п.), иначе с прописной
-                                is_continuation = bool(re.match(
-                                    r'^(?:в\s+том\s+числе|в\s+т\.?\s*ч\.?|из\s+них|включая|из\s+которых|в\s+процентах|по|на|до|после|при|от|к|для|с|со|без|под|над|через|за)\b',
-                                    c_text, re.IGNORECASE
-                                ))
-                                if is_continuation:
-                                    c_text = c_text[0].lower() + c_text[1:]
-                                else:
-                                    c_text = c_text[0].upper() + c_text[1:]
+                            from .table_text import column_heading_text
+                            c_text = column_heading_text(p, row_idx)
                             # Сохраняем расположение объектов и границы runs.
                             replace_text(p, c_text)
 
@@ -1638,9 +1624,13 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 title = clean_run_text(title)
                 caption_text = clean_run_text(f"{prefix} – {title}") if title else f"{prefix} – "
                 set_paragraph_text_preserve_bookmarks(p, caption_text)
-                p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-
+                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.style = get_or_create_style(doc, 'Normal')
+                for old in list(p._p.get_or_add_pPr()):
+                    if old.tag in (qn('w:numPr'), qn('w:outlineLvl')):
+                        p._p.pPr.remove(old)
                 p.paragraph_format.left_indent = Mm(0)
+                p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.space_before = Pt(0)
@@ -1905,6 +1895,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         pass
             else:
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+                p.paragraph_format.left_indent = p.paragraph_format.right_indent = Mm(0)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
             for run in p.runs:
@@ -2010,7 +2001,7 @@ def replace_title_page(doc: Document, template_type: str):
                 break
 
             # 6. Первый нумерованный раздел (Глава 1 / 1 НАИМЕНОВАНИЕ)
-            if re.match(r'^(?:Глава|Раздел)?\s*[1-9]\.?\s+[А-ЯЁ]', t):
+            if re.match(r'^(?:Глава|Раздел)?\s*[1-9]\d*\.?\s+[А-ЯЁ]', t):
                 first_kept_p = p
                 break
 
@@ -2300,11 +2291,14 @@ def process_docx_document(
     # 2f. Распознавание заголовков 1, 1.1, 1.1.1, созданных через автонумерацию Word (<w:numPr>)
     expand_word_auto_numbered_headings(doc)
 
-    # 3. Настройка встроенных стилей Word (Liberation Serif)
-    configure_document_styles(doc)
-
-    # 4. Анализ структуры и зон документа
+    # 3. Анализ исходных стилей до их изменения и настройка шрифта.
+    from .text_layout import preserve_frontmatter_spacing, normalize_configured_styles
     classified_items = analyze_document_zones(doc, work_type=work_type)
+    preserve_frontmatter_spacing(doc, classified_items)
+    configure_document_styles(doc)
+    normalize_configured_styles(doc)
+
+    # 4. Согласованная перестановка источников и повторный анализ при изменении.
     if bib_reorder:
         from .bib_reorder import reorder_bibliography
         if reorder_bibliography(doc, classified_items, bib_reorder, report):
@@ -2338,6 +2332,10 @@ def process_docx_document(
             apply_latin_italics(p, units_upright=kind != ParagraphType.CODE_BLOCK)
 
     # 8. Нормализация списков (короткое тире –) и сносок (10 pt) по п. 7.4.12, 7.8.3 СТО
+    from .abbreviations import normalize_abbreviations
+    normalize_abbreviations(doc, classified_items, report)
+    from .text_layout import normalize_text_overrides
+    normalize_text_overrides(doc, classified_items, shrink_tables, keep_table_header_bold)
     from .decorations import clear_decorations
     cleared = clear_decorations(doc)
     if cleared or decorations_before:

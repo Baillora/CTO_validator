@@ -148,7 +148,8 @@ class LayoutFixTests(unittest.TestCase):
         for node in (formula._p.getprevious(), formula._p.getnext()):
             self.assertEqual(node.tag, qn('w:p'))
             self.assertFalse(node.xpath('.//w:t[text()] | .//m:oMath'))
-        self.assertFalse(formula._p.xpath('./w:pPr/w:spacing/@w:beforeAutospacing | ./w:pPr/w:spacing/@w:afterLines'))
+        overrides = formula._p.xpath('./w:pPr/w:spacing/@w:beforeAutospacing | ./w:pPr/w:spacing/@w:afterLines')
+        self.assertTrue(all(value == '0' for value in overrides))
         definitions = [p for p in out.paragraphs if re_definition(p.text)]
         self.assertEqual([p.text for p in definitions], ['где\tE – энергия покоя;', '\tm – масса частицы;', '\tc – скорость света.'])
         self.assertTrue(all(p.paragraph_format.first_line_indent.mm == 0 for p in definitions))

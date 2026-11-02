@@ -408,11 +408,13 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         is_heading_style = 'heading' in (p.style.name or '').lower() or 'заголовок' in (p.style.name or '').lower()
         is_all_bold_or_caps = text.isupper() or (p.runs and all(r.bold for r in p.runs if r.text.strip()))
 
+        if is_heading_style:
+            text = ' '.join(text.split())  # ручные переносы не меняют уровень заголовка
         # Исключаем строки списков, заканчивающиеся на ';' или ':'
         if not text.endswith((';', ':')):
             m_h1 = RE_HEADING_1.match(text)
             if m_h1:
-                num = int(m_h1.group(1))
+                num = m_h1.group(1)
                 title_body = m_h1.group(2).strip()
                 has_explicit_prefix = bool(re.match(r'^(?:Глава|Раздел)\b', text, re.IGNORECASE))
 
@@ -425,14 +427,14 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
                         return ParagraphType.NORMAL_TEXT, meta
 
                 has_multiple_sentences = len(re.findall(r'[.!?]\s+[А-ЯЁA-Z]', title_body)) > 0
-                if num <= 15 and len(text) < 120 and (has_explicit_prefix or not has_multiple_sentences):
+                if has_explicit_prefix or is_heading_style or not has_multiple_sentences:
                     raw_title = title_body.rstrip('.')
                     meta['number'] = str(num)
                     meta['clean_title'] = f"{num} {raw_title}".upper()
                     return ParagraphType.HEADING_1, meta
 
             m_h2 = RE_HEADING_2.match(text)
-            if m_h2 and len(text) < 120:
+            if m_h2:
                 if not is_heading_style and is_word_list:
                     return ParagraphType.NORMAL_TEXT, meta
                 raw_title = m_h2.group(3).strip().rstrip('.')
@@ -444,7 +446,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
                 return ParagraphType.HEADING_2, meta
 
             m_h3 = RE_HEADING_3.match(text)
-            if m_h3 and len(text) < 120:
+            if m_h3:
                 if not is_heading_style and is_word_list:
                     return ParagraphType.NORMAL_TEXT, meta
                 raw_title = m_h3.group(4).strip().rstrip('.')
@@ -455,7 +457,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
                 return ParagraphType.HEADING_3, meta
 
             m_h4 = RE_HEADING_4.match(text)
-            if m_h4 and len(text) < 120:
+            if m_h4:
                 if not is_heading_style and is_word_list:
                     return ParagraphType.NORMAL_TEXT, meta
                 raw_title = m_h4.group(5).strip().rstrip('.')

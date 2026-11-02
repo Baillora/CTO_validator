@@ -335,68 +335,53 @@ def extract_citation_sources(text: str) -> set:
     return sources
 
 
-def check_numbering_continuity(items: list, item_name: str, sto_clause: str, report: NormocontrolReport):
-    """
-    Проверяет непрерывность и отсутствие дубликатов в нумерации элементов
-    (разделов, таблиц, рисунков, формул) по стандарту СТО 7.5.04–2019.
-    Поддерживает как сквозную (1, 2, 3), так и составную/приложенческую (1.1, 1.2, А.1) нумерацию.
-    """
-    if not items:
-        return
-
-    groups: Dict[str, List[Tuple[int, str]]] = {}
-    for num_str in items:
-        if not num_str:
+def check_numbering_continuity(items: list, item_name: str, sto_clause: str, report: NormocontrolReport,
+                               hierarchical=False):
+    """Проверяет последовательность на каждом уровне, не перенумеровывая авторский текст."""
+    groups = {}
+    all_numbers = set()
+    for raw in items:
+        number = str(raw or '').strip()
+        if not re.fullmatch(r'(?:[А-ЯЁA-Z]\.)?\d+(?:\.\d+)*', number):
             continue
-        num_clean = str(num_str).strip()
-        m_hier = re.match(r'^([А-ЯЁA-Z]|\d+)\.(\d+)$', num_clean)
-        if m_hier:
-            pfx, idx = m_hier.group(1), int(m_hier.group(2))
-        else:
-            m_int = re.match(r'^(\d+)$', num_clean)
-            if m_int:
-                pfx, idx = "", int(m_int.group(1))
-            else:
-                continue
-
-        if pfx not in groups:
-            groups[pfx] = []
-        groups[pfx].append((idx, num_clean))
-
-    if '' in groups and any(prefix.isdigit() for prefix in groups):
+        prefix, _, tail = number.rpartition('.')
+        try:
+            index = int(tail)
+        except ValueError:
+            debug_exception()
+            report.add_warning(f'{item_name}: слишком длинный номер для автоматической проверки (СТО п. {sto_clause})')
+            continue
+        groups.setdefault(prefix, []).append((index, number))
+        all_numbers.add(number)
+    if not hierarchical and '' in groups and any(prefix[:1].isdigit() for prefix in groups):
         report.add_warning(f'{item_name}: смешаны сквозная и пораздельная схемы нумерации '
                            f'в основном тексте (СТО п. {sto_clause}); выберите одну схему')
-
-    for pfx, seq in groups.items():
-        if not seq:
-            continue
-        first_idx, first_str = seq[0]
-        if first_idx != 1:
-            if pfx:
-                report.add_warning(
-                    f"Нумерация {item_name} (префикс «{pfx}») начинается с {first_str} вместо 1 (СТО п. {sto_clause})"
-                )
-            else:
-                report.add_warning(
-                    f"Нумерация {item_name} начинается с {first_str} вместо 1 (СТО п. {sto_clause})"
-                )
-
-        for i in range(1, len(seq)):
-            prev_idx, prev_str = seq[i - 1]
-            curr_idx, curr_str = seq[i]
-            if curr_idx == prev_idx:
-                report.add_warning(
-                    f"{item_name} {curr_str}: обнаружен дубликат номера (СТО п. {sto_clause})"
-                )
-            elif curr_idx > prev_idx + 1:
-                missing = [f"{pfx}.{m}" if pfx else str(m) for m in range(prev_idx + 1, curr_idx)]
-                report.add_warning(
-                    f"{item_name} {curr_str}: нарушена непрерывность нумерации, пропущен(ы) номер(а) {', '.join(missing)} (СТО п. {sto_clause})"
-                )
-            elif curr_idx < prev_idx:
-                report.add_warning(
-                    f"{item_name} {curr_str}: нарушен порядок нумерации, следует после {prev_str} (СТО п. {sto_clause})"
-                )
+    for prefix, sequence in groups.items():
+        if sequence[0][0] != 1:
+            where = f' (префикс «{prefix}»)' if prefix else ''
+            report.add_warning(f'Нумерация {item_name}{where} начинается с {sequence[0][1]} вместо 1 (СТО п. {sto_clause})')
+        if hierarchical and prefix and not re.fullmatch(r'[А-ЯЁA-Z]', prefix) and prefix not in all_numbers:
+            report.add_warning(f'{item_name}: для номера {sequence[0][1]} не найден родительский заголовок {prefix} (СТО п. {sto_clause})')
+        seen = set()
+        previous = None
+        for index, number in sequence:
+            if index in seen:
+                report.add_warning(f'{item_name} {number}: обнаружен дубликат номера (СТО п. {sto_clause})')
+            seen.add(index)
+            if previous is not None:
+                prev_index, prev_number = previous
+                if index > prev_index + 1:
+                    count = index - prev_index - 1
+                    labels = [f'{prefix}.{n}' if prefix else str(n)
+                              for n in range(prev_index + 1, min(index, prev_index + 21))]
+                    missing = ', '.join(labels)
+                    if count > len(labels):
+                        missing += f' … (ещё {count - len(labels)})'
+                    report.add_warning(f'{item_name} {number}: нарушена непрерывность нумерации, '
+                                       f'пропущен(ы) номер(а) {missing} (СТО п. {sto_clause})')
+                elif index < prev_index:
+                    report.add_warning(f'{item_name} {number}: нарушен порядок нумерации, следует после {prev_number} (СТО п. {sto_clause})')
+            previous = index, number
 
 
 def validate_document(doc, classified_items: list, work_type: Optional[str] = None) -> NormocontrolReport:
@@ -639,10 +624,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         # 2. Проверка заголовков и подписей на запрещенные сокращения и точки в конце
         if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
-            if p_type.value == "HEADING_1" and zone.value == "BODY":
-                m_h1 = re.match(r'^(?:Глава|Раздел)?\s*(\d+)', text, re.IGNORECASE)
-                if m_h1:
-                    section_numbers.append(m_h1.group(1))
+            if p_type.value.startswith("HEADING_") and zone.value in ("BODY", "APPENDIX"):
+                if meta.get("number"):
+                    section_numbers.append(meta["number"])
 
             for abbr_pattern in FORBIDDEN_TITLE_ABBREVIATIONS:
                 if re.search(abbr_pattern, text, re.IGNORECASE):
@@ -900,7 +884,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             )
 
     # Проверка непрерывности и отсутствия дубликатов в нумерации (п. 7.4.11, 7.5.2, 7.6.5, 7.7.2 СТО)
-    check_numbering_continuity(section_numbers, "Раздел", "7.4.11", report)
+    check_numbering_continuity(section_numbers, "Заголовок", "7.4.11", report, hierarchical=True)
     check_numbering_continuity(table_numbers, "Таблица", "7.6.5", report)
     check_numbering_continuity(figure_numbers, "Рисунок", "7.7.2", report)
     check_numbering_continuity(formula_numbers, "Формула", "7.5.2", report)
@@ -1032,23 +1016,15 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             report.add_warning('В аннотации не найдена итоговая строка об объеме работы, рисунках, таблицах, приложениях и источниках (СТО п. 6.3.5)')
         kw_found = False
         for p_item, pt_item in annot_items:
-            t = p_item.text.strip()
+            t = read_visible_text(p_item).strip()
+            if has_drawing(p_item) or pt_item.value in ('FIGURE_CAPTION', 'DRAWING_WITH_CAPTION'):
+                report.add_warning('В Аннотации обнаружен рисунок (СТО п. 6.3.6: рисунки в аннотации не допускаются)')
+            if extract_citation_sources(t):
+                report.add_warning(f'В Аннотации обнаружена ссылка на первоисточник «{t[:60]}» (СТО п. 6.3.6)')
             if not t:
                 continue
 
-            # Запрет рисунков, таблиц, формул в аннотации (СТО п. 6.3.4)
-            if pt_item.value in ("FIGURE_CAPTION", "TABLE_CAPTION", "FORMULA", "DRAWING_WITH_CAPTION") or \
-               has_drawing(p_item) or has_omath(p_item):
-                report.add_warning("В Аннотации обнаружены рисунки, таблицы или формулы (СТО п. 6.3.4: в тексте аннотации не допускается приводить рисунки, таблицы, формулы)")
-
-            # Запрет ссылок на литературу вида [N] (СТО п. 6.3.4)
-            if re.search(r'\[\d+(?:[,\s–-]+\d+)*\]', t):
-                report.add_warning(
-                    f"В Аннотации обнаружена ссылка на литературу «{t[:40]}...» "
-                    "(СТО п. 6.3.4: в тексте аннотации не допускаются ссылки на использованные источники)"
-                )
-
-            # Проверка ключевых слов (СТО п. 6.3.5)
+            # Проверка ключевых слов (СТО п. 6.3.3)
             m_kw = re.search(r'ключевые\s+слова\s*[:—–-]?\s*(.*)', t, re.IGNORECASE)
             if m_kw:
                 kw_found = True
@@ -1058,17 +1034,17 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     if len(keywords) < 5 or len(keywords) > 10:
                         report.add_warning(
                             f"В Аннотации приведено {len(keywords)} ключевых слов "
-                            f"(СТО п. 6.3.5: приводят от 5 до 10 ключевых слов через запятую)"
+                            f"(СТО п. 6.3.3: приводят от 5 до 10 ключевых слов через запятую)"
                         )
                     cap_words = [w for w in keywords if w and w[0].isupper() and not w.isupper() and len(w) > 2]
                     if len(cap_words) >= 3:
                         report.add_warning(
                             f"Ключевые слова в Аннотации ({', '.join(cap_words[:3])}...) написаны с прописной буквы "
-                            "(СТО п. 6.3.5: ключевые слова приводят строчными буквами)"
+                            "(СТО п. 6.3.3: ключевые слова приводят строчными буквами)"
                         )
 
         if not kw_found and any(p.text.strip() for p, _ in annot_items):
-            report.add_warning("В Аннотации не найдена обязательная строка «Ключевые слова: ...» (СТО п. 6.3.5)")
+            report.add_warning("В Аннотации не найдена обязательная строка «Ключевые слова: ...» (СТО п. 6.3.3)")
 
     # Проверка Перечня сокращений (СТО п. 6.5.1, 6.5.4, 7.3.3)
     abbr_items = []
@@ -1105,8 +1081,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             if parts and parts[0].strip():
                 abbr_keys.append(parts[0].strip())
 
-        def russian_sort_key(s):
-            return s.upper().replace('Ё', 'Е\u0301')
+        from .validation_helpers import alphabetical_key as russian_sort_key
 
         for i in range(1, len(abbr_keys)):
             prev_k = abbr_keys[i - 1]

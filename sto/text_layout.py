@@ -1,0 +1,132 @@
+"""Явные параметры текста: без скрытых интервалов Word и старого шрифта полей."""
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
+from docx.text.run import Run
+from . import config as cfg
+
+SPACING_OVERRIDES = ('beforeLines', 'afterLines', 'beforeAutospacing', 'afterAutospacing')
+THEME_FONTS = ('asciiTheme', 'hAnsiTheme', 'eastAsiaTheme', 'cstheme', 'csTheme')
+PROTECTED = {qn('w:' + name) for name in ('ins', 'del', 'moveFrom', 'moveTo', 'sdt', 'drawing', 'pict')}
+PROTECTED |= {qn('m:oMath'), qn('m:oMathPara')}
+
+
+def _style_chain(style):
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        yield style
+        style = style.base_style
+
+
+def preserve_frontmatter_spacing(doc, items):
+    """Материализует относительные интервалы защищённых блоков до изменения стилей."""
+    metadata = {p._p: z.value for p, z, _, _ in items}
+    zone = 'TITLE_ASSIGNMENT'
+    for block in doc._body._element:
+        zone = metadata.get(block, zone)
+        for node in block.iter(qn('w:p')):
+            if zone != 'TITLE_ASSIGNMENT' and not any(a.tag in PROTECTED for a in node.iterancestors()):
+                continue
+            paragraph = Paragraph(node, doc._body)
+            props = node.get_or_add_pPr()
+            spacing = props.find(qn('w:spacing'))
+            sources = [style.element.find('./' + qn('w:pPr') + '/' + qn('w:spacing'))
+                       for style in _style_chain(paragraph.style)]
+            sources += doc.styles.element.xpath('./w:docDefaults/w:pPrDefault/w:pPr/w:spacing')
+            for inherited in sources:
+                if inherited is None:
+                    continue
+                for name in SPACING_OVERRIDES:
+                    value = inherited.get(qn('w:' + name))
+                    if value is not None:
+                        if spacing is None:
+                            spacing = OxmlElement('w:spacing')
+                            props.append(spacing)
+                        if spacing.get(qn('w:' + name)) is None:
+                            spacing.set(qn('w:' + name), value)
+
+
+def normalize_configured_styles(doc):
+    names = ('Normal', 'Heading 1', 'Heading 2', 'Heading 3', 'Heading 4',
+             'Footer', 'Header', 'TOC 1', 'TOC 2', 'TOC 3', 'Footnote Text')
+    seen = set()
+    for name in names:
+        if name not in doc.styles:
+            continue
+        for style in _style_chain(doc.styles[name]):
+            if style.style_id in seen:
+                continue
+            seen.add(style.style_id)
+            spacing = style.element.find('./' + qn('w:pPr') + '/' + qn('w:spacing'))
+            if spacing is not None:
+                for attr in SPACING_OVERRIDES:
+                    spacing.attrib.pop(qn('w:' + attr), None)
+        fonts = doc.styles[name].element.find('./' + qn('w:rPr') + '/' + qn('w:rFonts'))
+        if fonts is not None:
+            for attr in THEME_FONTS:
+                fonts.attrib.pop(qn('w:' + attr), None)
+    for spacing in doc.styles.element.xpath('./w:docDefaults/w:pPrDefault/w:pPr/w:spacing'):
+        for attr in SPACING_OVERRIDES:
+            spacing.attrib.pop(qn('w:' + attr), None)
+
+
+def normalize_text_overrides(doc, items, shrink_tables=False, keep_table_header_bold=False):
+    from .xml_helpers import set_run_fonts, sort_ppr_elements, detect_header_row_count
+    metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
+    zone = 'TITLE_ASSIGNMENT'
+    header_cells = set()
+    for table in doc.tables:
+        for row in table.rows[:detect_header_row_count(table)]:
+            header_cells.update(cell._tc for cell in row.cells)
+    for block in doc._body._element:
+        zone, kind = metadata.get(block, (zone, 'NORMAL_TEXT'))
+        if zone == 'TITLE_ASSIGNMENT':
+            continue
+        table = block.tag == qn('w:tbl')
+        for node in block.iter(qn('w:p')):
+            if any(a.tag in PROTECTED for a in node.iterancestors()):
+                continue
+            paragraph = Paragraph(node, doc._body)
+            props = node.get_or_add_pPr()
+            spacing = props.find(qn('w:spacing'))
+            if spacing is not None:
+                for name in SPACING_OVERRIDES:
+                    spacing.attrib.pop(qn('w:' + name), None)
+                # Нулевые значения отменяют также относительные интервалы
+                # нестандартного родительского стиля, не ломая интервалы заголовков.
+                for side in ('before', 'after'):
+                    if spacing.get(qn('w:' + side)) == '0':
+                        spacing.set(qn('w:' + side + 'Lines'), '0')
+                    spacing.set(qn('w:' + side + 'Autospacing'), '0')
+            contextual = props.find(qn('w:contextualSpacing'))
+            if contextual is None:
+                contextual = OxmlElement('w:contextualSpacing')
+                props.append(contextual)
+            contextual.set(qn('w:val'), '0')
+            ind = props.find(qn('w:ind'))
+            if ind is not None and not node.xpath('./w:pPr/w:numPr[not(w:numId/@w:val="0")]'):
+                for attr in ('leftChars', 'rightChars', 'firstLineChars', 'hangingChars', 'start', 'end', 'startChars', 'endChars'):
+                    ind.attrib.pop(qn('w:' + attr), None)
+            sort_ppr_elements(props)
+            size = (cfg.FONT_SIZE_TABLE_MIN if shrink_tables else cfg.FONT_SIZE_TABLE_CONTENT) if table else (
+                cfg.FONT_SIZE_TABLE_TITLE if kind == 'TABLE_CAPTION' else
+                cfg.FONT_SIZE_FIGURE_TITLE if kind in ('FIGURE_CAPTION', 'DRAWING_WITH_CAPTION') else cfg.FONT_SIZE_MAIN)
+            bold = None
+            if table:
+                cell = next((a for a in node.iterancestors() if a.tag == qn('w:tc')), None)
+                bold = bool(keep_table_header_bold and cell in header_cells)
+            elif kind in ('TABLE_CAPTION', 'FIGURE_CAPTION', 'DRAWING_WITH_CAPTION'):
+                bold = False
+            elif kind in ('HEADING_1', 'HEADING_2', 'HEADING_3', 'STRUCTURAL_HEADING'):
+                bold = True
+            for run_node in node.iter(qn('w:r')):
+                if run_node.getparent() is node:
+                    continue  # Обычные runs уже обработаны по роли абзаца.
+                if any(a.tag in PROTECTED for a in run_node.iterancestors()):
+                    continue
+                if run_node.find(qn('w:t')) is None and run_node.find(qn('w:instrText')) is None:
+                    continue
+                if run_node.find('./' + qn('w:rPr') + '/' + qn('w:rPrChange')) is not None:
+                    continue
+                set_run_fonts(Run(run_node, paragraph), cfg.PRIMARY_FONT, size, bold=bold)

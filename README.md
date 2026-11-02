@@ -690,8 +690,11 @@ sto.exe "C:\Работы\Проекты" --batch --type dp --project-info "C:\Р
 Регрессии аудита (сохранение формул и объектов, интервалы, секции, рамки, CLI):
 
 ```bash
-python -m unittest tests.test_sto_audit -v
+python -m unittest tests.test_sto_audit tests.test_sto_reaudit -v
 ```
+
+Сопоставление исправленных правил с пунктами СТО и границы проверки описаны
+в [материалах сверки](docs/sto_reaudit.md).
 
 Для проверки вёрстки нужен Windows с установленным настольным Microsoft Word.
 Из корня проекта, в активированном виртуальном окружении, запустите набор

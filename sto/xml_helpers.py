@@ -135,6 +135,8 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
         rFonts.set(qn('w:hAnsi'), font_name)
         rFonts.set(qn('w:cs'), font_name)
         rFonts.set(qn('w:eastAsia'), font_name)
+        for attribute in ('asciiTheme', 'hAnsiTheme', 'eastAsiaTheme', 'cstheme', 'csTheme'):
+            rFonts.attrib.pop(qn('w:' + attribute), None)
 
         # 2. Полужирный
         if bold is not None:
@@ -619,6 +621,19 @@ def set_table_borders_and_styling(table, header_rows_count: int = None):
                 if tcBorders is not None:
                     tcPr.remove(tcBorders)
 
+    # Удаления прямых диагоналей недостаточно: они могут быть в условном
+    # стиле firstRow. Явное nil отключает наследование. Обрабатываем каждую
+    # ячейку после очистки всех строк, в том числе при вертикальном объединении.
+    header_cells = {cell._tc for row in table.rows[:header_rows_count] for cell in row.cells}
+    for cell_node in header_cells:
+        tcPr = cell_node.get_or_add_tcPr()
+        tcBorders = OxmlElement('w:tcBorders')
+        for side in ('tl2br', 'tr2bl'):
+            diagonal = OxmlElement('w:' + side)
+            diagonal.set(qn('w:val'), 'nil')
+            tcBorders.append(diagonal)
+        tcPr.append(tcBorders)
+
     # 4. Двойная линия строго под последней строкой шапки ТОЛЬКО если в таблице > header_rows_count строк!
     if len(table.rows) > header_rows_count:
         last_header_row = table.rows[header_rows_count - 1]
@@ -632,7 +647,7 @@ def set_table_borders_and_styling(table, header_rows_count: int = None):
             bottom = tcBorders.find(qn('w:bottom'))
             if bottom is None:
                 bottom = OxmlElement('w:bottom')
-                tcBorders.append(bottom)
+                tcBorders.insert(0, bottom)
             bottom.set(qn('w:val'), 'double')
             bottom.set(qn('w:sz'), '6')  # 0.75 pt двойная линия
             bottom.set(qn('w:space'), '0')

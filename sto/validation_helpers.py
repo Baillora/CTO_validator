@@ -4,6 +4,14 @@ import re
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
+_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'
+_ALPHABET_RANK = {char: index for index, char in enumerate(_ALPHABET)}
+
+
+def alphabetical_key(value):
+    """Детерминированный алфавитный ключ с Ё между Е и Ж, независимо от ОС."""
+    return tuple(_ALPHABET_RANK.get(char, len(_ALPHABET) + ord(char)) for char in value.upper())
+
 
 def read_visible_text(owner):
     fields = []

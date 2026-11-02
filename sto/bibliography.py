@@ -4,6 +4,7 @@
 """
 
 from sto.colors import debug_exception
+from .validation_helpers import alphabetical_key
 import os
 import re
 import json
@@ -762,8 +763,8 @@ def sort_bibliography(entries: List[str], sort_mode: str = "sto") -> List[str]:
         code = re.match(r'(?:ГОСТ(?:\s+Р)?(?:\s+ИСО)?|СТО|ОСТ|СанПиН|СНиП|ТУ|РД|СП|ISO|IEC)\s*(\d+(?:[.\-/]\d+)*)', stripped, re.I)
         if code:
             family = stripped[:code.start(1)].strip().casefold()
-            return (family, tuple(map(int, re.findall(r'\d+', code.group(1)))), stripped.casefold())
-        return (stripped.casefold(), (), stripped.casefold())
+            return (alphabetical_key(family), tuple(map(int, re.findall(r'\d+', code.group(1)))), alphabetical_key(stripped))
+        return (alphabetical_key(stripped), (), alphabetical_key(stripped))
 
     if sort_mode == 'chrono':
         def chronological_key(item):

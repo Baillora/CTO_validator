@@ -96,9 +96,11 @@ def test_v1331_all_fixes():
         (cap_p, DocumentZone.BODY, ParagraphType.TABLE_CAPTION, meta)
     ]
     format_paragraphs(doc_cap, classified_cap)
-    assert cap_p.alignment == WD_ALIGN_PARAGRAPH.LEFT, f"Выравнивание подписи таблицы не LEFT: {cap_p.alignment}"
+    # П. 7.6.3: несколько строк названия располагаются по ширине текста;
+    # единственная/последняя строка при JUSTIFY отображается слева.
+    assert cap_p.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY, f"Выравнивание подписи таблицы не JUSTIFY: {cap_p.alignment}"
     assert cap_p.paragraph_format.first_line_indent.mm == 0, "Отступ подписи таблицы не 0 мм"
-    print("  ✓ 5. Автоподписи неподписанных таблиц («Таблица 1 – ») форматируются по левому краю без отступа")
+    print("  ✓ 5. Автоподписи неподписанных таблиц («Таблица 1 – ») форматируются по ширине без отступа")
 
     # 6. Слипшиеся токены: имя файла с точкой + русское слово
     s_glued = "В конфигурационном файле postgresql.confвключается параметр ssl."

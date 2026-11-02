@@ -122,3 +122,7 @@ jobs:
       - name: JSON, библиография, очистка оформления, формулы и СПДС
         shell: pwsh
         run: python -m unittest tests.test_next_improvements -v
+
+      - name: Повторная сверка СТО (заголовки, таблицы, интервалы, аннотация и сокращения)
+        shell: pwsh
+        run: python -m unittest tests.test_sto_reaudit -v
