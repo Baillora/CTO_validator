@@ -27,7 +27,7 @@ def _load_version() -> str:
             except Exception:
                 debug_exception()
                 pass
-    return '1.5.1'
+    return '1.5.2'
 
 # Версия программы (подтягивается из .version)
 VERSION = _load_version()

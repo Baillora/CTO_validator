@@ -15,7 +15,7 @@ from sto.field_cache import sync_total_page_caches, update_total_page_caches
 from sto.formatter import update_document_via_word_com
 from sto.validator import NormocontrolReport
 from sto.word_checks import check_word_layout
-from sto.word_layout import paginate_tables
+from sto.word_layout import paginate_tables, update_page_statistics
 
 
 def simple_field(parent, code, value):
@@ -127,6 +127,80 @@ class TotalPageCacheTests(unittest.TestCase):
                 sync_total_page_caches(path, 0)
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(list(Path(folder).iterdir()), [path])
+
+
+class AnnotationRangeRegressionTests(unittest.TestCase):
+    def document(self, page_counts):
+        from tests.word_annotation_fixture import FakeAnnotationDocument
+        return FakeAnnotationDocument([
+            'АННОТАЦИЯ\r',
+            'Ключевые слова: система, данные, метод, анализ, проверка.\r',
+            'Работа содержит 999 страниц, 0 таблиц, 0 рисунков, 0 приложений, 0 источников.\r',
+            'ВВЕДЕНИЕ\r',
+            'Данные приведены в таблице 1.\r',
+            'Следующий абзац остаётся на месте.\r',
+        ], page_counts)
+
+    def test_three_pagination_passes_keep_one_summary_and_neighboring_text(self):
+        word = self.document([2, 3, 2, 2])
+        before = list(word.texts)
+        report = NormocontrolReport()
+        update_page_statistics(word, report)
+        self.assertEqual(word.texts[:2] + word.texts[3:], before[:2] + before[3:])
+        self.assertTrue(word.texts[2].startswith('Работа содержит 2 страницы,'))
+        self.assertEqual(sum(text.startswith('Работа содержит') for text in word.texts), 1)
+        self.assertEqual(word.replaced_paragraph_marks, 0)
+        self.assertEqual(report.stats['pages_count'], 2)
+
+    def test_unstable_pagination_restores_exact_text_without_moving_to_introduction(self):
+        word = self.document([1, 2, 3, 4])
+        before = list(word.texts)
+        report = NormocontrolReport()
+        update_page_statistics(word, report)
+        self.assertEqual(word.texts, before)
+        self.assertEqual(word.replaced_paragraph_marks, 0)
+        self.assertIsNone(report.stats['pages_count'])
+
+    def test_both_language_blocks_keep_their_neighbors_during_repagination(self):
+        from tests.word_annotation_fixture import FakeAnnotationDocument
+        word = FakeAnnotationDocument([
+            'АННОТАЦИЯ\r', 'Работа содержит 99 страниц, 0 таблиц.\r',
+            'Обычный текст русской аннотации.\r', 'ABSTRACT\r',
+            'The work contains 99 pages, 0 tables.\r', 'Ordinary abstract text.\r',
+            'ВВЕДЕНИЕ\r', 'Основной текст.\r',
+        ], [9, 10, 10])
+        before = list(word.texts)
+        report = NormocontrolReport()
+        update_page_statistics(word, report)
+        self.assertEqual(word.texts[1], 'Работа содержит 10 страниц, 0 таблиц.\r')
+        self.assertEqual(word.texts[4], 'The work contains 10 pages, 0 tables.\r')
+        for index in (0, 2, 3, 5, 6, 7):
+            self.assertEqual(word.texts[index], before[index])
+        self.assertEqual(word.replaced_paragraph_marks, 0)
+
+    def test_summary_inside_cell_keeps_paragraph_and_cell_end_markers(self):
+        word = self.document([2, 3, 3])
+        word.texts[2] = word.texts[2].rstrip('\r') + '\r\x07'
+        update_page_statistics(word, NormocontrolReport())
+        self.assertTrue(word.texts[2].startswith('Работа содержит 3 страницы,'))
+        self.assertTrue(word.texts[2].endswith('\r\x07'))
+        self.assertEqual(word.replaced_paragraph_marks, 0)
+
+    def test_already_correct_summary_is_not_rewritten(self):
+        word = self.document([2, 2])
+        word.texts[2] = word.texts[2].replace('999 страниц', '2 страницы')
+        update_page_statistics(word, NormocontrolReport())
+        self.assertEqual(word.writes, [])
+
+    def test_changed_range_aborts_before_overwriting_unexpected_text(self):
+        word = self.document([2, 3])
+        def move_range():
+            word.texts[2] = 'Неожиданно изменившийся текст.\r'
+        word.Fields.Update.side_effect = move_range
+        with self.assertRaisesRegex(RuntimeError, 'Диапазон статистики аннотации изменился'):
+            update_page_statistics(word, NormocontrolReport())
+        self.assertEqual(word.texts[2], 'Неожиданно изменившийся текст.\r')
+        self.assertEqual(len(word.writes), 1)
 
 
 class WordAdapterRegressionTests(unittest.TestCase):
@@ -256,6 +330,24 @@ class WordAdapterRegressionTests(unittest.TestCase):
         document.Save.assert_not_called()
         document.Close.assert_called_once_with(SaveChanges=0)
         application.Quit.assert_called_once()
+
+    def test_changed_annotation_range_closes_word_without_saving(self):
+        document = MagicMock()
+        document.Paragraphs.Count = document.Sections.Count = 0
+        application = SimpleNamespace(Documents=SimpleNamespace(Open=Mock(return_value=document)),
+                                      Version='16.0', Quit=Mock())
+        client = SimpleNamespace(DispatchEx=Mock(return_value=application))
+        pythoncom = SimpleNamespace(CoInitialize=Mock(), CoUninitialize=Mock())
+        modules = {'win32com': SimpleNamespace(client=client), 'win32com.client': client,
+                   'pythoncom': pythoncom}
+        with patch('platform.system', return_value='Windows'), patch.dict(sys.modules, modules), \
+                patch('sto.word_layout.paginate_tables', return_value=[]), \
+                patch('sto.word_layout.update_page_statistics', side_effect=RuntimeError('Диапазон статистики аннотации изменился')):
+            self.assertFalse(update_document_via_word_com('test.docx', NormocontrolReport()))
+        document.Save.assert_not_called()
+        document.Close.assert_called_once_with(SaveChanges=0)
+        application.Quit.assert_called_once()
+        pythoncom.CoUninitialize.assert_called_once()
 
     def test_merged_cell_layout_avoids_unsupported_range_properties(self):
         class CellRange:

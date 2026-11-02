@@ -307,11 +307,31 @@ def update_page_statistics(document, report):
                 if replace_summary_counts(text, report.stats, pages) != text or template:
                     report.add_warning('Статистика аннотации содержит поля/правки/сноски и сохранена без замены')
             else:
-                candidates.append((paragraph, paragraph.Range.Text, template))
-    for _ in range(3):
-        for paragraph, original, template in candidates:
-            paragraph.Range.Text = (report.annotation_summary(pages) if template else
-                                    replace_summary_counts(original.rstrip('\r'), report.stats, pages)) + '\r'
+                # Удаление знака абзаца делает сохранённый Paragraph COM
+                # ненадёжным: следующая запись может затронуть соседний абзац.
+                # Храним отдельный живой Range, исключая также конец ячейки.
+                content = paragraph.Range.Duplicate
+                original = content.Text
+                content.End -= len(original) - len(original.rstrip('\r\x07'))
+                candidates.append(dict(content=content, original=content.Text,
+                                       template=template, expected=content.Text))
+
+    def replace_candidate(candidate, value):
+        content = candidate['content']
+        if content.Text != candidate['expected']:
+            raise RuntimeError('Диапазон статистики аннотации изменился; обновление Word не сохранено')
+        if value != candidate['expected']:
+            content.Text = value
+            if content.Text != value:
+                raise RuntimeError('Word не сохранил диапазон статистики аннотации; обновление не сохранено')
+            candidate['expected'] = value
+
+    for attempt in range(3):
+        debug(f'Аннотация: проход {attempt + 1}, страниц {pages}, строк статистики {len(candidates)}')
+        for candidate in candidates:
+            updated = (report.annotation_summary(pages) if candidate['template'] else
+                       replace_summary_counts(candidate['original'], report.stats, pages))
+            replace_candidate(candidate, updated)
         update_word_fields(document)
         for toc in document.TablesOfContents:
             toc.Update()
@@ -321,7 +341,7 @@ def update_page_statistics(document, report):
             report.stats['pages_count'] = current
             return
         pages = current
-    for paragraph, original, _ in candidates:
-        paragraph.Range.Text = original
+    for candidate in candidates:
+        replace_candidate(candidate, candidate['original'])
     report.stats['pages_count'] = None
-    report.add_warning('Число страниц после обновления полей не стабилизировалось; шаблон статистики восстановлен')
+    report.add_warning('Число страниц после обновления полей не стабилизировалось; исходная строка статистики восстановлена')

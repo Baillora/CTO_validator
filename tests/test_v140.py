@@ -316,20 +316,11 @@ class V140Tests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
 
     def fake_word(self, page_counts, completed=False):
-        class Range:
-            def __init__(self, text):
-                self.Text = text
-            @property
-            def WordOpenXML(self):
-                doc = Document()
-                doc.add_paragraph(self.Text)
-                return doc._element.xml
-        template = SimpleNamespace(Range=Range('Работа включает: 10 с.\r' if completed else 'Работа включает: __ с.\r'))
-        word = SimpleNamespace(Paragraphs=[SimpleNamespace(Range=Range('АННОТАЦИЯ\r')), template,
-                                          SimpleNamespace(Range=Range('ВВЕДЕНИЕ\r'))],
-                               Repaginate=Mock(), Fields=SimpleNamespace(Update=Mock()), TablesOfContents=[],
-                               ComputeStatistics=Mock(side_effect=page_counts))
-        return word, template
+        from tests.word_annotation_fixture import FakeAnnotationDocument
+        word = FakeAnnotationDocument(['АННОТАЦИЯ\r',
+                                       'Работа включает: 10 с.\r' if completed else 'Работа включает: __ с.\r',
+                                       'ВВЕДЕНИЕ\r'], page_counts)
+        return word, word.Paragraphs[1]
 
     def test_page_statistics_are_recomputed_after_template_changes(self):
         word, template = self.fake_word([9, 10, 10])

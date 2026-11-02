@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 from docx import Document
 from docx.oxml import OxmlElement
@@ -21,6 +21,30 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    @contextmanager
+    def open_in_word(self, path, read_only=True):
+        import pythoncom
+        import win32com.client
+        pythoncom.CoInitialize()
+        word, opened = None, None
+        try:
+            word = win32com.client.DispatchEx('Word.Application')
+            word.Visible = False
+            word.DisplayAlerts = False
+            opened = word.Documents.Open(str(path), ReadOnly=read_only)
+            opened.ActiveWindow.View.Type = 3
+            yield opened
+        finally:
+            try:
+                if opened is not None:
+                    opened.Close(SaveChanges=0)
+            finally:
+                try:
+                    if word is not None:
+                        word.Quit()
+                finally:
+                    pythoncom.CoUninitialize()
+
     def test_annotation_counts_formula_number_and_nested_fonts_in_word(self):
         from tests.test_remaining_compliance import equation
         from sto.annotations import summary_counters
@@ -47,7 +71,11 @@ class WordIntegrationTests(unittest.TestCase):
             self.assertTrue(report.stats['layout_checked'], report.warnings)
             self.assertIsNotNone(report.stats['pages_count'], report.warnings)
             result = Document(output)
-            summary = next(p.text for p in result.paragraphs if p.text.startswith('Работа содержит'))
+            summaries = [p.text for p in result.paragraphs if p.text.startswith('Работа содержит')]
+            self.assertEqual(len(summaries), 1, [p.text for p in result.paragraphs])
+            self.assertEqual(sum(p.text == 'ВВЕДЕНИЕ' for p in result.paragraphs), 1)
+            self.assertIn('Данные приведены в таблице 1.', [' '.join(p.text.split()) for p in result.paragraphs])
+            summary = summaries[0]
             numbers = {key: int(value) for key, value, _, _ in summary_counters(summary)}
             self.assertEqual(numbers['pages_count'], report.stats['pages_count'])
             self.assertEqual(numbers['tables_count'], 1)
@@ -56,9 +84,63 @@ class WordIntegrationTests(unittest.TestCase):
             formula = next(p for p in result.paragraphs if p._p.xpath('.//m:oMath'))
             self.assertTrue(formula.text.rstrip().endswith('(1)'))
             nested = result.tables[0].cell(1, 0).tables[0]
-            run = next(r for r in nested.cell(1, 0).paragraphs[0].runs if r.text.strip())
-            self.assertEqual(run.font.size.pt, 12)
-            self.assertEqual(run.font.name, 'Liberation Serif')
+            self.assertIn('Проверяемое значение', nested.cell(1, 0).text)
+            # Word может убрать избыточный rFonts, оставив наследование из стиля.
+            # COM возвращает действующий шрифт и кегль выбранного текста.
+            with self.open_in_word(output) as opened:
+                value = opened.Content.Duplicate
+                value.Find.ClearFormatting()
+                self.assertTrue(value.Find.Execute(FindText='Проверяемое значение', Forward=True,
+                                                   Wrap=0, Format=False, MatchWildcards=False))
+                self.assertTrue(value.Information(12))  # wdWithInTable
+                self.assertEqual(value.Font.Name, 'Liberation Serif')
+                self.assertEqual(value.Font.NameOther, 'Liberation Serif')
+                self.assertEqual(float(value.Font.Size), 12)
+
+    def test_annotation_range_survives_three_pagination_passes_in_word(self):
+        from sto.validator import NormocontrolReport
+        from sto.word_layout import update_page_statistics
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'annotation-source.docx', Path(folder) / 'annotation-out.docx'
+            doc = Document()
+            for text in ('АННОТАЦИЯ', 'Работа содержит 999 страниц, 0 таблиц.',
+                         'Обычный текст аннотации сохраняется.', 'ABSTRACT',
+                         'The work contains 999 pages, 0 tables.', 'Ordinary abstract text stays here.',
+                         'ВВЕДЕНИЕ', 'Первый абзац основного текста.', 'Последний абзац со знаком 😀.'):
+                doc.add_paragraph(text)
+            doc.save(source)
+            doc.save(output)
+            with self.open_in_word(output, read_only=False) as opened:
+                before = [p.Range.Text for p in opened.Paragraphs]
+                opened.Repaginate()
+                pages = int(opened.ComputeStatistics(2))
+                counts = iter([pages, pages + 1, pages, pages])
+                observed = []
+
+                class ChangingPageCounts:
+                    """Реальные диапазоны Word; три прохода вызываются управляемым числом страниц."""
+                    def __getattr__(self, name):
+                        return getattr(opened, name)
+                    def ComputeStatistics(self, kind):
+                        if kind != 2:
+                            return opened.ComputeStatistics(kind)
+                        value = next(counts)
+                        observed.append(value)
+                        return value
+
+                report = NormocontrolReport()
+                update_page_statistics(ChangingPageCounts(), report)
+                after = [p.Range.Text for p in opened.Paragraphs]
+                self.assertEqual(len(after), len(before))
+                for index, original in enumerate(before):
+                    if index not in (1, 4):
+                        self.assertEqual(after[index], original)
+                self.assertEqual(observed, [pages, pages + 1, pages, pages])
+                self.assertEqual(report.stats['pages_count'], pages)
+                self.assertTrue(after[1].startswith(f'Работа содержит {pages} '))
+                self.assertEqual(after[4], f'The work contains {pages} {"page" if pages == 1 else "pages"}, 0 tables.\r')
+                self.assertNotIn('999', ''.join(after))
+                opened.Save()
 
     def test_textbox_caption_and_sequence_field_survive_word(self):
         from tests.test_remaining_compliance import textbox_caption
