@@ -60,6 +60,7 @@ class NormocontrolReport:
         self.errors: List[str] = []
         self._proposals = []
         self._scope = None
+        self.checks = {}
         self.stats: Dict[str, Any] = {
             'paragraphs_count': 0,
             'tables_count': 0,
@@ -108,6 +109,9 @@ class NormocontrolReport:
     def add_warning(self, msg: str):
         self.warnings.append(msg)
 
+    def set_check(self, rule, status, detail):
+        self.checks[rule] = {'status': status, 'detail': detail}
+
     def add_error(self, msg: str):
         self.errors.append(msg)
 
@@ -128,6 +132,13 @@ class NormocontrolReport:
         lines.append(f"  * Страниц: {self.stats['pages_count'] if self.stats['pages_count'] is not None else 'не определено (нужен Word)'}")
         lines.append('  * Фактическая вёрстка: ' + ('проверена через Microsoft Word' if self.stats.get('layout_checked') else 'не проверена'))
         lines.append("-" * 70)
+
+        if self.checks:
+            names = {'checked': 'ПРОВЕРЕНО', 'fixed': 'ИСПРАВЛЕНО',
+                     'needs_review': 'ЧАСТИЧНО', 'not_checked': 'НЕ ПРОВЕРЕНО'}
+            lines.append('Покрытие проверок:')
+            for rule, check in self.checks.items():
+                lines.append(f'  [{names[check["status"]]}] {rule}: {check["detail"]}')
 
         if self.pending_fixes:
             lines.append(f"Остались исправления, не подтверждённые в результате ({len(self.pending_fixes)}):")
@@ -845,7 +856,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     # Исключаем сами подписи таблиц/рисунков и титульный лист, чтобы исключить самосрабатывание
     text_corpus_for_refs = [read_visible_text(p) for p in reference_paragraphs(doc, classified_items)]
     ref_search_text = " ".join(text_corpus_for_refs)
-    cited_sources = set().union(*(extract_citation_sources(text) for text in text_corpus_for_refs))
+    from .validation_helpers import citation_paragraphs
+    cited_sources = set().union(*(extract_citation_sources(read_visible_text(p)) for p in citation_paragraphs(doc, classified_items)))
 
     for t_num in table_numbers:
         status, match_text = check_reference_in_text('tab', t_num, ref_search_text)
@@ -1205,4 +1217,15 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         if len(toc_norms) != len(set(toc_norms)):
             report.add_warning('В содержании обнаружены повторяющиеся пункты; проверьте номера и заголовки (СТО п. 6.4.1)')
 
+    from .formula_checks import check_formula_definitions
+    check_formula_definitions(classified_items, report)
+    from .figure_checks import check_figure_blocks
+    check_figure_blocks(classified_items, report)
+    from .decorations import decoration_nodes
+    has_decorations = next(decoration_nodes(doc), None) is not None
+    report.set_check('Оформление выделений', 'needs_review' if has_decorations else 'checked',
+                     'Проверены фон, маркер и посторонние эффекты текста; полужирный и курсив допускаются п. 7.1.2.')
+    if has_decorations:
+        report.add_warning('В документе есть фоновая заливка, цветной маркер или посторонние эффекты оформления')
+    report.set_check('Фактическая вёрстка Word', 'not_checked', 'Нужно открыть результат через установленный Microsoft Word.')
     return report

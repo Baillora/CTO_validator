@@ -52,7 +52,8 @@ def compact_project_first_section(document, report):
         new_start = int(following.Range.Start)
         if int(document.Range(new_start, new_start).Information(3)) != first_page + 1:
             raise RuntimeError('Разрыв первого листа КП/ДП изменил пагинацию; COM-изменения не сохранены')
-        report.add_auto_fixed('КП/ДП: резерв 60 мм оставлен на первом листе текста, последующая секция получает 35 мм и форму 3')
+        form = 4 if getattr(report, 'project_standard', 'eskd') == 'spds' else 3
+        report.add_auto_fixed(f'КП/ДП: резерв 60 мм оставлен на первом листе текста, последующая секция получает 35 мм и форму {form}')
         return
 
 
@@ -76,7 +77,7 @@ def check_layout_records(records, objects, report, work_type=None):
                 report.add_warning(f'Страница {page}: около заголовка «{record["text"][:70]}» меньше трёх строк текста (СТО п. 7.4.10)')
 
     prose = [r for r in body if r['text'] and not r.get('heading')
-             and not r.get('caption') and not r.get('drawing') and r.get('zone', 'BODY') in ('BODY', 'APPENDIX')]
+             and not r.get('caption') and not r.get('drawing') and not r.get('table') and r.get('zone', 'BODY') in ('BODY', 'APPENDIX')]
     for obj in objects:
         reference = next((r for r in prose if check_reference_in_text(obj['kind'], obj['number'], r['text'])[0] == 'VALID'), None)
         if reference is not None:
@@ -159,10 +160,11 @@ def check_word_layout(document, report, work_type=None):
             zone = 'BODY'
         tab = cfg.RE_TABLE_CAPTION.match(text)
         fig = cfg.RE_FIGURE_CAPTION.match(text)
+        continuation = bool(re.match(r'^(Продолжение|Окончание)\s+(таблицы|приложения)\b', text, re.I))
         drawing = bool(rng.InlineShapes.Count) or any(start <= offset < int(rng.End) for offset in floating_positions)
         record = dict(text=text, zone=zone, start=start, end=int(rng.End), page=page, end_page=end_page,
                       printed_page=int(point(start).Information(1)), table=in_table,
-                      heading=heading and not toc, toc=toc, caption=bool(tab or fig), drawing=drawing,
+                      heading=heading and not toc, toc=toc, caption=bool(tab or fig or continuation), drawing=drawing,
                       subheading=not toc and (heading_level in (2, 3, 4) or bool(re.match(r'^\d+(?:\.\d+){1,3}\s+', text))))
         if in_table:
             record['first_lines'], record['last_lines'], record['at_top'] = 0, 0, False
@@ -175,7 +177,14 @@ def check_word_layout(document, report, work_type=None):
         if fig and not toc:
             _, sheet = split_figure_sheet(fig.group(3) or '')
             if sheet in (None, 1):
-                image = record if drawing else next((r for r in reversed(records[:-1]) if r['text'] or r['drawing']), None)
+                image = record if drawing else None
+                if image is None:
+                    for candidate in reversed(records[:-1]):
+                        if candidate['drawing']:
+                            image = candidate
+                            break
+                        if candidate.get('heading') or candidate.get('table') or candidate.get('caption'):
+                            break
                 if image and image['drawing']:
                     objects.append(dict(kind='fig', number=fig.group(2), start=image['start'], page=image['page'],
                                         caption_page=page, caption_object_page=image['end_page']))
@@ -188,3 +197,5 @@ def check_word_layout(document, report, work_type=None):
                                 page=int(point(start).Information(3)), caption_page=prior['end_page']))
     check_layout_records(records, objects, report, work_type)
     report.stats['layout_checked'] = True
+    report.set_check('Фактическая вёрстка Word', 'checked',
+                     'Проверены страницы объектов, отрыв подписей, строки около заголовков и содержание. Сложные композиции проверяются отдельно.')

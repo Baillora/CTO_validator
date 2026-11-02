@@ -118,3 +118,7 @@ jobs:
       - name: Регрессии Word COM (пагинация, объединённые ячейки и поля NUMPAGES)
         shell: pwsh
         run: python -m unittest tests.test_word_com_regressions -v
+
+      - name: JSON, библиография, очистка оформления, формулы и СПДС
+        shell: pwsh
+        run: python -m unittest tests.test_next_improvements -v

@@ -1,6 +1,6 @@
-"""Рамка и основные надписи ЕСКД: приложение П, формы 1/3 приложения Р.
+"""Рамка и основные надписи: ЕСКД 1/3 и СПДС 2/4 приложения Р.
 
-Подписи и реквизиты не угадываются. Произвольные чертежи СПДС этим модулем
+Подписи и реквизиты не угадываются. Произвольные чертежи этим модулем
 не оформляются. Колонтитулы закреплены относительно страницы, размеры в мм.
 """
 import copy
@@ -15,7 +15,7 @@ from docx.shared import Mm, Pt
 from .xml_helpers import clear_footer
 
 PROJECT_TYPES = ('kp', 'dp')
-INFO_FIELDS = ('designation', 'title', 'author', 'supervisor', 'norm_control', 'group')
+INFO_FIELDS = ('designation', 'title', 'author', 'supervisor', 'norm_control', 'group', 'stage', 'organization')
 
 
 def _field(paragraph, instruction):
@@ -29,9 +29,11 @@ def _field(paragraph, instruction):
     paragraph._p.append(field)
 
 
-def _stamp(footer, first, info, page_width, page_height):
+def _stamp(footer, first, info, page_width, page_height, standard='eskd'):
     clear_footer(footer)
     widths = [7, 10, 23, 15, 10, 70, 5, 5, 5, 15, 20] if first else [7, 10, 23, 15, 10, 110, 10]
+    if standard == 'spds':
+        widths = [10, 10, 10, 10, 15, 10, 70, 15, 15, 20] if first else [10, 10, 10, 10, 15, 10, 110, 10]
     table = footer.add_table(rows=8 if first else 3, cols=len(widths), width=Mm(185))
     table.autofit = False
     table.alignment = WD_TABLE_ALIGNMENT.LEFT
@@ -72,7 +74,28 @@ def _stamp(footer, first, info, page_width, page_height):
         cell.text = text
         return cell.paragraphs[0]
 
-    if first:
+    if standard == 'spds':
+        for c, label in enumerate(('Изм.', 'Кол.уч.', 'Лист', '№ док.', 'Подп.', 'Дата')):
+            box(0, c, 1, c)
+            box(2, c, 2, c, label)
+        if first:
+            for r, label, person in ((3, 'Разраб.', 'author'), (4, 'Пров.', 'supervisor'),
+                                     (5, '', None), (6, 'Н. контр.', 'norm_control'), (7, '', None)):
+                box(r, 0, r, 1, label)
+                box(r, 2, r, 3, info.get(person, '') if person else '')
+            box(0, 6, 2, 9, info.get('designation', ''))
+            box(3, 6, 7, 6, info.get('title', ''))
+            for c, label in ((7, 'Стадия'), (8, 'Лист'), (9, 'Листов')):
+                box(3, c, 3, c, label)
+            box(4, 7, 4, 7, info.get('stage', ''))
+            _field(box(4, 8, 4, 8), 'PAGE')
+            _field(box(4, 9, 4, 9), 'NUMPAGES')
+            box(5, 7, 7, 9, info.get('organization') or info.get('group', ''))
+        else:
+            box(0, 6, 2, 6, info.get('designation', ''))
+            box(0, 7, 0, 7, 'Лист')
+            _field(box(1, 7, 2, 7), 'PAGE')
+    elif first:
         for c in range(5):
             box(0, c, 1, c)
         for c, label in enumerate(('Изм.', 'Лист', '№ докум.', 'Подп.', 'Дата')):
@@ -135,13 +158,15 @@ def _frame(header, page_width, page_height):
     p.add_run()._r.append(pict)
 
 
-def apply_project_layout(doc, classified_items, info=None, frame='standard'):
+def apply_project_layout(doc, classified_items, info=None, frame='standard', standard='eskd'):
     """Отделяем титул/задание; первый лист текста — первая распознанная структура.
 
     Нижнее поле 60 мм резервирует место под форму 1 без зависимости от
     наличия Word для переразбивки. Для последующих секций достаточно 35 мм.
     """
     info = info or {}
+    if standard not in ('eskd', 'spds') or (standard == 'spds' and frame != 'standard'):
+        raise ValueError('СПДС поддерживает только встроенные формы 2/4 (--project-frame standard)')
     if frame not in ('standard', 'uploaded'):
         raise ValueError('project_frame: ожидается standard или uploaded')
     if not isinstance(info, dict) or any(key not in INFO_FIELDS or not isinstance(value, str)
@@ -202,13 +227,13 @@ def apply_project_layout(doc, classified_items, info=None, frame='standard'):
         section.header_distance = section.footer_distance = Mm(5)
         width, height = section.page_width.mm, section.page_height.mm
         _frame(section.header, width, height)
-        _stamp(section.footer, False, info, width, height)
+        _stamp(section.footer, False, info, width, height, standard)
         if doc.settings.odd_and_even_pages_header_footer:
             _frame(section.even_page_header, width, height)
-            _stamp(section.even_page_footer, False, info, width, height)
+            _stamp(section.even_page_footer, False, info, width, height, standard)
         if idx == 0:
             _frame(section.first_page_header, width, height)
-            _stamp(section.first_page_footer, True, info, width, height)
+            _stamp(section.first_page_footer, True, info, width, height, standard)
         if frame == 'uploaded':
             if abs(width - 210) < 1 and abs(height - 297) < 1:
                 from .project_frame import apply_reference_header

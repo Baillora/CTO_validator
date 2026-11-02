@@ -3,6 +3,7 @@
 Windows: set STO_WORD_INTEGRATION=1, затем python -m unittest tests.test_word_integration -v
 """
 import os
+import base64
 import sys
 import tempfile
 from pathlib import Path
@@ -20,6 +21,91 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def rich_source(self, folder):
+        from docx.enum.section import WD_SECTION_START, WD_ORIENT
+        from docx.enum.text import WD_BREAK
+        from docx.opc.constants import RELATIONSHIP_TYPE as RT
+        image = Path(folder) / 'pixel.png'
+        image.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='))
+        doc = Document()
+        doc.add_paragraph('ВВЕДЕНИЕ')
+        doc.add_paragraph('Данные приведены в таблице 1.')
+        section = doc.add_section(WD_SECTION_START.NEW_PAGE)
+        section.orientation = WD_ORIENT.LANDSCAPE
+        section.page_width, section.page_height = Mm(297), Mm(210)
+        doc.add_paragraph('Таблица 1 – Проверка объектов')
+        table = doc.add_table(rows=41, cols=2)
+        table.cell(0, 0).text, table.cell(0, 1).text = 'Ключ', 'Данные'
+        for index in range(1, 41):
+            table.cell(index, 0).text = f'DATA-{index:03}'
+            table.cell(index, 1).text = str(index)
+            table.rows[index].height = Mm(12)
+        table.cell(10, 1).paragraphs[0].add_run().add_picture(str(image), width=Mm(8))
+        p = table.cell(15, 1).paragraphs[0]
+        link, run, text = OxmlElement('w:hyperlink'), OxmlElement('w:r'), OxmlElement('w:t')
+        link.set(qn('r:id'), doc.part.relate_to('https://example.org/source', RT.HYPERLINK, is_external=True))
+        text.text = 'Источник'
+        run.append(text)
+        link.append(run)
+        p._p.append(link)
+        field = OxmlElement('w:fldSimple')
+        field.set(qn('w:instr'), ' PAGE ')
+        table.cell(20, 1).paragraphs[0]._p.append(field)
+        doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        doc.add_paragraph('Текст после ручного разрыва страницы.')
+        source = Path(folder) / 'rich-source.docx'
+        doc.save(source)
+        return source
+
+    def assert_rich_result(self, path, report):
+        self.assertTrue(report.stats['layout_checked'], report.warnings)
+        self.assertIsNotNone(report.stats['pages_count'], report.warnings)
+        doc = Document(path)
+        values = [cell.text for table in doc.tables for row in table.rows for cell in row.cells]
+        for index in range(1, 41):
+            self.assertEqual(values.count(f'DATA-{index:03}'), 1)
+        self.assertEqual(len(doc.inline_shapes), 1)
+        self.assertIn('https://example.org/source', [rel.target_ref for rel in doc.part.rels.values() if rel.is_external])
+        instructions = doc._element.xpath('.//w:fldSimple/@w:instr | .//w:instrText/text()')
+        self.assertTrue(any('PAGE' in text for text in instructions))
+        self.assertTrue(any(abs(section.page_width.mm - 297) < 1 for section in doc.sections))
+        self.assertIn('Текст после ручного разрыва страницы.', [p.text for p in doc.paragraphs])
+        return doc
+
+    def test_table_images_fields_links_landscape_and_manual_break(self):
+        with self.document_folder() as folder:
+            source, output = self.rich_source(folder), Path(folder) / 'rich-out.docx'
+            report = process_docx_document(str(source), str(output), work_type='kr', update_word=True)
+            self.assert_rich_result(output, report)
+
+    def test_repeated_word_processing_preserves_objects_and_table_parts(self):
+        with self.document_folder() as folder:
+            source = self.rich_source(folder)
+            first, second = Path(folder) / 'first.docx', Path(folder) / 'second.docx'
+            report = process_docx_document(str(source), str(first), work_type='kr', update_word=True)
+            before = self.assert_rich_result(first, report)
+            report = process_docx_document(str(first), str(second), work_type='kr', update_word=True)
+            after = self.assert_rich_result(second, report)
+            self.assertEqual(len(before.tables), len(after.tables))
+            self.assertEqual([p.text for p in before.paragraphs], [p.text for p in after.paragraphs])
+
+    def test_spds_first_and_following_pages(self):
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'spds.docx', Path(folder) / 'spds-out.docx'
+            doc = Document()
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            for index in range(100):
+                doc.add_paragraph(f'Строка проекта {index}.')
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kp', update_word=True,
+                                           project_standard='spds', project_info={'designation': 'СПДС-001 ПЗ', 'stage': 'У'})
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            result = Document(output)
+            self.assertGreaterEqual(len(result.sections), 2)
+            self.assertIn('Стадия', ''.join(result.sections[0].first_page_footer._element.xpath('.//w:t/text()')))
+            self.assertIn('Кол.уч.', ''.join(result.sections[1].footer._element.xpath('.//w:t/text()')))
+            self.assertAlmostEqual(result.sections[1].bottom_margin.mm, 35, delta=.1)
+
     def document_folder(self):
         artifacts = os.environ.get('STO_WORD_TEST_ARTIFACTS')
         if not artifacts:

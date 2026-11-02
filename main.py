@@ -119,7 +119,9 @@ def process_single_file(
     replace_title: str = None,
     project_info: dict = None,
     inline_figures: bool = False,
-    project_frame: str = 'standard'
+    project_frame: str = 'standard',
+    project_standard: str = 'eskd',
+    bib_reorder: str = None
 ) -> Dict[str, Any]:
     """
     Обрабатывает один документ DOCX с перехватом PermissionError и экспортом отчета.
@@ -147,7 +149,9 @@ def process_single_file(
             replace_title=replace_title,
             project_info=project_info,
             inline_figures=inline_figures,
-            project_frame=project_frame
+            project_frame=project_frame,
+            project_standard=project_standard,
+            bib_reorder=bib_reorder
         )
         report.save_to_file(report_path)
         result['success'] = True
@@ -174,7 +178,9 @@ def process_single_file(
                 replace_title=replace_title,
                 project_info=project_info,
                 inline_figures=inline_figures,
-                project_frame=project_frame
+                project_frame=project_frame,
+                project_standard=project_standard,
+                bib_reorder=bib_reorder
             )
             report.save_to_file(alt_report)
             result['output_path'] = alt_output
@@ -205,7 +211,9 @@ def process_batch(
     replace_title: str = None,
     project_info: dict = None,
     inline_figures: bool = False,
-    project_frame: str = 'standard'
+    project_frame: str = 'standard',
+    project_standard: str = 'eskd',
+    bib_reorder: str = None
 ):
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -253,7 +261,9 @@ def process_batch(
             replace_title=replace_title,
             project_info=project_info,
             inline_figures=inline_figures,
-            project_frame=project_frame
+            project_frame=project_frame,
+            project_standard=project_standard,
+            bib_reorder=bib_reorder
         )
         batch_results.append(res)
 
@@ -633,13 +643,17 @@ def main():
     )
     parser.add_argument(
         "--bib-sort",
-        choices=["sto", "alpha", "as_is"],
+        choices=["sto", "alpha", "as_is", "chrono"],
         default="sto",
-        help="Способ сортировки литературы: sto (по группам СТО), alpha (алфавитный), as_is (по порядку)"
+        help="Порядок литературы: sto (по группам), alpha (алфавитный), chrono (по годам), as_is (исходный)"
     )
 
     parser.add_argument('--project-info', metavar='JSON',
-                        help='Реквизиты основной надписи ЕСКД для --type kp/dp: путь к JSON')
+                        help='Реквизиты основной надписи для --type kp/dp: путь к JSON')
+    parser.add_argument('--project-standard', choices=['eskd', 'spds'], default='eskd',
+                        help='Основная надпись КП/ДП: eskd (формы 1/3) или spds (формы 2/4)')
+    parser.add_argument('--bib-reorder', choices=['sto', 'alpha', 'chrono', 'as_is'],
+                        help='Перестроить список источников внутри DOCX и согласованно обновить отсылки [N]')
     parser.add_argument('--project-frame', choices=['standard', 'uploaded'], default='standard',
                         help='Рамка КП/ДП: standard или обезличенный пользовательский образец uploaded (A4)')
     parser.add_argument('-d', '--debug', action='store_true', help='Подробная диагностика и стектрейсы')
@@ -659,14 +673,18 @@ def main():
             print(green(f'Установлена актуальная версия: v{__version__} (последний релиз: {info.latest_version}).'))
         if args.input_path is None and not (args.bib or args.bib_input):
             return
+    if args.bib_reorder and args.input_path is None:
+        parser.error('--bib-reorder требует путь к DOCX или папке с --batch')
     project_info = None
+    if args.project_standard == 'spds' and (args.type not in ('kp', 'dp') or args.project_frame != 'standard'):
+        parser.error('--project-standard spds требует --type kp/dp и --project-frame standard')
     if args.project_frame != 'standard' and args.type not in ('kp', 'dp'):
         parser.error('--project-frame uploaded применяется только с --type kp или dp')
     if args.project_info:
         if args.type not in ('kp', 'dp'):
             parser.error('--project-info применяется только с --type kp или dp')
         try:
-            with open(args.project_info, encoding='utf-8') as stream:
+            with open(args.project_info, encoding='utf-8-sig') as stream:
                 project_info = json.load(stream)
             from sto.project_layout import INFO_FIELDS
             if not isinstance(project_info, dict) or any(
@@ -687,19 +705,8 @@ def main():
                 sys.exit(1)
             raw_sources = []
             try:
-                if target_file.endswith('.json'):
-                    with open(target_file, 'r', encoding='utf-8') as jf:
-                        data = json.load(jf)
-                        if isinstance(data, list):
-                            raw_sources = [clean_spaces(x) for x in data if isinstance(x, str)]
-                else:
-                    with open(target_file, 'r', encoding='utf-8') as tf:
-                        for line in tf:
-                            c = re.sub(r'^\d+[\.\)\s]+', '', line).strip()
-                            if c and not c.startswith('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ'):
-                                if not c.endswith('.'):
-                                    c += "."
-                                raw_sources.append(clean_spaces(c))
+                from sto.bib_input import load_sources
+                raw_sources = load_sources(target_file)
             except Exception as e_read:
                 debug_exception()
                 print(f"Ошибка чтения файла источников: {e_read}")
@@ -746,7 +753,9 @@ def main():
             replace_title=args.replace_title,
             project_info=project_info,
             inline_figures=args.inline_figures,
-            project_frame=args.project_frame
+            project_frame=args.project_frame,
+            project_standard=args.project_standard,
+            bib_reorder=args.bib_reorder
         )
         return
 
@@ -774,7 +783,9 @@ def main():
         replace_title=args.replace_title,
         project_info=project_info,
         inline_figures=args.inline_figures,
-        project_frame=args.project_frame
+        project_frame=args.project_frame,
+        project_standard=args.project_standard,
+        bib_reorder=args.bib_reorder
     )
 
     if res['success']:

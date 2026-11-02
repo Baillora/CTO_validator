@@ -1,4 +1,4 @@
-"""Запуск четырёх проверок Word с диагностикой и сохранением DOCX: Windows only."""
+"""Проверки Word с диагностикой и сохранением DOCX: Windows only."""
 import argparse
 import contextlib
 import os

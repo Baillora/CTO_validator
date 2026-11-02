@@ -841,6 +841,7 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
         return
 
     max_emu = int(max_width_mm * 36000)
+    composite = sum(1 for _ in p_elm.iter(qn('pic:pic'))) > 1
     try:
         # DrawingML элементы (wp:inline, wp:anchor) через local-name()
         for extent in safe_xpath(p_elm, './/*[local-name()="inline" or local-name()="anchor"]/*[local-name()="extent"]'):
@@ -850,6 +851,15 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
                 cx = int(cx_str)
                 cy = int(cy_str)
                 if cx > max_emu and cx > 0:
+                    from .figures import _single_picture
+                    drawing_parent = extent.getparent()
+                    if composite or drawing_parent is None or not _single_picture(drawing_parent):
+                        part = getattr(paragraph, 'part', None)
+                        if part is not None:
+                            warnings = getattr(part, '_layout_warnings', [])
+                            warnings.append('Составной рисунок/диаграмма шире рабочей полосы; внутренние размеры объектов сохранены, уменьшите блок в Word')
+                            part._layout_warnings = warnings
+                        continue
                     scale = max_emu / cx
                     new_cx = max_emu
                     new_cy = int(cy * scale)

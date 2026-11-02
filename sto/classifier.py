@@ -114,6 +114,12 @@ def looks_like_code_line(line: str) -> bool:
     s = line.strip()
     if not s:
         return False
+    # Кириллица внутри строкового литерала не превращает вызов вывода в прозу.
+    # В том числе print(1): завершающее (1) здесь не номер математической формулы.
+    if re.match(r'^(?:print|input|Console\.(?:Write|WriteLine)|System\.out\.(?:print|println)|console\.(?:log|error|warn))\s*\(', s):
+        return True
+    if re.match(r'^(?:std::)?(?:cout|cerr)\s*<<', s):
+        return True
     # Формулы с номером на конце (например, F = m * a (1)) не являются строками кода
     if re.search(r'\(\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\)$', s):
         return False

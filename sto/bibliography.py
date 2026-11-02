@@ -177,7 +177,7 @@ def normalize_city(city: str) -> str:
     """Нормализует общепринятые наименования городов по СТО."""
     c = clean_spaces(city)
     if not c:
-        return "Москва"
+        return ""
     c_lower = c.lower().rstrip('.')
     if c_lower in ('м', 'москва'):
         return "Москва"
@@ -188,6 +188,15 @@ def normalize_city(city: str) -> str:
     if c_lower in ('крск', 'красноярск'):
         return "Красноярск"
     return c
+
+
+def _publication_block(city, publisher, year):
+    result = normalize_city(city)
+    if publisher:
+        result = (result + ' : ' if result else '') + clean_spaces(publisher)
+    if year:
+        result = (result + ', ' if result else '') + clean_spaces(year)
+    return result
 
 
 # ==============================================================================
@@ -236,12 +245,7 @@ def format_book(
         parts.append(clean_spaces(edition).rstrip('.'))
 
     # Выходные данные
-    city_norm = normalize_city(city)
-    pub_block = city_norm
-    if publisher:
-        pub_block += f" : {clean_spaces(publisher)}"
-    if year:
-        pub_block += f", {clean_spaces(year)}"
+    pub_block = _publication_block(city, publisher, year)
     parts.append(pub_block)
 
     # Количество страниц
@@ -356,14 +360,12 @@ def format_collection_article(
     if conf_subtitle:
         col_block += f" : {clean_spaces(conf_subtitle)}"
 
-    pub_block = normalize_city(city)
-    if publisher:
-        pub_block += f" : {clean_spaces(publisher)}"
-    if year:
-        pub_block += f", {clean_spaces(year)}"
+    pub_block = _publication_block(city, publisher, year)
 
     out = f"{first_part.rstrip('.')}."
-    out += f" – {carrier} // {col_block}. – {pub_block}."
+    out += f" – {carrier} // {col_block}."
+    if pub_block:
+        out += f" – {pub_block}."
 
     if pages:
         p_clean = clean_spaces(pages).replace('-', '–')
@@ -419,11 +421,7 @@ def format_law(
     parts.append(f"{header} {main_desc}")
 
     if not is_electronic:
-        pub_block = normalize_city(city)
-        if publisher:
-            pub_block += f" : {clean_spaces(publisher)}"
-        if year:
-            pub_block += f", {clean_spaces(year)}"
+        pub_block = _publication_block(city, publisher, year)
         parts.append(pub_block)
         if pages:
             p_clean = re.sub(r'[^\d]', '', str(pages))
@@ -465,11 +463,7 @@ def format_standard(
     parts = [f"{code_clean}. {title_clean}"]
 
     if not is_electronic:
-        pub_block = normalize_city(city)
-        if publisher:
-            pub_block += f" : {clean_spaces(publisher)}"
-        if year:
-            pub_block += f", {clean_spaces(year)}"
+        pub_block = _publication_block(city, publisher, year)
         parts.append(pub_block)
         if pages:
             p_clean = re.sub(r'[^\d]', '', str(pages))
@@ -584,9 +578,7 @@ def format_dissertation(
         desc += f" / {full_author}"
 
     parts = [desc]
-    city_year = normalize_city(city)
-    if year:
-        city_year += f", {clean_spaces(year)}"
+    city_year = _publication_block(city, '', year)
     parts.append(city_year)
 
     if pages:
@@ -693,11 +685,7 @@ def format_foreign(
             art_desc += f". – P. {p_clean}"
         parts.append(art_desc)
     else:
-        pub_block = clean_spaces(city)
-        if publisher:
-            pub_block += f" : {clean_spaces(publisher)}"
-        if year:
-            pub_block += f", {clean_spaces(year)}"
+        pub_block = _publication_block(city, publisher, year)
         if pub_block:
             parts.append(pub_block)
         if pages:
@@ -759,16 +747,30 @@ def sort_bibliography(entries: List[str], sort_mode: str = "sto") -> List[str]:
                внутри каждой группы - по алфавиту.
       - 'alpha': строгий алфавитный порядок (русские А-Я, затем иностранные A-Z).
       - 'as_is': сохранять порядок добавления/упоминания (п. 7.9.3).
+      - 'chrono': по году издания, иностранные после русскоязычных.
     """
     clean_entries = [clean_spaces(e) for e in entries if clean_spaces(e)]
 
+    if sort_mode not in ('sto', 'alpha', 'as_is', 'chrono'):
+        raise ValueError('Неизвестный порядок источников: ' + str(sort_mode))
     if sort_mode == "as_is":
         return clean_entries
 
-    def get_sort_key(item: str) -> str:
+    def get_sort_key(item: str):
         # Убираем кавычки и знаки в начале для правильной сортировки
         stripped = re.sub(r'^[\s"«»„“\']+', '', item)
-        return stripped.lower()
+        code = re.match(r'(?:ГОСТ(?:\s+Р)?(?:\s+ИСО)?|СТО|ОСТ|СанПиН|СНиП|ТУ|РД|СП|ISO|IEC)\s*(\d+(?:[.\-/]\d+)*)', stripped, re.I)
+        if code:
+            family = stripped[:code.start(1)].strip().casefold()
+            return (family, tuple(map(int, re.findall(r'\d+', code.group(1)))), stripped.casefold())
+        return (stripped.casefold(), (), stripped.casefold())
+
+    if sort_mode == 'chrono':
+        def chronological_key(item):
+            publication = re.sub(r'\([^)]*дата обращения[^)]*\)|https?://\S+', '', item, flags=re.I)
+            years = re.findall(r'\b(?:1[5-9]\d{2}|20\d{2})\b', publication)
+            return (detect_category(item) == SourceCategory.FOREIGN, int(years[-1]) if years else 9999, get_sort_key(item))
+        return sorted(clean_entries, key=chronological_key)
 
     if sort_mode == "alpha":
         # Делим на русские и иностранные по п. 7.9.4
@@ -1230,29 +1232,10 @@ def interactive_bibliography_cli():
                 continue
 
             try:
-                if f_path.endswith('.json'):
-                    with open(f_path, 'r', encoding='utf-8') as jf:
-                        data = json.load(jf)
-                        if isinstance(data, list):
-                            loaded_count = 0
-                            for item in data:
-                                if isinstance(item, str):
-                                    sources.append(clean_spaces(item))
-                                    loaded_count += 1
-                            print(f"[+] Успешно загружено источников: {loaded_count}")
-                        else:
-                            print("[!] JSON должен содержать список строк источников.")
-                else:
-                    with open(f_path, 'r', encoding='utf-8') as tf:
-                        loaded_count = 0
-                        for line in tf:
-                            cleaned = re.sub(r'^\d+[\.\)\s]+', '', line).strip()
-                            if cleaned and not cleaned.startswith('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ'):
-                                if not cleaned.endswith('.'):
-                                    cleaned += "."
-                                sources.append(cleaned)
-                                loaded_count += 1
-                        print(f"[+] Успешно загружено источников: {loaded_count}")
+                from .bib_input import load_sources
+                loaded = load_sources(f_path)
+                sources.extend(loaded)
+                print(f"[+] Успешно загружено источников: {len(loaded)}")
             except Exception as e:
                 debug_exception()
                 print(f"[!] Ошибка чтения файла: {e}")
@@ -1292,8 +1275,9 @@ def interactive_bibliography_cli():
             print(f"  {cyan(bold('[1]'))} По академическим группам СТО (Законы -> Стандарты -> Литература -> Сайты -> Иностранные) [СТО 7.5.04–2019]")
             print(f"  {cyan(bold('[2]'))} Сквозной алфавитный порядок (А–Я, затем A–Z)")
             print(f"  {cyan(bold('[3]'))} В порядке добавления / упоминания в тексте")
-            s_choice = input("Ваш выбор [1, 2, 3, по умолчанию 1]: ").strip()
-            sort_map = {'1': 'sto', '2': 'alpha', '3': 'as_is', '': 'sto'}
+            print(f"  {cyan(bold('[4]'))} По году издания (хронологический порядок)")
+            s_choice = input("Ваш выбор [1, 2, 3, 4, по умолчанию 1]: ").strip()
+            sort_map = {'1': 'sto', '2': 'alpha', '3': 'as_is', '4': 'chrono', '': 'sto'}
             mode = sort_map.get(s_choice, 'sto')
 
             out_docx = input("Путь к файлу DOCX [по умолчанию 'список_литературы.docx']: ").strip().strip('"').strip("'") or "список_литературы.docx"

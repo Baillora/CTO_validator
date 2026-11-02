@@ -135,7 +135,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/test_compliance.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
+          python -m unittest tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Компиляция sto.exe через PyInstaller
@@ -187,7 +187,7 @@ jobs:
         shell: pwsh
         run: |
           $zipName = "sto-v$($env:RELEASE_VERSION)-windows-x64.zip"
-          Compress-Archive -Path "dist\sto.exe", "README.md", "install_cli.bat", "scripts" -DestinationPath $zipName -Force
+          Compress-Archive -Path "dist\sto.exe", "README.md", "bib_input.json.example", "project_info.json.example", "docs", "install_cli.bat", "scripts" -DestinationPath $zipName -Force
           Write-Host "Создан портативный архив: $zipName"
 
       - name: Публикация GitHub Release

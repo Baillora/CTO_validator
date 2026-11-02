@@ -118,8 +118,9 @@ def get_or_create_style(doc: Document, style_name: str, style_type=WD_STYLE_TYPE
     # 1. Поиск по прямому имени или алиасам
     for alias in aliases:
         try:
-            return styles[alias]
-        except KeyError:
+            if alias in styles:
+                return styles[alias]
+        except Exception:
             debug_exception()
             pass
 
@@ -2226,7 +2227,9 @@ def process_docx_document(
     replace_title: str = None,
     project_info: dict = None,
     inline_figures: bool = False,
-    project_frame: str = 'standard'
+    project_frame: str = 'standard',
+    project_standard: str = 'eskd',
+    bib_reorder: str = None
 ) -> object:
     """
     Основная точка входа: выполняет валидацию ДО мутаций и форматирует документ.
@@ -2237,18 +2240,27 @@ def process_docx_document(
     - replace_title: замена титульного листа на эталонный шаблон
     - project_info: реквизиты основных надписей ЕСКД для kp/dp (dict строк)
     - project_frame: standard или uploaded (обезличенный встроенный образец, A4)
+    - project_standard: eskd (формы 1/3) или spds (формы 2/4)
+    - bib_reorder: явная согласованная перестановка источников и текстовых отсылок
     """
     if project_frame not in ('standard', 'uploaded'):
         raise ValueError('project_frame: ожидается standard или uploaded')
+    if project_standard not in ('eskd', 'spds'):
+        raise ValueError('project_standard: ожидается eskd или spds')
+    if project_standard == 'spds' and (work_type not in ('kp', 'dp') or project_frame != 'standard'):
+        raise ValueError('СПДС требует --type kp/dp и встроенную рамку standard')
     if project_frame != 'standard' and work_type not in ('kp', 'dp'):
         raise ValueError('project_frame uploaded применяется только к КП/ДП')
     doc = Document(input_path)
+    from .decorations import decoration_nodes
+    decorations_before = sum(1 for _ in decoration_nodes(doc))
     debug(f'Обработка DOCX: {input_path} -> {output_path}; тип={work_type}, Word COM={update_word}')
 
     # Классификатор разворачивает автонумерацию; проверяем отдельную копию,
     # чтобы отчет отражал оригинал до замены титула, стилей, полей и таблиц.
     original = copy.deepcopy(doc)
     report = validate_document(original, analyze_document_zones(original, work_type=work_type), work_type=work_type)
+    report.project_standard = project_standard
     original_scopes = dict(zip(original._element.iter(qn('w:p')), doc._element.iter(qn('w:p'))))
     original_scopes.update(zip((s._sectPr for s in original.sections), (s._sectPr for s in doc.sections)))
     report._proposals = [(rule, original_scopes.get(scope, scope), msg) for rule, scope, msg in report._proposals]
@@ -2293,6 +2305,10 @@ def process_docx_document(
 
     # 4. Анализ структуры и зон документа
     classified_items = analyze_document_zones(doc, work_type=work_type)
+    if bib_reorder:
+        from .bib_reorder import reorder_bibliography
+        if reorder_bibliography(doc, classified_items, bib_reorder, report):
+            classified_items = analyze_document_zones(doc, work_type=work_type)
 
     from .reference_lists import normalize_reference_lists
     from .figures import normalize_floating_figures
@@ -2300,7 +2316,7 @@ def process_docx_document(
     normalize_floating_figures(classified_items, inline_figures, report)
     project_first = None
     if work_type in PROJECT_TYPES:
-        project_first = apply_project_layout(doc, classified_items, project_info, frame=project_frame)
+        project_first = apply_project_layout(doc, classified_items, project_info, frame=project_frame, standard=project_standard)
 
     # Исходное состояние уже проверено до любых преобразований.
 
@@ -2322,6 +2338,10 @@ def process_docx_document(
             apply_latin_italics(p, units_upright=kind != ParagraphType.CODE_BLOCK)
 
     # 8. Нормализация списков (короткое тире –) и сносок (10 pt) по п. 7.4.12, 7.8.3 СТО
+    from .decorations import clear_decorations
+    cleared = clear_decorations(doc)
+    if cleared or decorations_before:
+        report.add_auto_fixed(f'Нормализованы фон, маркер, цвет и посторонние эффекты оформления; исходных элементов: {decorations_before}, дополнительно очищено: {cleared}. Допустимые полужирный и курсив сохранены')
     normalize_numbering_bullet_markers(doc)
     for warning in format_footnotes_xml(doc):
         report.add_warning(warning)
@@ -2330,10 +2350,13 @@ def process_docx_document(
         project_first.paragraph_format.page_break_before = False
         if project_frame == 'uploaded':
             report.add_warning('КП/ДП: использован обезличенный пользовательский образец рамки; проверьте первый и последующие листы в Word перед печатью')
-        missing = [key for key in INFO_FIELDS if not (project_info or {}).get(key)]
+        missing = [key for key in INFO_FIELDS[:6] if not (project_info or {}).get(key)]
+        if project_standard == 'spds' and not (project_info or {}).get('stage'):
+            missing.append('stage')
         if missing:
-            report.add_warning('Основная надпись ЕСКД: заполните реквизиты через --project-info: ' + ', '.join(missing))
-        report.add_warning('КП/ДП: созданы формы 1/3 ЕСКД. Проверьте подписи, реквизиты и итоговую верстку в Word. В первой секции текста зарезервировано нижнее поле 60 мм под форму 1; на последующих страницах этой секции остается дополнительное свободное место.')
+            report.add_warning('Основная надпись: заполните реквизиты через --project-info: ' + ', '.join(missing))
+        forms = '2/4 СПДС' if project_standard == 'spds' else '1/3 ЕСКД'
+        report.add_warning(f'КП/ДП: созданы формы {forms}. Проверьте подписи, реквизиты и итоговую верстку в Word. Первый лист резервирует 60 мм, последующие листы после отделения первой секции — 35 мм.')
 
     for warning in dict.fromkeys(getattr(doc.part, '_text_change_warnings', [])):
         report.add_warning(warning)
@@ -2377,6 +2400,9 @@ def process_docx_document(
     report.warnings = list(dict.fromkeys(checked.warnings + runtime_warnings))
     report.errors = checked.errors
     report.stats.update(collect_output_stats(result))
+    report.checks.update({rule: check for rule, check in checked.checks.items() if rule != 'Фактическая вёрстка Word'})
+    if (cleared or decorations_before) and checked.checks['Оформление выделений']['status'] == 'checked':
+        report.set_check('Оформление выделений', 'fixed', f'Исходных элементов: {decorations_before}, дополнительно очищено: {cleared}; допустимые полужирный и курсив сохранены.')
     if not updated:
         report.add_warning('Не проверено без Microsoft Word: фактическое число строк около заголовков, страницы ссылок и объектов, объём разделов в страницах')
     return report

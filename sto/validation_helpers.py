@@ -28,13 +28,15 @@ def read_visible_text(owner):
     return visit(owner._element)
 
 
-def reference_paragraphs(doc, items, include_appendix=True):
+def reference_paragraphs(doc, items, include_appendix=True, include_captions=False):
     """Основной текст и ячейки, включая вложенные таблицы, но не оглавление."""
     metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
     zone = 'TITLE_ASSIGNMENT'
     allowed = {'BODY', 'APPENDIX'} if include_appendix else {'BODY'}
     excluded = {'TABLE_CAPTION', 'FIGURE_CAPTION', 'DRAWING_WITH_CAPTION',
                 'FORMULA', 'CODE_BLOCK', 'APPENDIX_HEADING', 'STRUCTURAL_HEADING'}
+    if include_captions:
+        excluded -= {'TABLE_CAPTION', 'FIGURE_CAPTION', 'DRAWING_WITH_CAPTION'}
     for block in doc._body._element:
         if block in metadata:
             zone, kind = metadata[block]
@@ -45,6 +47,22 @@ def reference_paragraphs(doc, items, include_appendix=True):
                 if any(a.tag in {qn('w:del'), qn('w:moveFrom')} for a in node.iterancestors()):
                     continue
                 yield Paragraph(node, doc._body)
+
+
+def citation_paragraphs(doc, items):
+    """Источники могут цитироваться в подписях и сносках; это не ссылки на сам рисунок."""
+    from docx.oxml import parse_xml
+    yield from reference_paragraphs(doc, items, include_captions=True)
+    for part in doc.part.package.parts:
+        if str(part.partname) not in ('/word/footnotes.xml', '/word/endnotes.xml'):
+            continue
+        root = getattr(part, 'element', None)
+        if root is None:
+            root = getattr(part, '_element', None)
+        if root is None:
+            root = parse_xml(part.blob)
+        for node in root.iter(qn('w:p')):
+            yield Paragraph(node, doc._body)
 
 
 def normalize_title(text):

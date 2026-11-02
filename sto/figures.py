@@ -12,6 +12,14 @@ def _automatic_inline_picture(anchor):
         anchor.find(qn('wp:wrapNone')) is not None and anchor.get('behindDoc', '0') == '0')
 
 
+def _single_picture(anchor):
+    if sum(1 for _ in anchor.iter(qn('pic:pic'))) != 1:
+        return False
+    graphic = anchor.find(qn('a:graphic'))
+    data = graphic.find(qn('a:graphicData')) if graphic is not None else None
+    return data is not None and data.get('uri') == 'http://schemas.openxmlformats.org/drawingml/2006/picture'
+
+
 def separate_picture_from_text(doc, items, enabled, report):
     """Выносит простое изображение из абзаца текста, сохраняя текст и нумерацию."""
     from .captions import figure_caption_text
@@ -22,7 +30,7 @@ def separate_picture_from_text(doc, items, enabled, report):
             continue
         drawings = paragraph._p.xpath('.//w:drawing')
         anchors = paragraph._p.xpath('.//wp:anchor')
-        if len(drawings) != 1 or len(anchors) != 1 or not anchors[0].xpath('.//pic:pic'):
+        if len(drawings) != 1 or len(anchors) != 1 or not _single_picture(anchors[0]):
             continue
         if not enabled and not _automatic_inline_picture(anchors[0]):
             continue
@@ -117,7 +125,7 @@ def normalize_floating_figures(items, enabled, report):
             report.add_warning(f'Абзац {index + 1}: составная композиция/рисунок без отдельной подписи сохранены без преобразования')
             continue
         anchor = anchors[0]
-        if not anchor.xpath('.//pic:pic') or any(anchor.find(qn(name)) is None for name in ('wp:extent', 'wp:docPr', 'a:graphic')):
+        if not _single_picture(anchor) or any(anchor.find(qn(name)) is None for name in ('wp:extent', 'wp:docPr', 'a:graphic')):
             report.add_warning(f'Абзац {index + 1}: схема или неподдерживаемая разметка anchor сохранена')
             continue
         inline = OxmlElement('wp:inline')

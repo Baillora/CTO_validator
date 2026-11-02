@@ -654,11 +654,12 @@ def test_fresh_5_bugs_and_part2_improvements():
     p_img = doc_img.add_paragraph()
     extent_xml = parse_xml(
         r'<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
-        r'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        r'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        r'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
         r'  <wp:extent cx="7200000" cy="3600000"/>'
         r'  <a:graphic>'
         r'    <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
-        r'      <a:xfrm><a:ext cx="7200000" cy="3600000"/></a:xfrm>'
+        r'      <pic:pic><pic:spPr><a:xfrm><a:ext cx="7200000" cy="3600000"/></a:xfrm></pic:spPr></pic:pic>'
         r'    </a:graphicData>'
         r'  </a:graphic>'
         r'</wp:inline>'
@@ -675,11 +676,12 @@ def test_fresh_5_bugs_and_part2_improvements():
     p_img2 = doc_img.add_paragraph()
     extent_xml2 = parse_xml(
         r'<custom_wp:anchor xmlns:custom_wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
-        r'xmlns:custom_a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        r'xmlns:custom_a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        r'xmlns:custom_pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
         r'  <custom_wp:extent cx="8000000" cy="4000000"/>'
         r'  <custom_a:graphic>'
         r'    <custom_a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
-        r'      <custom_a:xfrm><custom_a:ext cx="8000000" cy="4000000"/></custom_a:xfrm>'
+        r'      <custom_pic:pic><custom_pic:spPr><custom_a:xfrm><custom_a:ext cx="8000000" cy="4000000"/></custom_a:xfrm></custom_pic:spPr></custom_pic:pic>'
         r'    </custom_a:graphicData>'
         r'  </custom_a:graphic>'
         r'</custom_wp:anchor>'

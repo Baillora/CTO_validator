@@ -1,0 +1,79 @@
+"""Консервативная сверка символов и пояснений (СТО 7.5.5–7.5.7)."""
+import re
+from docx.oxml.ns import qn
+
+SYMBOL = r'[A-Za-zΑ-Ωα-ω](?:_[A-Za-z0-9]+|[₀-₉]+)?'
+KNOWN = {'sin', 'cos', 'tan', 'tg', 'ctg', 'ln', 'log', 'exp', 'lim', 'max', 'min', 'sqrt', 'pi'}
+SUB = str.maketrans('₀₁₂₃₄₅₆₇₈₉', '0123456789')
+
+
+def normalize_symbol(value):
+    value = value.replace(' ', '').strip()
+    if any(c in '₀₁₂₃₄₅₆₇₈₉' for c in value):
+        value = re.sub(r'([₀-₉]+)', lambda m: '_' + m.group().translate(SUB), value)
+    return value
+
+
+def symbol_text(paragraph):
+    def read(node):
+        if node is None:
+            return ''
+        if node.tag in (qn('m:sSub'), qn('m:sSubSup')):
+            base, sub = node.find(qn('m:e')), node.find(qn('m:sub'))
+            result = read(base) + '_' + read(sub)
+            if node.tag == qn('m:sSubSup'):
+                result += '^(' + read(node.find(qn('m:sup'))) + ')'
+            return result
+        if node.tag == qn('m:sSup'):
+            return read(node.find(qn('m:e'))) + '^(' + read(node.find(qn('m:sup'))) + ')'
+        if node.tag in (qn('w:t'), qn('m:t')):
+            return node.text or ''
+        if node.tag in (qn('w:br'), qn('w:cr')):
+            return '\n'
+        if node.tag == qn('w:tab'):
+            return '\t'
+        return ''.join(read(child) for child in node)
+    return read(paragraph._p)
+
+
+def check_formula_definitions(items, report):
+    defined, reviewed, skipped = set(), 0, 0
+    items = list(items)
+    for index, (paragraph, zone, kind, meta) in enumerate(items):
+        if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX'):
+            continue
+        text = symbol_text(paragraph)
+        number = re.search(r'\(([^)]+)\)\s*$', text)
+        label = number.group(1) if number else str(index + 1)
+        text = re.sub(r'\([А-ЯA-Z]?\.?\d+(?:\.\d+)*\)\s*$', '', text)
+        # Многобуквенные идентификаторы неоднозначны: en может быть e*n или именем.
+        words = re.findall(r'[A-Za-zΑ-Ωα-ω]{2,}', re.sub(r'_[A-Za-z0-9]+', '', text))
+        ambiguous = any(word.casefold() not in KNOWN for word in words) or bool(re.search(r'[А-Яа-яЁё]', text))
+        simple = re.sub(r'\b(?:' + '|'.join(KNOWN) + r')\b', '', text, flags=re.I)
+        symbols = {normalize_symbol(s) for s in re.findall(SYMBOL, simple)}
+        current = set()
+        for next_p, next_zone, next_kind, _ in items[index + 1:]:
+            if next_kind.value == 'EMPTY':
+                continue
+            if next_kind.value != 'FORMULA_EXPLANATION':
+                break
+            for line in re.split(r'[;\n\r]', symbol_text(next_p)):
+                match = re.match(r'^\s*(?:где\s*:?[ \t]*)?(' + SYMBOL + r')\s*[-–—]', line, re.I)
+                if match:
+                    symbol = normalize_symbol(match.group(1))
+                    if symbol in current:
+                        report.add_warning(f'Формула ({label}): повторное пояснение символа {symbol} (СТО п. 7.5.5)')
+                    current.add(symbol)
+                    if symbol in defined and not re.search(r'то же|формул[а-я]*\s*\(', line, re.I):
+                        report.add_warning(f'Формула ({label}): символ {symbol} уже пояснялся; проверьте повторное определение (СТО п. 7.5.7)')
+        if ambiguous or not symbols:
+            skipped += 1
+            report.add_warning(f'Формула ({label}): состав символов неоднозначен; полнота пояснений требует ручной проверки (СТО п. 7.5.5)')
+        else:
+            reviewed += 1
+            missing = symbols - defined - current
+            if missing:
+                report.add_warning(f'Формула ({label}): не найдены пояснения символов {", ".join(sorted(missing))} (СТО п. 7.5.5); проверьте также определения в предшествующем тексте')
+        defined.update(current)
+    report.set_check('7.5.5–7.5.7', 'needs_review' if skipped else 'checked',
+                     f'Сверены пояснения {reviewed} формул; неоднозначных формул: {skipped}. Определения в произвольном тексте требуют проверки автора.')
