@@ -277,9 +277,12 @@ def update_word_fields(document):
                     header.Range.Fields.Update()
                     for shape in header.Shapes:
                         update_shape(shape)
+    for shape in getattr(document, 'Shapes', ()):
+        update_shape(shape)
 
 
 def update_page_statistics(document, report):
+    from .annotations import is_summary, replace_summary_counts
     document.Repaginate()
     pages = int(document.ComputeStatistics(2))
     if getattr(report, '_unresolved_reference_numbers', False):
@@ -295,17 +298,20 @@ def update_page_statistics(document, report):
         if in_annotation and (cfg.RE_STANDARD_STRUCTURAL_HEADINGS.match(text)
                               or re.match(r'^\d+\s+[А-ЯA-Z]', text)):
             in_annotation = False
-        if in_annotation and re.match(r'^Работа (?:включает|содержит)\b', text, re.IGNORECASE) and re.search(r'_{2,}', text):
+        template = bool(re.match(r'^Работа (?:включает|содержит)\b', text, re.IGNORECASE) and re.search(r'_{2,}', text))
+        if in_annotation and (template or is_summary(text)):
             xml = parse_xml(paragraph.Range.WordOpenXML.encode('utf-8'))
             body = next(xml.iter(qn('w:body')), xml)
             if any(n.tag in {qn('w:' + name) for name in ('fldSimple', 'fldChar', 'ins', 'del', 'bookmarkStart',
                                                           'footnoteReference', 'endnoteReference', 'hyperlink', 'sdt')} for n in body.iter()):
-                report.add_warning('Статистика аннотации содержит поля/правки/сноски и сохранена без замены')
+                if replace_summary_counts(text, report.stats, pages) != text or template:
+                    report.add_warning('Статистика аннотации содержит поля/правки/сноски и сохранена без замены')
             else:
-                candidates.append((paragraph, paragraph.Range.Text))
+                candidates.append((paragraph, paragraph.Range.Text, template))
     for _ in range(3):
-        for paragraph, _original in candidates:
-            paragraph.Range.Text = report.annotation_summary(pages) + '\r'
+        for paragraph, original, template in candidates:
+            paragraph.Range.Text = (report.annotation_summary(pages) if template else
+                                    replace_summary_counts(original.rstrip('\r'), report.stats, pages)) + '\r'
         update_word_fields(document)
         for toc in document.TablesOfContents:
             toc.Update()
@@ -315,7 +321,7 @@ def update_page_statistics(document, report):
             report.stats['pages_count'] = current
             return
         pages = current
-    for paragraph, original in candidates:
+    for paragraph, original, _ in candidates:
         paragraph.Range.Text = original
     report.stats['pages_count'] = None
     report.add_warning('Число страниц после обновления полей не стабилизировалось; шаблон статистики восстановлен')

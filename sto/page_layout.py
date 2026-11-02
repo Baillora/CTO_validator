@@ -31,3 +31,38 @@ def content_width_mm(doc, block=None):
     if width <= 0:
         raise ValueError('Поля секции не оставляют места для текста')
     return width
+
+
+def section_zones(doc, items):
+    """Зоны значимого содержимого секции, а не только её последнего абзаца."""
+    metadata = {p._p: zone.value for p, zone, _, _ in items}
+    scopes, current = {}, None
+    for block in reversed(list(doc._body._element)):
+        if block.tag == qn('w:sectPr'):
+            current = block
+        else:
+            own = block.find('./' + qn('w:pPr') + '/' + qn('w:sectPr'))
+            if own is not None:
+                current = own
+        scopes[block] = current
+    result = {section._sectPr: set() for section in doc.sections}
+    zone = 'TITLE_ASSIGNMENT'
+    for block in doc._body._element:
+        zone = metadata.get(block, zone)
+        if block.tag == qn('w:sectPr'):
+            continue
+        significant = bool(''.join(block.itertext()).strip()) or bool(block.xpath('.//w:drawing | .//w:pict | .//m:oMath'))
+        if significant and scopes.get(block) in result:
+            result[scopes[block]].add(zone)
+    return result
+
+
+def large_page_status(section, contexts):
+    dims = sorted((section.page_width.mm, section.page_height.mm))
+    large = any(all(abs(v - e) < 2 for v, e in zip(dims, size)) for size in ((420, 594), (594, 841)))
+    if not large:
+        return 'ordinary'
+    zones = contexts.get(section._sectPr, set())
+    if zones == {'APPENDIX'}:
+        return 'appendix'
+    return 'mixed' if 'APPENDIX' in zones else 'body'

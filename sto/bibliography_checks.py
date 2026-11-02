@@ -1,0 +1,56 @@
+"""Формальная полнота библиографии без поиска и выдумывания выходных данных."""
+import re
+
+
+def structured_issues(source):
+    kind = source.get('type')
+    required = {
+        'book': ('city', 'publisher', 'year', 'pages'),
+        'standard': ('city', 'publisher', 'year'),
+        'journal_article': ('journal', 'year', 'number', 'pages'),
+        'collection_article': ('collection', 'city', 'publisher', 'year', 'pages'),
+        'dissertation': ('city', 'year', 'pages', 'institution'),
+        'patent': ('publ_date',),
+        'web': ('url', 'access_date'),
+    }.get(kind, ())
+    if kind == 'foreign':
+        required = ('journal', 'year', 'pages') if source.get('source_type') == 'article' else ('city', 'publisher', 'year', 'pages')
+    if source.get('is_electronic') or source.get('url'):
+        required = tuple(dict.fromkeys((*required, 'url', 'access_date')))
+    missing = [name for name in required if not str(source.get(name, '')).strip()]
+    return ['не указаны выходные данные ' + ', '.join(missing) + '; заполните известные сведения и сверьте описание с приложением Т СТО'] if missing else []
+
+
+def description_issues(text):
+    plain = re.sub(r'(?:https?://|www\.)\S+', '', text)
+    issues = []
+    if re.search(r'https?://|www\.', text, re.I):
+        if not re.search(r'дата\s+обращения\s*:\s*\d{2}\.\d{2}\.\d{4}', plain, re.I):
+            issues.append('не найдена дата обращения к электронному ресурсу')
+        return issues
+    if not re.search(r'\b(?:1[5-9]\d{2}|20\d{2}|21\d{2})\b|б\.\s*г\.|без\s+года', plain, re.I):
+        issues.append('не найден год издания')
+    if '//' in plain:
+        if not re.search(r'\b[СсCcPp]\.\s*\d', plain):
+            issues.append('не найден диапазон страниц статьи')
+    else:
+        standard = bool(re.search(r'\b(?:ГОСТ|СТО|СНиП|СанПиН|ISO|IEC|СП)\b', plain, re.I))
+        legal = bool(re.search(r'\b(?:закон|указ|постановление|кодекс|приказ)\b', plain, re.I))
+        publication = re.search(r'(?:[–—]\s*|\.\s+)[А-ЯЁA-Za-z][\w.\-]*(?:\s+[\w.\-]+){0,3}\s*:\s*[^–—\n]+,\s*(?:1[5-9]\d{2}|20\d{2}|21\d{2})', plain)
+        if not legal and not publication:
+            issues.append('не распознан блок места издания и издательства')
+        if not standard and not legal and not re.search(r'\b\d+\s*(?:с\.|p\.|pages?)', plain, re.I):
+            issues.append('не найден объём издания')
+    return issues
+
+
+def check_bibliography_completeness(doc, items, report):
+    from .reference_lists import resolve_reference_labels
+    references = list(resolve_reference_labels(doc, items))
+    issues = 0
+    for index, (_, _, number, text, _) in enumerate(references, 1):
+        for issue in description_issues(text):
+            issues += 1
+            report.add_warning(f'Источник {number or index}: {issue} (СТО п. 7.9.2); сверьте сведения с оригиналом')
+    report.set_check('Библиография: полнота', 'needs_review' if issues else 'checked' if references else 'not_checked',
+                     f'Проверено записей: {len(references)}; замечаний: {issues}. Проверяется формальное наличие реквизитов, достоверность сверяет автор.')

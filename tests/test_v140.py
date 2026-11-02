@@ -339,12 +339,12 @@ class V140Tests(unittest.TestCase):
         self.assertIn('10 с.', template.Range.Text)
         self.assertNotIn('__', report.annotation_summary())
 
-    def test_completed_annotation_is_not_overwritten(self):
+    def test_completed_annotation_updates_page_count_without_replacing_other_text(self):
         word, template = self.fake_word([12, 12], completed=True)
         report = NormocontrolReport()
         original = template.Range.Text
         update_page_statistics(word, report)
-        self.assertEqual(template.Range.Text, original)
+        self.assertEqual(template.Range.Text, original.replace('10 с.', '12 с.'))
         self.assertEqual(report.stats['pages_count'], 12)
 
     def test_unstable_pagination_restores_template_and_keeps_unknown_count(self):

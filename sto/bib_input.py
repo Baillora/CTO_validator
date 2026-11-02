@@ -16,10 +16,13 @@ FORMATTERS = {
 }
 
 
-def format_source(source):
+def format_source(source, warnings=None):
     if isinstance(source, str):
         if not source.strip():
             raise ValueError('пустое описание источника')
+        if warnings is not None:
+            from .bibliography_checks import description_issues
+            warnings.extend(description_issues(source))
         return bib.clean_spaces(source)
     if not isinstance(source, dict):
         raise ValueError('источник должен быть строкой или объектом с полем type')
@@ -67,27 +70,33 @@ def format_source(source):
     for key in ('city', 'publisher', 'country'):
         if key in params:
             values.setdefault(key, '')  # Не подставляем издательство и город из значений мастера.
+    if warnings is not None:
+        from .bibliography_checks import structured_issues
+        warnings.extend(structured_issues(source))
     return formatter(**values)
 
 
-def sources_from_json(data):
+def sources_from_json(data, warnings=None):
     if not isinstance(data, list) or not data:
         raise ValueError('нужен непустой массив источников [...]')
     result = []
     for index, source in enumerate(data, 1):
         try:
-            result.append(format_source(source))
+            source_warnings = []
+            result.append(format_source(source, source_warnings))
+            if warnings is not None:
+                warnings.extend(f'Источник {index}: {message} (СТО п. 7.9.2)' for message in source_warnings)
         except ValueError as error:
             debug_exception()
             raise ValueError(f'Источник {index}: {error}') from error
     return result
 
 
-def load_sources(path):
+def load_sources(path, warnings=None):
     path = Path(path)
     text = path.read_text(encoding='utf-8-sig')
     if path.suffix.lower() == '.json' or path.name.lower().endswith('.json.example'):
-        return sources_from_json(json.loads(text))
+        return sources_from_json(json.loads(text), warnings)
     result = []
     for line in text.splitlines():
         line = re.sub(r'^\s*\d+[.)\s]+', '', line).strip()
@@ -95,4 +104,8 @@ def load_sources(path):
             result.append(bib.clean_spaces(line if line.endswith('.') else line + '.'))
     if not result:
         raise ValueError('файл не содержит источников')
+    if warnings is not None:
+        from .bibliography_checks import description_issues
+        for index, source in enumerate(result, 1):
+            warnings.extend(f'Источник {index}: {message} (СТО п. 7.9.2)' for message in description_issues(source))
     return result

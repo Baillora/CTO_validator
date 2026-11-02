@@ -11,13 +11,12 @@ def collect_output_stats(doc):
     first = next((body.index(p._p) for p, z, _, _ in items if z.value != 'TITLE_ASSIGNMENT'), 0)
     tables_count = 0
     figures_count, sheet_numbers = 0, set()
-    for _, zone, kind, meta in items:
-        if kind.value not in ('FIGURE_CAPTION', 'DRAWING_WITH_CAPTION') or zone.value == 'TITLE_ASSIGNMENT':
-            continue
-        if meta.get('sheet') is None or meta.get('number') not in sheet_numbers:
+    from .embedded_captions import figure_records
+    for number, sheet in figure_records(doc, items):
+        if sheet is None or number not in sheet_numbers:
             figures_count += 1
-        if meta.get('sheet') is not None:
-            sheet_numbers.add(meta.get('number'))
+        if sheet is not None:
+            sheet_numbers.add(number)
     for table in doc.tables:
         if body.index(table._tbl) < first:
             continue

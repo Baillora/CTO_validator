@@ -1271,6 +1271,10 @@ def interactive_bibliography_cli():
             if not sources:
                 print(f"\n{red('[!]')} Список пуст. Добавьте источники перед экспортом.")
                 continue
+            from .bibliography_checks import description_issues
+            for index, source in enumerate(sources, 1):
+                for issue in description_issues(source):
+                    print(yellow(f'[!] Источник {index}: {issue}; сверьте описание с приложением Т СТО'))
 
             print("\nВыберите способ сортировки:")
             print(f"  {cyan(bold('[1]'))} По академическим группам СТО (Законы -> Стандарты -> Литература -> Сайты -> Иностранные) [СТО 7.5.04–2019]")

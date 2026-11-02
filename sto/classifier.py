@@ -278,6 +278,10 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     from .formulas import formula_text, DEFINITION
     if re.match(r'^где\b', text, re.IGNORECASE):
         return ParagraphType.FORMULA_EXPLANATION, meta
+    # «a-b» внутри OMML — выражение, а не строка «a — описание».
+    # В математическом пояснении знак тире и расшифровка находятся снаружи OMML.
+    if has_omath(p) and not re.match(r'^\s*[-–—]\s*\S', text):
+        return ParagraphType.FORMULA, meta
     if prev_type in (ParagraphType.FORMULA, ParagraphType.FORMULA_EXPLANATION) and DEFINITION.match(formula_text(p)):
         if prev_type == ParagraphType.FORMULA:
             meta['missing_where'] = True

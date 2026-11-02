@@ -76,7 +76,8 @@ def normalize_text_overrides(doc, items, shrink_tables=False, keep_table_header_
     metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
     zone = 'TITLE_ASSIGNMENT'
     header_cells = set()
-    for table in doc.tables:
+    from .tables import document_tables
+    for table in document_tables(doc):
         for row in table.rows[:detect_header_row_count(table)]:
             header_cells.update(cell._tc for cell in row.cells)
     for block in doc._body._element:

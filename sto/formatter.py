@@ -294,6 +294,8 @@ def setup_page_geometry_and_footers(doc: Document):
     и нижний колонтитул со сквозным номером страницы 12 pt (скрыт на 1-й странице).
     Бережно сохраняет альбомную ориентацию и листы формата А3 (п. 7.1.1 СТО).
     """
+    from .page_layout import section_zones, large_page_status
+    contexts = section_zones(doc, analyze_document_zones(doc))
     for s_idx, section in enumerate(doc.sections):
         is_landscape = (section.orientation == WD_ORIENT.LANDSCAPE) or (section.page_width > section.page_height)
         dims = sorted((section.page_width.mm, section.page_height.mm))
@@ -301,7 +303,15 @@ def setup_page_geometry_and_footers(doc: Document):
                                 for size in ((297, 420), (420, 594), (594, 841)))
         is_a3 = (section.page_width.mm > 350.0 or section.page_height.mm > 350.0)
 
-        if is_large_standard:
+        large_status = large_page_status(section, contexts)
+        if large_status == 'body':
+            section.orientation = WD_ORIENT.LANDSCAPE if is_landscape else WD_ORIENT.PORTRAIT
+            section.page_width = Mm(297 if is_landscape else 210)
+            section.page_height = Mm(210 if is_landscape else 297)
+        elif large_status == 'mixed':
+            doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
+                f'Секция {s_idx + 1}: A2/A1 содержит основной текст и приложение; отделите приложение отдельной секцией (СТО п. 7.1.1, 7.10.4). Формат сохранён, чтобы не обрезать приложение']
+        elif is_large_standard:
             pass  # А3 (п. 7.1.1), А2/А1 для приложений (п. 7.10.4).
         elif is_a3:
             if is_landscape:
@@ -605,6 +615,9 @@ def split_paragraphs_on_code_soft_breaks(doc: Document, work_type: str = None):
                 continue
         if has_drawing(p) or has_omath(p) or safe_xpath(p_elm, './/w:sectPr'):
             continue
+        from .classifier import classify_paragraph
+        if classify_paragraph(p, DocumentZone.BODY)[0] == ParagraphType.FORMULA:
+            continue
         brs = p_elm.xpath('.//w:br[not(@w:type) or @w:type="textWrapping"]')
         if not brs:
             continue
@@ -686,55 +699,20 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                 doc.part._caption_recoveries = getattr(doc.part, '_caption_recoveries', []) + [
                     f'Рисунок {number}: подпись восстановлена из существующего названия «{title}»']
 
-    last_body_table_num = 0
-    appendix_table_counters = {}
+    from .object_numbering import caption_numberings
+    classified = analyze_document_zones(doc, work_type=work_type)
+    table_numbering, figure_numbering = caption_numberings(doc, classified)
+    metadata = {p._p: (kind, meta) for p, _, kind, meta in classified}
+    current_section = None
 
-    last_body_fig_num = 0
-    appendix_fig_counters = {}
-
-    # Первый проход: сбор максимальных существующих номеров
-    for elem in list(body_elm):
-        if elem.tag.endswith('}p'):
-            p_obj = Paragraph(elem, doc)
-            txt = figure_caption_text(p_obj)
-            if not txt and not has_drawing(p_obj):
-                continue
-
-            m_tab = cfg.RE_TABLE_CAPTION.match(txt)
-            if m_tab:
-                num_str = m_tab.group(2)
-                if '.' in num_str:
-                    parts = num_str.split('.')
-                    if parts[0] in cfg.VALID_APPENDIX_LETTERS:
-                        try:
-                            appendix_table_counters[parts[0]] = max(
-                                appendix_table_counters.get(parts[0], 0), int(parts[1])
-                            )
-                        except ValueError:
-                            debug_exception()
-                            pass
-                    elif parts[0].isdigit() and parts[1].isdigit():
-                        last_body_table_num = max(last_body_table_num, int(parts[0]))
-                elif num_str.isdigit():
-                    last_body_table_num = max(last_body_table_num, int(num_str))
-
-            m_fig = cfg.RE_FIGURE_CAPTION.match(txt)
-            if m_fig:
-                num_str = m_fig.group(2)
-                if '.' in num_str:
-                    parts = num_str.split('.')
-                    if parts[0] in cfg.VALID_APPENDIX_LETTERS:
-                        try:
-                            appendix_fig_counters[parts[0]] = max(
-                                appendix_fig_counters.get(parts[0], 0), int(parts[1])
-                            )
-                        except ValueError:
-                            debug_exception()
-                            pass
-                    elif parts[0].isdigit() and parts[1].isdigit():
-                        last_body_fig_num = max(last_body_fig_num, int(parts[0]))
-                elif num_str.isdigit():
-                    last_body_fig_num = max(last_body_fig_num, int(num_str))
+    def next_number(numbering, kind):
+        try:
+            return numbering.next(current_section, current_appendix_letter if current_zone_is_appendix else None)
+        except ValueError as error:
+            debug_exception()
+            doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
+                f'{kind}: автоподпись пропущена — {error}; согласуйте нумерацию вручную']
+            return None
 
     # Второй проход: обнаружение неподписанных и вставка
     current_zone_is_appendix = False
@@ -744,6 +722,9 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
         if elem.tag.endswith('}p'):
             p_obj = Paragraph(elem, doc)
             txt = figure_caption_text(p_obj)
+            p_kind, p_meta = metadata.get(elem, (None, {}))
+            if p_kind == ParagraphType.HEADING_1:
+                current_section = p_meta.get('number')
 
             m_app = RE_APPENDIX.match(txt)
             if m_app:
@@ -754,7 +735,8 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
             # Проверяем рисунки вне титула
             if body_elm.index(elem) >= first_body_idx:
                 if has_drawing(p_obj):
-                    has_caption = bool(cfg.RE_FIGURE_CAPTION.search(txt))
+                    from .embedded_captions import embedded_captions
+                    has_caption = bool(cfg.RE_FIGURE_CAPTION.search(txt)) or any(embedded_captions(p_obj))
                     if not has_caption:
                         next_sib = elem.getnext()
                         while next_sib is not None:
@@ -767,13 +749,9 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                             next_sib = next_sib.getnext()
 
                     if not has_caption:
-                        if current_zone_is_appendix and current_appendix_letter:
-                            cur_c = appendix_fig_counters.get(current_appendix_letter, 0) + 1
-                            appendix_fig_counters[current_appendix_letter] = cur_c
-                            fig_num_str = f"{current_appendix_letter}.{cur_c}"
-                        else:
-                            last_body_fig_num += 1
-                            fig_num_str = str(last_body_fig_num)
+                        fig_num_str = next_number(figure_numbering, 'Рисунок')
+                        if fig_num_str is None:
+                            continue
 
                         if elem in pending_titles:
                             target, title = pending_titles[elem]
@@ -821,13 +799,9 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                         has_tbl_caption = True
 
                 if not has_tbl_caption:
-                    if current_zone_is_appendix and current_appendix_letter:
-                        cur_c = appendix_table_counters.get(current_appendix_letter, 0) + 1
-                        appendix_table_counters[current_appendix_letter] = cur_c
-                        tbl_num_str = f"{current_appendix_letter}.{cur_c}"
-                    else:
-                        last_body_table_num += 1
-                        tbl_num_str = str(last_body_table_num)
+                    tbl_num_str = next_number(table_numbering, 'Таблица')
+                    if tbl_num_str is None:
+                        continue
 
                     new_tbl_p = doc.add_paragraph(f"Таблица {tbl_num_str} – ")
                     new_tbl_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -854,8 +828,8 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
     - Удаляет пустые разделительные таблицы
     - Замкнутая контурная рамка + внутренняя сетка + двойная линия под шапкой (п. 7.6.6)
     - Заголовки граф без точек на конце и с прописной буквы (п. 7.6.8)
-    - Ширина 170 мм
-    - Кегль: 12 пт (по умолчанию) или 10 пт при shrink_tables / количестве столбцов >= 6
+    - Ширина рабочей области секции; вложенные таблицы — в пределах ячейки
+    - Кегль: 12 пт по умолчанию или 10 пт при shrink_tables
     - Строгий контроль жирного начертания (по умолчанию без bold)
     - w:cantSplit и w:tblHeader
     """
@@ -882,11 +856,12 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
         first_body_idx = body_elm.index(first_body_elm)
 
     tables_to_remove = []
-    for table in doc.tables:
+    from .tables import document_tables, body_block, available_table_width
+    for table in list(document_tables(doc)):
         try:
             # Пропускаем таблицы на титульном листе и бланке задания (п. 5.9, 7.1 СТО)
-            if first_body_idx is not None and table._element in body_elm:
-                if body_elm.index(table._element) < first_body_idx:
+            if first_body_idx is not None and body_block(table._element) in body_elm:
+                if body_elm.index(body_block(table._element)) < first_body_idx:
                     for row in table.rows:
                         for cell in row.cells:
                             for p in cell.paragraphs:
@@ -903,7 +878,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                 continue
 
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
-            set_table_width(table, content_width_mm(doc, table))
+            set_table_width(table, available_table_width(doc, table))
             header_rows_count = detect_header_row_count(table)
             set_table_borders_and_styling(table, header_rows_count=header_rows_count)
 
@@ -949,6 +924,9 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                         if not looks_like_code_line(p.text):
                             correct_homoglyphs(p)
                         apply_latin_italics(p)
+                        if is_header:
+                            from .table_text import italicize_parameter_symbol
+                            italicize_parameter_symbol(p)
         except Exception as t_err:
             debug_exception()
             print(f"[!] Предупреждение при форматировании таблицы: {t_err}")
@@ -2276,6 +2254,8 @@ def process_docx_document(
 
     from .figures import separate_picture_from_text
     separate_picture_from_text(doc, analyze_document_zones(doc, work_type=work_type), inline_figures, report)
+    from .embedded_captions import normalize_embedded_captions
+    normalize_embedded_captions(doc, analyze_document_zones(doc, work_type=work_type), report)
 
     # 2e. Автоматическое обнаружение и подписание неподписанных таблиц и рисунков (N + 1)
     uncaptioned_tables, uncaptioned_figures = ensure_captions_for_tables_and_figures(doc, work_type=work_type)
@@ -2317,6 +2297,12 @@ def process_docx_document(
     # 6. Форматирование таблиц (полная сетка + двойная линия под шапкой)
     format_tables(doc, shrink_tables=shrink_tables, keep_table_header_bold=keep_table_header_bold, work_type=work_type)
 
+    from .formula_layout import ensure_formula_numbers, normalize_formula_breaks, normalize_math_separators
+    if ensure_formula_numbers(doc, classified_items, report):
+        classified_items = analyze_document_zones(doc, work_type=work_type)
+    normalize_formula_breaks(classified_items, report)
+    normalize_math_separators(classified_items, report)
+
     # 7. Форматирование абзацев по зонам + удаление паразитных пустых строк
     format_paragraphs(doc, classified_items, work_type=work_type)
     from .formulas import finalize_formula_blocks
@@ -2334,6 +2320,10 @@ def process_docx_document(
     # 8. Нормализация списков (короткое тире –) и сносок (10 pt) по п. 7.4.12, 7.8.3 СТО
     from .abbreviations import normalize_abbreviations
     normalize_abbreviations(doc, classified_items, report)
+    from .annotations import normalize_annotations
+    normalize_annotations(doc, classified_items, report)
+    from .table_checks import normalize_table_footnotes
+    normalize_table_footnotes(doc, classified_items, report)
     from .text_layout import normalize_text_overrides
     normalize_text_overrides(doc, classified_items, shrink_tables, keep_table_header_bold)
     from .decorations import clear_decorations
@@ -2392,7 +2382,8 @@ def process_docx_document(
     result = Document(output_path)
     scope_map = dict(zip(doc._element.iter(qn('w:p')), result._element.iter(qn('w:p'))))
     scope_map.update(zip((s._sectPr for s in doc.sections), (s._sectPr for s in result.sections)))
-    checked = validate_document(result, analyze_document_zones(result, work_type=work_type), work_type=work_type)
+    checked = validate_document(result, analyze_document_zones(result, work_type=work_type), work_type=work_type,
+                                pages_count=report.stats.get('pages_count'))
     report.reconcile_fixes(checked, scope_map, conservative=updated)
     runtime_warnings = report.warnings[initial_warning_count:]
     report.warnings = list(dict.fromkeys(checked.warnings + runtime_warnings))

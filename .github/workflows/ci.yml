@@ -126,3 +126,7 @@ jobs:
       - name: Повторная сверка СТО (заголовки, таблицы, интервалы, аннотация и сокращения)
         shell: pwsh
         run: python -m unittest tests.test_sto_reaudit -v
+
+      - name: Дополнительные правила СТО (схемы номеров, аннотация, вложенные таблицы и поля рисунков)
+        shell: pwsh
+        run: python -m unittest tests.test_remaining_compliance -v

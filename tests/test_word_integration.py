@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Mm
+from docx.shared import Mm, Pt
 
 from sto.formatter import process_docx_document
 
@@ -21,6 +21,64 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_annotation_counts_formula_number_and_nested_fonts_in_word(self):
+        from tests.test_remaining_compliance import equation
+        from sto.annotations import summary_counters
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'compliance.docx', Path(folder) / 'compliance-out.docx'
+            doc = Document()
+            doc.add_paragraph('АННОТАЦИЯ')
+            doc.add_paragraph('Ключевые слова: Система; данные; разработка; метод; анализ.')
+            doc.add_paragraph('Работа содержит 999 страниц, 999 таблиц, 999 рисунков, 999 приложений, 999 источников.')
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            doc.add_paragraph('Данные приведены в таблице 1.')
+            doc.add_paragraph('Таблица 1 – Параметры')
+            table = doc.add_table(rows=2, cols=1)
+            table.cell(0, 0).text = 'Показатель'
+            nested = table.cell(1, 0).add_table(rows=2, cols=1)
+            nested.cell(0, 0).text = 'Свойство'
+            p = nested.cell(1, 0).paragraphs[0]
+            run = p.add_run('Проверяемое значение')
+            run.font.name, run.font.size = 'Arial', Pt(18)
+            equation(doc.add_paragraph())
+            doc.add_paragraph('где a – первая величина; b – вторая величина.')
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kr', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            self.assertIsNotNone(report.stats['pages_count'], report.warnings)
+            result = Document(output)
+            summary = next(p.text for p in result.paragraphs if p.text.startswith('Работа содержит'))
+            numbers = {key: int(value) for key, value, _, _ in summary_counters(summary)}
+            self.assertEqual(numbers['pages_count'], report.stats['pages_count'])
+            self.assertEqual(numbers['tables_count'], 1)
+            self.assertEqual(numbers['figures_count'], 0)
+            self.assertEqual(numbers['sources_count'], 0)
+            formula = next(p for p in result.paragraphs if p._p.xpath('.//m:oMath'))
+            self.assertTrue(formula.text.rstrip().endswith('(1)'))
+            nested = result.tables[0].cell(1, 0).tables[0]
+            run = next(r for r in nested.cell(1, 0).paragraphs[0].runs if r.text.strip())
+            self.assertEqual(run.font.size.pt, 12)
+            self.assertEqual(run.font.name, 'Liberation Serif')
+
+    def test_textbox_caption_and_sequence_field_survive_word(self):
+        from tests.test_remaining_compliance import textbox_caption
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'textbox.docx', Path(folder) / 'textbox-out.docx'
+            doc = Document()
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            doc.add_paragraph('Схема показана на рисунке 1.')
+            textbox_caption(doc, numbered_field=True)
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kr', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            result = Document(output)
+            texts = result._element.xpath('.//w:txbxContent//w:t/text()')
+            self.assertEqual(''.join(texts).replace('\u00a0', ' '), 'Рисунок 1 – Схема')
+            instructions = result._element.xpath('.//w:txbxContent//w:fldSimple/@w:instr | .//w:txbxContent//w:instrText/text()')
+            self.assertTrue(any('SEQ' in instruction for instruction in instructions))
+            self.assertEqual(report.stats['figures_count'], 1)
+            self.assertFalse(any(p.text.startswith('Рисунок') for p in result.paragraphs))
+
     def rich_source(self, folder):
         from docx.enum.section import WD_SECTION_START, WD_ORIENT
         from docx.enum.text import WD_BREAK

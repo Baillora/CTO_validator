@@ -102,7 +102,7 @@ def check_layout_records(records, objects, report, work_type=None):
             if int(match.group(2)) != expected:
                 report.add_warning(f'Содержание: «{match.group(1)}» указывает страницу {match.group(2)}, фактическая — {expected} (СТО п. 6.4.1)')
 
-    for title, max_pages, min_pages in (('АННОТАЦИЯ', 1, 0), ('ВВЕДЕНИЕ', 4, 2), ('ЗАКЛЮЧЕНИЕ', 5 if work_type == 'spo' else None, 0)):
+    for title, max_pages, min_pages in (('АННОТАЦИЯ', 1, 0), ('ABSTRACT', 1, 0), ('ВВЕДЕНИЕ', 4, 2), ('ЗАКЛЮЧЕНИЕ', 5 if work_type == 'spo' else None, 0)):
         start = next((i for i, r in enumerate(body) if r['text'].upper() == title), None)
         if start is None or max_pages is None:
             continue
@@ -110,7 +110,7 @@ def check_layout_records(records, objects, report, work_type=None):
         content = [r for r in body[start:end] if r['text']]
         pages = content[-1]['end_page'] - content[0]['page'] + 1
         if pages > max_pages or (min_pages and pages < min_pages and work_type in (None, 'bachelor', 'master', 'specialist', 'kp', 'dp', 'kr', 'nkr')):
-            report.add_warning(f'Раздел «{title}»: фактический объём {pages} стр.; проверьте {"рекомендуемый " if title == "ВВЕДЕНИЕ" else ""}объём по СТО п. {"6.3.6" if title == "АННОТАЦИЯ" else "6.6" if title == "ВВЕДЕНИЕ" else "6.8"}')
+            report.add_warning(f'Раздел «{title}»: фактический объём {pages} стр.; проверьте {"рекомендуемый " if title == "ВВЕДЕНИЕ" else ""}объём по СТО п. {"6.3.6" if title in ("АННОТАЦИЯ", "ABSTRACT") else "6.6" if title == "ВВЕДЕНИЕ" else "6.8"}')
 
 
 def check_word_layout(document, report, work_type=None):
@@ -132,6 +132,7 @@ def check_word_layout(document, report, work_type=None):
     floating_positions = [int(shape.Anchor.Start) for shape in getattr(document, 'Shapes', ())]
     in_toc = False
     zone = 'TITLE_ASSIGNMENT'
+    multiline_formulas = 0
     for paragraph in document.Paragraphs:
         rng = paragraph.Range
         text = rng.Text.strip('\r\x07\n\f ').strip()
@@ -174,6 +175,12 @@ def check_word_layout(document, report, work_type=None):
             record['first_lines'], record['last_lines'] = lines(start, first_end), lines(last_start, end)
             record['at_top'] = not document.Range(page_start(page), start).Text.strip()
         records.append(record)
+        equation = bool(getattr(getattr(rng, 'OMaths', None), 'Count', 0))
+        if not in_table and zone in ('BODY', 'APPENDIX') and equation:
+            line_count = int(rng.ComputeStatistics(1))
+            if line_count > 1:
+                multiline_formulas += 1
+                report.add_warning(f'Страница {page}: формула занимает {line_count} строк; проверьте разрыв на знаке операции и повтор знака (СТО п. 7.5.1)')
         if fig and not toc:
             _, sheet = split_figure_sheet(fig.group(3) or '')
             if sheet in (None, 1):
@@ -196,6 +203,8 @@ def check_word_layout(document, report, work_type=None):
             objects.append(dict(kind='tab', number=match.group(2), start=start,
                                 page=int(point(start).Information(3)), caption_page=prior['end_page']))
     check_layout_records(records, objects, report, work_type)
+    report.set_check('Формулы: фактические переносы Word', 'needs_review' if multiline_formulas else 'checked',
+                     f'Многострочных математических объектов: {multiline_formulas}; точки автоматического переноса проверяет автор.')
     report.stats['layout_checked'] = True
     report.set_check('Фактическая вёрстка Word', 'checked',
                      'Проверены страницы объектов, отрыв подписей, строки около заголовков и содержание. Сложные композиции проверяются отдельно.')

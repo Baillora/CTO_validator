@@ -706,7 +706,10 @@ def main():
             raw_sources = []
             try:
                 from sto.bib_input import load_sources
-                raw_sources = load_sources(target_file)
+                source_warnings = []
+                raw_sources = load_sources(target_file, warnings=source_warnings)
+                for warning in source_warnings:
+                    print(yellow('[!] ' + warning))
             except Exception as e_read:
                 debug_exception()
                 print(f"Ошибка чтения файла источников: {e_read}")

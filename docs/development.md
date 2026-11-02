@@ -23,7 +23,7 @@ python -m sto.templates_generator
 Основной набор регрессий запускается одной командой:
 
 ```console
-python -m unittest tests.test_sto_reaudit tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
+python -m unittest tests.test_remaining_compliance tests.test_sto_reaudit tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
 ```
 
 Без включённого режима интеграции реальные проверки Word пропускаются.
@@ -68,6 +68,8 @@ python scripts\run_word_tests.py
 DOCX по подпапкам, а также лог `word-test-results\tests-word-debug.log`.
 Проверяются реальная пагинация, многостраничные таблицы с объединённой шапкой,
 рамки ЕСКД/СПДС, поля, рисунки, ссылки, альбомные секции и повторная обработка.
+Отдельные сценарии проверяют статистику аннотации, номера формул, шрифт вложенной
+таблицы, подпись в текстовом поле и сохранность её поля `SEQ` после обработки Word.
 
 Отдельный сценарий:
 

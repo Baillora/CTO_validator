@@ -384,7 +384,7 @@ def check_numbering_continuity(items: list, item_name: str, sto_clause: str, rep
             previous = index, number
 
 
-def validate_document(doc, classified_items: list, work_type: Optional[str] = None) -> NormocontrolReport:
+def validate_document(doc, classified_items: list, work_type: Optional[str] = None, pages_count=None) -> NormocontrolReport:
     """
     Выполняет комплексную проверку исходного состояния документа:
     - п. 7.1.1, 7.1.4 (геометрия листа A4 и поля 25/15/20/20 мм)
@@ -405,6 +405,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     source_numbers = {n for n in source_labels.values() if n is not None}
 
 
+    from .page_layout import section_zones, large_page_status
+    contexts = section_zones(doc, classified_items)
     # Проверяем все секции, включая исходные перезапуски нумерации.
     for i, sec in enumerate(doc.sections):
         report._scope = sec._sectPr
@@ -420,8 +422,13 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 "(25 / 15 / 20 / 20 мм). Исправлено скриптом")
         # СТО допускает А3, альбомную ориентацию и большие форматы приложений.
         dims = sorted([sec.page_width.mm, sec.page_height.mm])
-        if not any(all(abs(v - e) < 2 for v, e in zip(dims, size))
-                   for size in ((210, 297), (297, 420), (420, 594), (594, 841))):
+        large_status = large_page_status(sec, contexts)
+        if large_status in ('body', 'mixed'):
+            report.propose_fix('page_size', f'Секция {i + 1}: A2/A1 допустим для приложений, но содержит основной текст (СТО п. 7.1.1, 7.10.4)')
+            if large_status == 'mixed':
+                report.add_warning(f'Секция {i + 1}: разделите основной текст и приложение A2/A1 на отдельные секции (СТО п. 7.10.4)')
+        elif not any(all(abs(v - e) < 2 for v, e in zip(dims, size))
+                     for size in ((210, 297), (297, 420), (420, 594), (594, 841))):
             report.propose_fix('page_size',
                 f"Секция {i + 1}: исходный формат страницы {dims[0]:.1f} x {dims[1]:.1f} мм "
                 "нормализован по СТО п. 7.1.1")
@@ -836,6 +843,14 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     elif len(doc.tables) > report.stats['tables_count']:
         report.stats['tables_count'] = len(doc.tables)
 
+    from .embedded_captions import figure_records
+    figure_numbers, embedded_sheets = [], set()
+    for number, sheet in figure_records(doc, classified_items):
+        if sheet is None or number not in embedded_sheets:
+            figure_numbers.append(number)
+        if sheet is not None:
+            embedded_sheets.add(number)
+
     # 4. Проверка обязательных ссылок в тексте (п. 7.6.7, 7.7.7)
     # Исключаем сами подписи таблиц/рисунков и титульный лист, чтобы исключить самосрабатывание
     text_corpus_for_refs = [read_visible_text(p) for p in reference_paragraphs(doc, classified_items)]
@@ -994,57 +1009,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 elif pt_item.value != "EMPTY" and p_item.text.strip():
                     concl_paragraphs_count += 1
 
-    # Проверка структуры Аннотации (СТО п. 6.3.3–6.3.6)
-    annot_items = []
-    in_annot = False
-    for p_item, z_item, pt_item, m_item in classified_items:
-        if pt_item.value == "STRUCTURAL_HEADING":
-            t_upper = m_item.get('title', '').upper()
-            if 'АННОТАЦИЯ' in t_upper or 'ABSTRACT' in t_upper:
-                in_annot = True
-                continue
-            elif in_annot:
-                break
-        elif in_annot:
-            if z_item.value in ("BODY", "REFERENCES", "APPENDIX"):
-                break
-            annot_items.append((p_item, pt_item))
-
-    if annot_items:
-        if not any(re.search(r'(?:работа|диссертация|записка)\s+(?:включает|содержит)|об[ъь]ем.*работ',
-                             p.text, re.IGNORECASE) for p, _ in annot_items):
-            report.add_warning('В аннотации не найдена итоговая строка об объеме работы, рисунках, таблицах, приложениях и источниках (СТО п. 6.3.5)')
-        kw_found = False
-        for p_item, pt_item in annot_items:
-            t = read_visible_text(p_item).strip()
-            if has_drawing(p_item) or pt_item.value in ('FIGURE_CAPTION', 'DRAWING_WITH_CAPTION'):
-                report.add_warning('В Аннотации обнаружен рисунок (СТО п. 6.3.6: рисунки в аннотации не допускаются)')
-            if extract_citation_sources(t):
-                report.add_warning(f'В Аннотации обнаружена ссылка на первоисточник «{t[:60]}» (СТО п. 6.3.6)')
-            if not t:
-                continue
-
-            # Проверка ключевых слов (СТО п. 6.3.3)
-            m_kw = re.search(r'ключевые\s+слова\s*[:—–-]?\s*(.*)', t, re.IGNORECASE)
-            if m_kw:
-                kw_found = True
-                kw_str = m_kw.group(1).strip().rstrip('.')
-                if kw_str:
-                    keywords = [w.strip() for w in re.split(r'[,;]', kw_str) if w.strip()]
-                    if len(keywords) < 5 or len(keywords) > 10:
-                        report.add_warning(
-                            f"В Аннотации приведено {len(keywords)} ключевых слов "
-                            f"(СТО п. 6.3.3: приводят от 5 до 10 ключевых слов через запятую)"
-                        )
-                    cap_words = [w for w in keywords if w and w[0].isupper() and not w.isupper() and len(w) > 2]
-                    if len(cap_words) >= 3:
-                        report.add_warning(
-                            f"Ключевые слова в Аннотации ({', '.join(cap_words[:3])}...) написаны с прописной буквы "
-                            "(СТО п. 6.3.3: ключевые слова приводят строчными буквами)"
-                        )
-
-        if not kw_found and any(p.text.strip() for p, _ in annot_items):
-            report.add_warning("В Аннотации не найдена обязательная строка «Ключевые слова: ...» (СТО п. 6.3.3)")
+    from .annotations import check_annotations
+    check_annotations(doc, classified_items, report, pages=pages_count)
 
     # Проверка Перечня сокращений (СТО п. 6.5.1, 6.5.4, 7.3.3)
     abbr_items = []
@@ -1193,9 +1159,16 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             report.add_warning('В содержании обнаружены повторяющиеся пункты; проверьте номера и заголовки (СТО п. 6.4.1)')
 
     from .formula_checks import check_formula_definitions
+    from .bibliography_checks import check_bibliography_completeness
+    check_bibliography_completeness(doc, classified_items, report)
+    from .table_checks import check_table_footnotes, check_table_fonts
+    check_table_footnotes(doc, classified_items, report)
+    check_table_fonts(doc, classified_items, report)
     check_formula_definitions(classified_items, report)
+    from .formula_layout import check_formula_layout
+    check_formula_layout(classified_items, report)
     from .figure_checks import check_figure_blocks
-    check_figure_blocks(classified_items, report)
+    check_figure_blocks(classified_items, report, doc=doc)
     from .decorations import decoration_nodes
     has_decorations = next(decoration_nodes(doc), None) is not None
     report.set_check('Оформление выделений', 'needs_review' if has_decorations else 'checked',
