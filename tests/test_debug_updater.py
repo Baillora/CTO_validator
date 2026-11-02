@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import threading
@@ -190,6 +191,34 @@ class DebugUpdaterTests(unittest.TestCase):
         with patch('platform.system', return_value='Windows'), patch.dict(sys.modules, {'win32com.client': None}), contextlib.redirect_stdout(output):
             self.assertFalse(update_document_via_word_com('missing.docx'))
         self.assertIn('Traceback (most recent call last)', output.getvalue())
+
+    def test_debug_startup_resolves_word_progid_without_launching_word(self):
+        cfg.DEBUG_MODE = True
+        pythoncom = SimpleNamespace(CoInitialize=Mock(), CoUninitialize=Mock())
+        pywintypes = SimpleNamespace(IID=Mock(return_value='registered-clsid'))
+        output = io.StringIO()
+        with patch.object(sys, 'platform', 'win32'), \
+                patch.dict(sys.modules, {'pythoncom': pythoncom, 'pywintypes': pywintypes}), \
+                contextlib.redirect_stdout(output):
+            main.print_debug_startup()
+        pywintypes.IID.assert_called_once_with('Word.Application')
+        pythoncom.CoInitialize.assert_called_once_with()
+        pythoncom.CoUninitialize.assert_called_once_with()
+        self.assertIn('COM-сервер зарегистрирован', output.getvalue())
+        self.assertNotIn('Traceback', output.getvalue())
+
+    def test_debug_startup_closes_com_and_reports_failed_registration_lookup(self):
+        cfg.DEBUG_MODE = True
+        pythoncom = SimpleNamespace(CoInitialize=Mock(), CoUninitialize=Mock())
+        pywintypes = SimpleNamespace(IID=Mock(side_effect=RuntimeError('not registered')))
+        output = io.StringIO()
+        with patch.object(sys, 'platform', 'win32'), \
+                patch.dict(sys.modules, {'pythoncom': pythoncom, 'pywintypes': pywintypes}), \
+                contextlib.redirect_stdout(output):
+            main.print_debug_startup()
+        pythoncom.CoUninitialize.assert_called_once_with()
+        self.assertIn('не удалось подтвердить регистрацию', output.getvalue())
+        self.assertIn('Traceback', output.getvalue())
 
     def test_document_transformations_emit_diagnostic_events(self):
         cfg.DEBUG_MODE = True

@@ -1089,6 +1089,12 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
     counters_by_num = {}
     global_heading_counters = [0] * 6
     expanded_headings = []
+    levels_by_num = {}
+    for paragraph in doc.paragraphs:
+        num_id, ilvl = get_paragraph_numpr_info(paragraph)
+        if num_id is not None:
+            levels_by_num.setdefault(num_id, set()).add(ilvl)
+    hierarchical_nums = {num_id for num_id, levels in levels_by_num.items() if len(levels) > 1}
 
     try:
         from .config import RE_HEADING_1, RE_HEADING_2, RE_HEADING_3, RE_HEADING_4
@@ -1114,6 +1120,17 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
 
         if RE_APPENDIX_SEPARATOR.match(text) or RE_APPENDIX.match(text):
             in_title_zone = False
+            continue
+
+        num_id, ilvl = get_paragraph_numpr_info(p)
+        style_name = (getattr(p.style, 'name', '') or '').lower()
+        outline = get_heading_outline_level(p)
+        heading_role = bool(re.search(r'(?:heading|заголовок)\s*[1-4]', style_name)) or (
+            outline is not None and 0 <= outline <= 3)
+        # Жирное начертание не превращает обычный одноуровневый список
+        # в заголовки. Сохраняем numPr, включая повторные проходы анализа.
+        if num_id is not None and not heading_role and (
+                num_id not in hierarchical_nums or 'list' in style_name or 'список' in style_name):
             continue
 
         # Если в тексте уже есть явный номер (например, "1.1.1 Наименование"),

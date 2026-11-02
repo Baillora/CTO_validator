@@ -19,6 +19,62 @@ from sto.word_layout import paginate_tables
 from sto.safe_text import visible_text
 
 
+def lab_screenshot_report(image):
+    """Отчёт из пользовательского лога с полноценными якорями Word."""
+    def picture(paragraph, floating=False, wrap='wp:wrapTopAndBottom'):
+        shape = paragraph.add_run().add_picture(str(image), width=Mm(30))
+        if not floating:
+            return
+        inline, anchor = shape._inline, OxmlElement('wp:anchor')
+        for name, value in dict(distT='0', distB='0', distL='0', distR='0', simplePos='0',
+                                relativeHeight='1', behindDoc='0', locked='0',
+                                layoutInCell='1', allowOverlap='1').items():
+            anchor.set(name, value)
+        simple = OxmlElement('wp:simplePos')
+        simple.set('x', '0')
+        simple.set('y', '0')
+        anchor.append(simple)
+        for name, relative in (('wp:positionH', 'column'), ('wp:positionV', 'paragraph')):
+            position, offset = OxmlElement(name), OxmlElement('wp:posOffset')
+            position.set('relativeFrom', relative)
+            offset.text = '0'
+            position.append(offset)
+            anchor.append(position)
+        for child in list(inline):
+            if child.tag == qn('wp:docPr'):
+                anchor.append(OxmlElement(wrap))
+            anchor.append(child)
+        inline.getparent().replace(inline, anchor)
+
+    doc = Document()
+    doc.add_paragraph('МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ')
+    doc.add_paragraph('Лабораторная работа № 1\nПо дисциплине «Программирование»')
+    picture(doc.add_paragraph())  # Логотип титула не является рисунком работы.
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = 'Подпись преподавателя'
+    doc.add_paragraph('Работу выполнил: Иванов И.И.')
+    doc.add_paragraph('Красноярск 2019')
+    doc.add_paragraph('Вариант 15')
+    doc.add_paragraph('Задача:')
+    doc.add_paragraph('Описать класс «Записная книжка».')
+    doc.add_paragraph('Программа:')
+    doc.add_paragraph('#include <iostream>')
+    doc.add_paragraph('Тестирование:')
+    for title in ('Добавление и вывод записей', 'Удаление записей', 'Сортировка записей', 'Поиск по записям'):
+        p = doc.add_paragraph()
+        props = OxmlElement('w:numPr')
+        for tag, value in (('w:ilvl', '0'), ('w:numId', '5')):
+            node = OxmlElement(tag)
+            node.set(qn('w:val'), value)
+            props.append(node)
+        p._p.get_or_add_pPr().append(props)
+        picture(p, floating=True, wrap='wp:wrapTopAndBottom')
+        p.add_run(title).bold = True
+        p = doc.add_paragraph('Как видно из скриншота, программа работает корректно.')
+        if title == 'Сортировка записей':
+            picture(p, floating=True, wrap='wp:wrapTopAndBottom')
+    return doc
+
+
 class LayoutFixTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -32,10 +88,10 @@ class LayoutFixTests(unittest.TestCase):
         doc.add_paragraph('ВВЕДЕНИЕ')
         return doc
 
-    def format(self, doc, name='out', **kwargs):
+    def format(self, doc, name='out', work_type='kr', **kwargs):
         source, output = self.root / (name + '-in.docx'), self.root / (name + '.docx')
         doc.save(source)
-        report = process_docx_document(str(source), str(output), work_type='kr', update_word=False, **kwargs)
+        report = process_docx_document(str(source), str(output), work_type=work_type, update_word=False, **kwargs)
         return Document(output), report
 
     def picture(self, paragraph, floating=False, wrap='wp:wrapNone'):
@@ -285,6 +341,64 @@ class LayoutFixTests(unittest.TestCase):
         out, _ = self.format(doc)
         labels = [figure_caption_text(p) for p in out.paragraphs if p.text.startswith('Рисунок')]
         self.assertEqual(labels, ['Рисунок 1 – Архитектурная схема'])
+
+    def lab_with_floating_screenshots(self):
+        return lab_screenshot_report(self.image)
+
+    def test_lab_alternative_headings_start_body_and_bold_list_stays_numbered(self):
+        from sto.classifier import analyze_document_zones, detect_work_type_from_title
+        doc = self.lab_with_floating_screenshots()
+        self.assertEqual(detect_work_type_from_title(doc), 'lab')
+        items = analyze_document_zones(doc, work_type='lab')
+        body = [(p, kind) for p, zone, kind, _ in items if zone.value == 'BODY']
+        self.assertTrue(any(p.text == 'Задача:' for p, _ in body))
+        title = next(p for p, _ in body if 'Сортировка' in p.text)
+        self.assertEqual(title.text, 'Сортировка записей')
+        self.assertTrue(title._p.xpath('./w:pPr/w:numPr/w:numId[@w:val="5"]'))
+        self.assertEqual(next(kind.value for p, kind in body if p is title), 'NORMAL_TEXT')
+
+    def test_lab_screenshots_are_separated_from_list_and_counted_after_title_replacement(self):
+        doc = self.lab_with_floating_screenshots()
+        original_images = list(doc._element.xpath('.//a:blip/@r:embed'))
+        output, report = self.format(doc, work_type='lab', replace_title='lab')
+        self.assertFalse(output._element.xpath('.//wp:anchor'))
+        self.assertEqual(report.stats['figures_count'], 5)
+        self.assertEqual(report.stats['tables_count'], 0)
+        self.assertEqual(len(output.inline_shapes), 5)  # Исходный титул заменён вместе с логотипом.
+        self.assertEqual(output._element.xpath('.//a:blip/@r:embed'), original_images[1:])
+        labels = [p for p in output.paragraphs if p.text.startswith('Рисунок')]
+        self.assertEqual([p.text.replace('\u00a0', ' ').strip() for p in labels], [f'Рисунок {i} –' for i in range(1, 6)])
+        for caption in labels:
+            before = caption._p.getprevious()
+            while before is not None and not before.xpath('.//w:drawing'):
+                self.assertFalse(''.join(before.xpath('.//w:t/text()')).strip())
+                before = before.getprevious()
+            self.assertIsNotNone(before)
+        for title in ('Добавление и вывод записей', 'Удаление записей', 'Сортировка записей', 'Поиск по записям'):
+            p = next(p for p in output.paragraphs if p.text.replace('\u00a0', ' ') == title)
+            self.assertTrue(p._p.xpath('./w:pPr/w:numPr/w:numId[not(@w:val="0")]'))
+            self.assertTrue(any(r.bold for r in p.runs if r.text))
+            self.assertFalse(p._p.xpath('.//w:drawing'))
+        self.assertEqual(sum('без наименования' in w for w in report.warnings), 5)
+        again, again_report = self.format(output, name='lab-again', work_type='lab')
+        self.assertEqual([p.text for p in output.paragraphs], [p.text for p in again.paragraphs])
+        self.assertEqual(again_report.stats['figures_count'], 5)
+
+    def test_lab_cover_objects_stay_outside_body_and_statistics_without_replacement(self):
+        output, report = self.format(self.lab_with_floating_screenshots(), work_type='lab')
+        self.assertEqual(report.stats['figures_count'], 5)
+        self.assertEqual(report.stats['tables_count'], 0)
+        self.assertEqual(len(output.inline_shapes), 6)
+        self.assertFalse(any(p.text.startswith('Таблица') for p in output.paragraphs))
+
+    def test_lab_alternative_headings_are_not_structural_in_diploma(self):
+        from sto.classifier import analyze_document_zones
+        doc = self.doc()
+        for text in ('Задача:', 'Программа:', 'Тестирование:'):
+            doc.add_paragraph(text)
+        self.assertTrue(all(kind.value != 'STRUCTURAL_HEADING'
+                            for p, _, kind, _ in analyze_document_zones(doc, work_type='bachelor')
+                            if p.text in ('Задача:', 'Программа:', 'Тестирование:')))
 
     def test_tab_stop_setting_is_not_a_character_in_paragraph_text(self):
         paragraph = self.doc().add_paragraph('Обычный текст')

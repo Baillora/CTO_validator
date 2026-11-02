@@ -5,8 +5,8 @@ from .classifier import analyze_document_zones
 from docx.oxml.ns import qn
 
 
-def collect_output_stats(doc):
-    items = analyze_document_zones(doc)
+def collect_output_stats(doc, work_type=None):
+    items = analyze_document_zones(doc, work_type=work_type)
     body = doc._body._element
     first = next((body.index(p._p) for p, z, _, _ in items if z.value != 'TITLE_ASSIGNMENT'), 0)
     tables_count = 0

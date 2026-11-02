@@ -142,6 +142,8 @@ def check_word_layout(document, report, work_type=None):
         in_table = bool(rng.Information(12))
         heading_level = int(paragraph.OutlineLevel) if not in_table else 10
         structural = bool(cfg.RE_STANDARD_STRUCTURAL_HEADINGS.fullmatch(text))
+        if work_type in ('lab', 'prac'):
+            structural |= bool(cfg.RE_LAB_HEADINGS.fullmatch(re.sub(r'[\s\\/.:;]+$', '', text)))
         heading = not in_table and (structural or heading_level in (1, 2, 3, 4) or bool(re.match(r'^\d+(?:\.\d+){0,3}\s+[А-ЯЁA-Z]', text)))
         if text.upper() in ('СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ'):
             in_toc = True

@@ -476,13 +476,14 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
 
 def detect_work_type_from_title(doc):
     """
-    Тип лабораторной/практической работы определяется ТОЛЬКО по строке названия документа на титуле,
-    набранной прописными («ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ»). Слова «практической части» в бланке задания
+    Тип лабораторной/практической работы определяется по строке названия документа на титуле,
+    включая «Лабораторная работа № 1» перед мягким переносом. Слова «практической части» в бланке задания
     курсовой работы тип не меняют.
     """
     for p in doc.paragraphs[:20]:
-        t = p.text.strip()
-        if t and (t.isupper() or t.startswith('ОТЧЕТ') or t.startswith('Отчет')) and len(t) < 90:
+        t = p.text.strip().splitlines()[0] if p.text.strip() else ''
+        title_case = bool(re.match(r'^(?:ЛАБОРАТОРНАЯ|ПРАКТИЧЕСКАЯ)\s+РАБОТА\b', t, re.I))
+        if t and (t.isupper() or t.startswith('ОТЧЕТ') or t.startswith('Отчет') or title_case) and len(t) < 90:
             t_upper = t.upper()
             if 'ЛАБОРАТОРН' in t_upper:
                 return 'lab'

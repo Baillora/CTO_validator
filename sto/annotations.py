@@ -98,7 +98,7 @@ def replace_summary_counts(text, stats, pages=None):
 
 def normalize_annotations(doc, items, report):
     from .document_stats import collect_output_stats
-    counts = collect_output_stats(doc)
+    counts = collect_output_stats(doc, work_type=report.work_type)
     if getattr(report, '_unresolved_reference_numbers', False):
         counts['sources_count'] = None
     for _, paragraphs in annotation_blocks(doc, items):
@@ -128,7 +128,7 @@ def check_annotations(doc, items, report, pages=None):
     from .document_stats import collect_output_stats
     from .validator import extract_citation_sources
     blocks = annotation_blocks(doc, items)
-    counts = collect_output_stats(doc)
+    counts = collect_output_stats(doc, work_type=report.work_type)
     counts['pages_count'] = pages
     if getattr(report, '_unresolved_reference_numbers', False):
         counts['sources_count'] = None

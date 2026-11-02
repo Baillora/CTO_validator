@@ -142,6 +142,39 @@ class WordIntegrationTests(unittest.TestCase):
                 self.assertNotIn('999', ''.join(after))
                 opened.Save()
 
+    def test_lab_floating_screenshots_stay_with_captions_and_keep_numbered_text(self):
+        from tests.test_layout_fixes import lab_screenshot_report
+        from tests.test_remaining_compliance import PIXEL
+        from sto.xml_helpers import get_paragraph_numpr_info
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'lab-source.docx', Path(folder) / 'lab-out.docx'
+            image = Path(folder) / 'pixel.png'
+            image.write_bytes(PIXEL)
+            lab_screenshot_report(image).save(source)
+            report = process_docx_document(str(source), str(output), work_type='lab',
+                                           replace_title='lab', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            self.assertEqual(report.stats['figures_count'], 5)
+            result = Document(output)
+            self.assertEqual(len(result.inline_shapes), 5)
+            self.assertFalse(result._element.xpath('.//wp:anchor'))
+            p = next(p for p in result.paragraphs if p.text.replace('\u00a0', ' ') == 'Сортировка записей')
+            self.assertIsNotNone(get_paragraph_numpr_info(p)[0])
+            self.assertFalse(p._p.xpath('.//w:drawing'))
+            with self.open_in_word(output) as opened:
+                image_page, captions = None, 0
+                for paragraph in opened.Paragraphs:
+                    rng = paragraph.Range
+                    if int(rng.InlineShapes.Count):
+                        point = opened.Range(int(rng.End) - 1, int(rng.End) - 1)
+                        image_page = int(point.Information(3))
+                    if rng.Text.strip().startswith('Рисунок'):
+                        self.assertIsNotNone(image_page)
+                        self.assertEqual(int(rng.Information(3)), image_page)
+                        image_page = None
+                        captions += 1
+                self.assertEqual(captions, 5)
+
     def test_textbox_caption_and_sequence_field_survive_word(self):
         from tests.test_remaining_compliance import textbox_caption
         with self.document_folder() as folder:

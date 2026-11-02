@@ -2352,7 +2352,7 @@ def process_docx_document(
         report.add_warning(warning)
 
     from .document_stats import collect_output_stats
-    report.stats.update(collect_output_stats(doc))
+    report.stats.update(collect_output_stats(doc, work_type=work_type))
 
     # 9. Сохранение результата
     out_dir = os.path.dirname(os.path.abspath(output_path))
@@ -2388,7 +2388,7 @@ def process_docx_document(
     runtime_warnings = report.warnings[initial_warning_count:]
     report.warnings = list(dict.fromkeys(checked.warnings + runtime_warnings))
     report.errors = checked.errors
-    report.stats.update(collect_output_stats(result))
+    report.stats.update(collect_output_stats(result, work_type=work_type))
     report.checks.update({rule: check for rule, check in checked.checks.items() if rule != 'Фактическая вёрстка Word'})
     if (cleared or decorations_before) and checked.checks['Оформление выделений']['status'] == 'checked':
         report.set_check('Оформление выделений', 'fixed', f'Исходных элементов: {decorations_before}, дополнительно очищено: {cleared}; допустимые полужирный и курсив сохранены.')

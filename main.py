@@ -75,14 +75,15 @@ def print_debug_startup():
         return
     try:
         import pythoncom
+        import pywintypes
         pythoncom.CoInitialize()
         try:
-            pythoncom.CLSIDFromProgID('Word.Application')
+            pywintypes.IID('Word.Application')
             debug('Word.Application: COM-сервер зарегистрирован; запуск Word не проверялся')
         finally:
             pythoncom.CoUninitialize()
     except Exception:
-        debug('Word.Application: COM-сервер не обнаружен')
+        debug('Word.Application: не удалось подтвердить регистрацию COM-сервера')
         debug_exception()
 
 
