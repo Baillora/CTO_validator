@@ -1,7 +1,7 @@
 # Автоматический нормоконтролер и форматер DOCX по СТО 7.5.04–2019
 **Сибирский государственный университет науки и технологий имени академика М.Ф. Решетнева (СибГУ)**
 
-[![Версия](https://img.shields.io/badge/версия-1.4.3.1-blue.svg)](https://github.com/Baillora/CTO_validator/releases)
+[![Версия](https://img.shields.io/badge/версия-1.5.0-blue.svg)](https://github.com/Baillora/CTO_validator/releases)
 [![CI](https://github.com/Baillora/CTO_validator/actions/workflows/ci.yml/badge.svg)](https://github.com/Baillora/CTO_validator/actions/workflows/ci.yml)
 [![Release](https://github.com/Baillora/CTO_validator/actions/workflows/release.yml/badge.svg)](https://github.com/Baillora/CTO_validator/actions/workflows/release.yml)
 [![Стандарт](https://img.shields.io/badge/стандарт-СТО%207.5.04--2019-success.svg)](https://www.sibsau.ru/)
@@ -259,7 +259,7 @@ sto
 ```text
 ===========================================================================
    СТО 7.5.04–2019: АВТОМАТИЧЕСКИЙ НОРМОКОНТРОЛЬ И ОФОРМЛЕНИЕ DOCX
-   Версия: 1.4.3.1 | СибГУ им. М.Ф. Решетнева
+   Версия: 1.5.0 | СибГУ им. М.Ф. Решетнева
 ===========================================================================
 
 [ИНТЕРАКТИВНЫЙ РЕЖИМ]
