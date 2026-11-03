@@ -15,7 +15,7 @@ from sto.colors import debug_exception
 from sto.captions import figure_caption_text, figure_caption_label
 from .validation_helpers import (read_visible_text, reference_paragraphs, normalize_title,
                                  extract_appendix_references, extract_formula_references,
-                                 bibliography_issues, has_unit_spacing_issue)
+                                 bibliography_issues, has_unit_spacing_issue, has_structured_toc)
 import os
 import re
 from typing import List, Dict, Any, Optional, Tuple
@@ -421,12 +421,15 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 f"Секция {i + 1}: исходные поля документа не соответствовали СТО п. 7.1.4 "
                 "(25 / 15 / 20 / 20 мм). Исправлено скриптом")
         # СТО допускает А3, альбомную ориентацию и большие форматы приложений.
-        dims = sorted([sec.page_width.mm, sec.page_height.mm])
+        dims = sorted([sec.page_width.mm, sec.page_height.mm]) if (
+            sec.page_width is not None and sec.page_height is not None) else None
         large_status = large_page_status(sec, contexts)
         if large_status in ('body', 'mixed'):
             report.propose_fix('page_size', f'Секция {i + 1}: A2/A1 допустим для приложений, но содержит основной текст (СТО п. 7.1.1, 7.10.4)')
             if large_status == 'mixed':
                 report.add_warning(f'Секция {i + 1}: разделите основной текст и приложение A2/A1 на отдельные секции (СТО п. 7.10.4)')
+        elif dims is None:
+            report.propose_fix('page_size', f'Секция {i + 1}: отсутствовали размеры страницы; установлен формат A4 (СТО п. 7.1.1)')
         elif not any(all(abs(v - e) < 2 for v, e in zip(dims, size))
                      for size in ((210, 297), (297, 420), (420, 594), (594, 841))):
             report.propose_fix('page_size',
@@ -1079,6 +1082,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         rec_list = w_info.get('recommended', [])
 
         found_elements = set()
+        if has_structured_toc(doc):
+            found_elements.add('СОДЕРЖАНИЕ')
         for _, z, p_t, m in classified_items:
             if p_t.value == "STRUCTURAL_HEADING":
                 t = m.get('title', '').upper()
@@ -1090,7 +1095,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     found_elements.add('АННОТАЦИЯ')
                 if 'СОДЕРЖАНИЕ' in t or 'ОГЛАВЛЕНИЕ' in t:
                     found_elements.add('СОДЕРЖАНИЕ')
-                if 'СПИСОК' in t and ('ИСТОЧНИК' in t or 'ЛИТЕРАТУР' in t):
+                if 'СПИСОК' in t and ('ИСТОЧНИК' in t or 'ЛИТЕРАТУР' in t or 'БИБЛИОГРАФИЧЕСК' in t):
                     found_elements.add('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ')
             elif p_t.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4") and z.value == "BODY":
                 found_elements.add('ОСНОВНАЯ ЧАСТЬ')

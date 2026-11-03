@@ -36,6 +36,22 @@ def read_visible_text(owner):
     return visit(owner._element)
 
 
+def has_structured_toc(doc):
+    """Оглавление в SDT не входит в doc.paragraphs; читаем поле без мутации."""
+    for control in doc._body._element.iter(qn('w:sdt')):
+        if any(a.tag in {qn('w:del'), qn('w:moveFrom')} for a in control.iterancestors()):
+            continue
+        content = control.find(qn('w:sdtContent'))
+        if content is None:
+            continue
+        instructions = ''.join(node.text or '' for node in content.iter(qn('w:instrText'))
+                               if not any(a.tag in {qn('w:del'), qn('w:moveFrom')} for a in node.iterancestors()))
+        simple = [node.get(qn('w:instr'), '') for node in content.iter(qn('w:fldSimple'))]
+        if any(re.match(r'^\s*TOC(?:\s|$)', value, re.I) for value in [instructions] + simple):
+            return True
+    return False
+
+
 def reference_paragraphs(doc, items, include_appendix=True, include_captions=False):
     """Основной текст и ячейки, включая вложенные таблицы, но не оглавление."""
     metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}

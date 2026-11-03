@@ -61,6 +61,8 @@ def section_zones(doc, items):
 
 
 def large_page_status(section, contexts):
+    if section.page_width is None or section.page_height is None:
+        return 'ordinary'
     dims = sorted((section.page_width.mm, section.page_height.mm))
     large = any(all(abs(v - e) < 2 for v, e in zip(dims, size)) for size in ((420, 594), (594, 841)))
     if not large:

@@ -23,7 +23,7 @@ python -m sto.templates_generator
 Основной набор регрессий запускается одной командой:
 
 ```console
-python -m unittest tests.test_remaining_compliance tests.test_sto_reaudit tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
+python -m unittest tests.test_coursework_regressions tests.test_remaining_compliance tests.test_sto_reaudit tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
 ```
 
 Без включённого режима интеграции реальные проверки Word пропускаются.
@@ -32,6 +32,13 @@ python -m unittest tests.test_remaining_compliance tests.test_sto_reaudit tests.
 Отдельные регрессии проверяют пустые элементы управления содержимым, служебные
 метки и закладки на уровне документа, распознавание объектов без текста,
 подготовку проектной рамки и формулы рядом с такими XML-элементами.
+Набор `test_coursework_regressions` воспроизводит курсовую с оглавлением SDT,
+несколькими списками заголовков, SQL-листингами и табуляцией, а также пустым
+стилем диапазона COM. Личные документы для этих тестов не нужны.
+Проверяются также размеры секций листа «ПРИЛОЖЕНИЯ» без Word и повторная
+обработка результата с альбомным приложением.
+Для узкой графы «№» проверяется доступная ширина под двузначное число;
+интеграционный сценарий курсовой проверяет число строк ячейки через Word.
 
 Дополнительные проверки CI используют функции и сценарии, которые нужно
 запускать отдельно, а не только через поиск `unittest`:
@@ -93,6 +100,7 @@ python scripts\run_word_tests.py --test test_stacked_lab_screenshots_keep_visual
 Отдельный сценарий:
 
 ```console
+python scripts\run_word_tests.py --test test_coursework_toc_mixed_heading_lists_and_sql_in_word
 python scripts\run_word_tests.py --test test_multipage_table_with_merged_two_row_header
 ```
 

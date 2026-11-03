@@ -1,10 +1,39 @@
 """Обход таблиц и ширина вложенной таблицы в пределах родительской ячейки."""
 from docx.oxml.ns import qn
+from docx.oxml import OxmlElement
 from docx.shared import Twips
 from docx.table import _Cell
+import re
 from .page_layout import content_width_mm
 
 PROTECTED = {qn('w:' + name) for name in ('ins', 'del', 'moveFrom', 'moveTo', 'sdt')}
+
+
+def fit_numeric_cell_padding(cell, font_size):
+    """Поля узкой графы не должны разбивать целое число на отдельные цифры."""
+    text = cell.text.strip()
+    if cell.width is None or not re.fullmatch(r'[0-9]+', text):
+        return
+    # Табличные цифры Liberation/Astra Serif занимают половину кегля.
+    # Оставляем ещё 1 пт запаса; ширина графы и размер шрифта сохраняются.
+    padding = max(0, int((cell.width.twips - len(text) * font_size * 10 - 20) // 2))
+    if padding >= 120:
+        return
+    props = cell._tc.get_or_add_tcPr()
+    margins = props.find(qn('w:tcMar'))
+    if margins is None:
+        margins = OxmlElement('w:tcMar')
+        props.insert_element_before(margins, 'w:textDirection', 'w:tcFitText', 'w:vAlign', 'w:hideMark',
+                                    'w:headers', 'w:cellIns', 'w:cellDel', 'w:cellMerge', 'w:tcPrChange')
+    for name in ('left', 'right', 'start', 'end'):
+        node = margins.find(qn('w:' + name))
+        if node is None:
+            if name in ('start', 'end'):
+                continue
+            node = OxmlElement('w:' + name)
+            margins.append(node)
+        node.set(qn('w:w'), str(padding))
+        node.set(qn('w:type'), 'dxa')
 
 
 def document_tables(doc):

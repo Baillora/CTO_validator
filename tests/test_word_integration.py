@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 import unittest
 from contextlib import contextmanager, nullcontext
+from types import SimpleNamespace
 
 from docx import Document
 from docx.oxml import OxmlElement
@@ -21,6 +22,32 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_coursework_toc_mixed_heading_lists_and_sql_in_word(self):
+        from tests.test_coursework_regressions import coursework_fixture, SQL_VIEW, add_numbered_table
+        from sto.validation_helpers import has_structured_toc, read_visible_text
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'coursework.docx', Path(folder) / 'coursework-out.docx'
+            doc = coursework_fixture()
+            table = add_numbered_table(doc)
+            next(p for p in doc.paragraphs if p.text == SQL_VIEW)._p.addnext(table._tbl)
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kr', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            result = Document(output)
+            headings = [p for p in result.paragraphs if p.style.name == 'Heading 2']
+            self.assertEqual([p.text for p in headings], ['1.1 Логическая структура',
+                             '1.2 Физическая структура', '1.3 Организация данных'])
+            sql = next(p for p in result.paragraphs if p.text.startswith('CREATE VIEW'))
+            self.assertEqual(sql.text, SQL_VIEW)
+            self.assertTrue(has_structured_toc(result))
+            toc = result._element.xpath('./w:body/w:sdt')[0]
+            visible = read_visible_text(SimpleNamespace(_element=toc))
+            self.assertIn('1.2 Физическая структура', ' '.join(visible.split()))
+            self.assertFalse(any('отсутствует обязательный элемент' in error for error in report.errors), report.errors)
+            with self.open_in_word(output) as opened:
+                for row in (2, 3):
+                    self.assertEqual(opened.Tables(1).Cell(row, 1).Range.ComputeStatistics(1), 1)
+
     @contextmanager
     def open_in_word(self, path, read_only=True):
         import pythoncom

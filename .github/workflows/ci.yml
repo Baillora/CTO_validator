@@ -130,3 +130,7 @@ jobs:
       - name: Дополнительные правила СТО (схемы номеров, аннотация, вложенные таблицы и поля рисунков)
         shell: pwsh
         run: python -m unittest tests.test_remaining_compliance -v
+
+      - name: Курсовая с оглавлением SDT, смешанной нумерацией и SQL
+        shell: pwsh
+        run: python -m unittest tests.test_coursework_regressions -v

@@ -990,8 +990,8 @@ def get_paragraph_numpr_info(p):
                 ilvl_elm = numPr.find(qn('w:ilvl'))
                 numId = numId_elm.get(qn('w:val')) if numId_elm is not None else None
                 ilvl = int(ilvl_elm.get(qn('w:val'), '0')) if ilvl_elm is not None else 0
-                if numId is not None and numId != '0':
-                    return numId, ilvl
+                if numId is not None:
+                    return (numId, ilvl) if numId != '0' else (None, None)
 
     style = getattr(p, 'style', None)
     seen = 0
@@ -1005,8 +1005,8 @@ def get_paragraph_numpr_info(p):
                 ilvl_elm = numPr.find(qn('w:ilvl'))
                 numId = numId_elm.get(qn('w:val')) if numId_elm is not None else None
                 ilvl = int(ilvl_elm.get(qn('w:val'), '0')) if ilvl_elm is not None else 0
-                if numId is not None and numId != '0':
-                    return numId, ilvl
+                if numId is not None:
+                    return (numId, ilvl) if numId != '0' else (None, None)
         style = getattr(style, 'base_style', None)
         seen += 1
     return None, None
@@ -1223,6 +1223,13 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
         global_heading_counters[level] += 1
         for k in range(level + 1, 6):
             global_heading_counters[k] = 0
+
+        # Предки могли находиться в другом numId или иметь явный номер.
+        # Сохраняем использованное значение: следующий родитель продолжает
+        # последовательность, а не начинает её повторно с единицы.
+        for ancestor in range(level):
+            if counters_by_num[num_id][ancestor] == 0:
+                counters_by_num[num_id][ancestor] = max(global_heading_counters[ancestor], 1)
 
         lvl_text_tmpl = num_def.get('lvlText')
         if lvl_text_tmpl and '%1' in lvl_text_tmpl:

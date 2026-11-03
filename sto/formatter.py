@@ -56,7 +56,7 @@ try:
         split_paragraph_by_soft_breaks,
         expand_word_auto_numbered_headings
     )
-    from .classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line
+    from .classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line, is_sql_script
     from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing, correct_homoglyphs
     from .validator import validate_document
 except ImportError:
@@ -88,7 +88,7 @@ except ImportError:
         split_paragraph_by_soft_breaks,
         expand_word_auto_numbered_headings
     )
-    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line
+    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line, is_sql_script
     from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing, correct_homoglyphs
     from sto.validator import validate_document
 
@@ -297,6 +297,11 @@ def setup_page_geometry_and_footers(doc: Document):
     from .page_layout import section_zones, large_page_status
     contexts = section_zones(doc, analyze_document_zones(doc))
     for s_idx, section in enumerate(doc.sections):
+        # Старые результаты без прохода Word могли содержать неполный sectPr.
+        if section.page_width is None:
+            section.page_width = Mm(cfg.PAGE_WIDTH_MM)
+        if section.page_height is None:
+            section.page_height = Mm(cfg.PAGE_HEIGHT_MM)
         is_landscape = (section.orientation == WD_ORIENT.LANDSCAPE) or (section.page_width > section.page_height)
         dims = sorted((section.page_width.mm, section.page_height.mm))
         is_large_standard = any(all(abs(value - expected) < 2 for value, expected in zip(dims, size))
@@ -610,7 +615,7 @@ def split_paragraphs_on_code_soft_breaks(doc: Document, work_type: str = None):
         if body_elm is not None and first_body_idx is not None and p_elm in body_elm:
             if body_elm.index(p_elm) < first_body_idx:
                 continue
-        if has_drawing(p) or has_omath(p) or safe_xpath(p_elm, './/w:sectPr'):
+        if has_drawing(p) or has_omath(p) or safe_xpath(p_elm, './/w:sectPr') or is_sql_script(p.text):
             continue
         from .classifier import classify_paragraph
         if classify_paragraph(p, DocumentZone.BODY)[0] == ParagraphType.FORMULA:
@@ -853,7 +858,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
         first_body_idx = body_elm.index(first_body_elm)
 
     tables_to_remove = []
-    from .tables import document_tables, body_block, available_table_width
+    from .tables import document_tables, body_block, available_table_width, fit_numeric_cell_padding
     for table in list(document_tables(doc)):
         try:
             # Пропускаем таблицы на титульном листе и бланке задания (п. 5.9, 7.1 СТО)
@@ -889,6 +894,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                     if cell._tc in seen_tcs:
                         continue
                     seen_tcs.add(cell._tc)
+                    fit_numeric_cell_padding(cell, cell_size)
                     for p in cell.paragraphs:
                         clear_paragraph_borders(p)
                         if not looks_like_code_line(p.text):
@@ -1301,10 +1307,12 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                for tab_elm in p._element.xpath('.//w:tab'):
+                for tab_elm in p._element.xpath('.//w:r/w:tab'):
                     try:
                         parent_r = tab_elm.getparent()
-                        t_space = parse_xml(f'<w:t {nsdecls("w")} xml:space="preserve">    </w:t>')
+                        t_space = OxmlElement('w:t')
+                        t_space.set(qn('xml:space'), 'preserve')
+                        t_space.text = '    '
                         parent_r.insert(parent_r.index(tab_elm), t_space)
                         parent_r.remove(tab_elm)
                     except Exception:
@@ -1479,6 +1487,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # ЛИСТ-РАЗДЕЛИТЕЛЬ «ПРИЛОЖЕНИЯ» (п. 7.10.8 СТО)
             if p_type == ParagraphType.APPENDIX_SEPARATOR:
+                from .page_layout import section_for_block
+                section_template = copy.deepcopy(section_for_block(doc, p)._sectPr)
                 set_paragraph_text_preserve_bookmarks(p, "ПРИЛОЖЕНИЯ")
                 p.style = get_or_create_style(doc, 'Normal')
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -1499,7 +1509,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     prev_pPr = prev_elm.get_or_add_pPr()
                     prev_sectPr = prev_pPr.find(qn('w:sectPr'))
                     if prev_sectPr is None:
-                        prev_sectPr = OxmlElement('w:sectPr')
+                        prev_sectPr = copy.deepcopy(section_template)
                         prev_pPr.append(prev_sectPr)
                     prev_type = prev_sectPr.find(qn('w:type'))
                     if prev_type is None:
@@ -1516,7 +1526,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 pPr = p._p.get_or_add_pPr()
                 sectPr = pPr.find(qn('w:sectPr'))
                 if sectPr is None:
-                    sectPr = OxmlElement('w:sectPr')
+                    sectPr = copy.deepcopy(section_template)
                     pPr.append(sectPr)
                 vAlign = sectPr.find(qn('w:vAlign'))
                 if vAlign is None:
@@ -1821,7 +1831,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             m_num_list = re.match(r'^\s*(\d+[\.\)])[\s\t\u00A0]+(.*)$', p.text, re.DOTALL)
             if m_alpha_list or m_num_list:
                 # Удаляем паразитные внутренние теги <w:tab/> после скобки (СТО п. 7.4.12)
-                for tab_elm in p._p.xpath('.//w:tab'):
+                for tab_elm in p._p.xpath('.//w:r/w:tab'):
                     try:
                         tab_elm.getparent().remove(tab_elm)
                     except Exception:
@@ -1862,7 +1872,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # Для списков Word (прямых numPr и стилевых) удаляем паразитные <w:tab/> и сохраняем висячий отступ
             if is_list_p:
-                for tab_elm in p._p.xpath('.//w:tab'):
+                for tab_elm in p._p.xpath('.//w:r/w:tab'):
                     try:
                         tab_elm.getparent().remove(tab_elm)
                     except Exception:

@@ -1,6 +1,6 @@
 # СТО-валидатор
 
-[![Версия](https://img.shields.io/badge/версия-1.5.5-blue.svg)](https://github.com/Baillora/CTO_validator/releases)
+[![Версия](https://img.shields.io/badge/версия-1.5.6-blue.svg)](https://github.com/Baillora/CTO_validator/releases)
 [![CI](https://github.com/Baillora/CTO_validator/actions/workflows/ci.yml/badge.svg)](https://github.com/Baillora/CTO_validator/actions/workflows/ci.yml)
 [![Платформа](https://img.shields.io/badge/платформа-Windows%20x64-lightgrey)](https://microsoft.com)
 

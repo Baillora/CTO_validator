@@ -150,12 +150,12 @@ def check_word_layout(document, report, work_type=None):
         elif heading and not re.search(r'(?:\t|\.{2,}|…)\s*\d+$', text):
             in_toc = False
         style_ref = rng.Style if not in_table else ''
-        style = str(style_ref if isinstance(style_ref, (str, int, float)) else style_ref.NameLocal).casefold()
+        style = str(style_ref if isinstance(style_ref, (str, int, float)) else getattr(style_ref, 'NameLocal', '')).casefold()
         toc = in_toc or bool(re.match(r'^(?:toc|оглавление)\s*\d', style))
         upper = text.upper()
         if upper in ('АННОТАЦИЯ', 'ABSTRACT'):
             zone = 'ANNOTATION'
-        elif upper in ('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ', 'СПИСОК ЛИТЕРАТУРЫ'):
+        elif upper in ('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ', 'СПИСОК ЛИТЕРАТУРЫ', 'БИБЛИОГРАФИЧЕСКИЙ СПИСОК'):
             zone = 'REFERENCES'
         elif cfg.RE_APPENDIX.match(text):
             zone = 'APPENDIX'

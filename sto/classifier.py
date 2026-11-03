@@ -32,7 +32,7 @@ try:
         CODE_FONTS,
         LAB_HEADINGS_NAMES
     )
-    from .xml_helpers import has_drawing, has_omath, safe_xpath
+    from .xml_helpers import has_drawing, has_omath, safe_xpath, get_heading_outline_level
 except ImportError:
     debug_exception()
     from sto.config import (
@@ -53,7 +53,7 @@ except ImportError:
         CODE_FONTS,
         LAB_HEADINGS_NAMES
     )
-    from sto.xml_helpers import has_drawing, has_omath, safe_xpath
+    from sto.xml_helpers import has_drawing, has_omath, safe_xpath, get_heading_outline_level
 
 LATIN_TO_CYRILLIC_LOOKALIKES = {
     'A': 'А', 'B': 'В', 'C': 'С', 'E': 'Е', 'H': 'Н', 'K': 'К',
@@ -105,6 +105,29 @@ RE_CODE_KEYWORDS = re.compile(
 )
 
 
+def sql_syntax_text(text: str) -> str:
+    """SQL без строк, quoted identifiers и комментариев для отличения от прозы."""
+    return re.sub(r"'(?:''|\\.|[^'\\])*'|\"(?:\"\"|[^\"])*\"|/\*.*?\*/|--[^\n]*",
+                  ' ', text, flags=re.DOTALL)
+
+
+def is_sql_script(text: str) -> bool:
+    """Цельный SQL-листинг, включая колонки SELECT и команды PostgreSQL."""
+    # Двойной дефис здесь обозначает параметр CLI, а не комментарий SQL.
+    if re.match(r'^\s*(?:pg_dump|pg_restore)\s+(?:--[a-z]|-[a-zA-Z])', text):
+        return True
+    syntax = sql_syntax_text(text).strip()
+    if re.search(r'[А-Яа-яЁё]', syntax):
+        return False
+    if re.match(r'^CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+|UNIQUE\s+)?'
+                r'(?:TABLE|VIEW|MATERIALIZED\s+VIEW|TRIGGER|FUNCTION|PROCEDURE|POLICY|INDEX|ROLE|USER|SCHEMA)\s+\S+',
+                syntax, re.IGNORECASE):
+        return True
+    return bool(re.match(r'^(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|ALTER\s+TABLE|'
+                         r'GRANT|REVOKE|DROP\s+(?:TABLE|VIEW|POLICY|TRIGGER))\b', syntax, re.IGNORECASE)
+                and ';' in syntax)
+
+
 def looks_like_code_line(line: str) -> bool:
     """
     Проверяет, похожа ли отдельная строка на строку программного кода (SQL, Python, C/C++) или конфига.
@@ -113,6 +136,11 @@ def looks_like_code_line(line: str) -> bool:
     """
     s = line.strip()
     if not s:
+        return False
+    if is_sql_script(s):
+        return True
+    if (re.match(r'^(?:SELECT|FROM|WHERE|JOIN|CREATE|ALTER|DROP|GRANT|REVOKE|UPDATE|DELETE|INSERT)\b', s, re.I)
+            and re.search(r'[А-Яа-яЁё]', sql_syntax_text(s))):
         return False
     # Кириллица внутри строкового литерала не превращает вызов вывода в прозу.
     # В том числе print(1): завершающее (1) здесь не номер математической формулы.
@@ -191,6 +219,8 @@ def is_code_block(paragraph) -> bool:
     text_clean = text.strip()
     if not text_clean:
         return False
+    if is_sql_script(text_clean):
+        return True
 
     lines = [ln.strip() for ln in text_clean.split('\n') if ln.strip()]
     if lines:
@@ -409,7 +439,9 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     # Зона TOC_ABBR исключена, чтобы строки оглавления не превращались в главы!
     if current_zone == DocumentZone.BODY:
         is_word_list = bool(safe_xpath(p, './/w:numPr')) or 'list' in (p.style.name or '').lower() or 'список' in (p.style.name or '').lower()
-        is_heading_style = 'heading' in (p.style.name or '').lower() or 'заголовок' in (p.style.name or '').lower()
+        outline = get_heading_outline_level(p)
+        is_heading_style = ('heading' in (p.style.name or '').lower() or 'заголовок' in (p.style.name or '').lower()
+                            or (outline is not None and 0 <= outline <= 3))
         is_all_bold_or_caps = text.isupper() or (p.runs and all(r.bold for r in p.runs if r.text.strip()))
 
         if is_heading_style:
