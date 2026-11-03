@@ -616,6 +616,10 @@ def split_paragraphs_on_code_soft_breaks(doc: Document, work_type: str = None):
 
     for p in list(doc.paragraphs):
         p_elm = p._p
+        if first_body_idx is None and not any(looks_like_code_line(line) for line in p.text.splitlines()):
+            # У отдельного титула нет начала основной части: мягкие переносы
+            # юридического наименования и университета остаются внутри строк.
+            continue
         if body_elm is not None and first_body_idx is not None and p_elm in body_elm:
             if body_elm.index(p_elm) < first_body_idx:
                 continue
@@ -983,6 +987,14 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
     """
     from .figures import figure_caption_chain
     from .table_text import table_caption_context
+    title_boundary = getattr(doc.part, '_title_page_boundary', None)
+    if title_boundary is None:
+        first_content = next((p for p, zone, kind, _ in classified_items
+                              if zone != DocumentZone.TITLE_ASSIGNMENT and kind != ParagraphType.EMPTY), None)
+        if first_content is not None and first_content.paragraph_format.page_break_before and any(
+                zone == DocumentZone.TITLE_ASSIGNMENT and RE_CITY_YEAR.fullmatch(p.text.strip())
+                for p, zone, _, _ in classified_items):
+            title_boundary = first_content._p
     paragraph_indices = {p._p: index for index, (p, _, _, _) in enumerate(classified_items)}
     table_unit_nodes = {unit._p for table in doc.tables
                         for _, unit in [table_caption_context(table._tbl, doc)] if unit is not None}
@@ -1246,10 +1258,11 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             if zone == DocumentZone.TITLE_ASSIGNMENT:
                 p.paragraph_format.first_line_indent = Mm(0)
                 # Город и год завершают титульный лист и всегда по центру (п. 7.1.3), в т.ч. без Word COM
-                if len(p.text.strip()) < 60 and RE_CITY_YEAR.match(p.text.strip()) and idx >= 2:
-                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                    p.paragraph_format.left_indent = Mm(0)
-                    p.paragraph_format.right_indent = Mm(0)
+                if RE_CITY_YEAR.fullmatch(p.text.strip()):
+                    from .page_layout import section_for_block
+                    from .title_layout import pin_title_city_year, ensure_title_anchor
+                    pin_title_city_year(p, section_for_block(doc, p))
+                    ensure_title_anchor(p)
                 for run in p.runs:
                     cur_size = run.font.size.pt if (run.font and run.font.size) else None
                     cur_bold = run.font.bold if run.font else None
@@ -1359,7 +1372,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         break
 
                 is_lab_sec = (clean_text in getattr(cfg, 'LAB_HEADINGS_NAMES', set()) or (work_type and work_type in ('lab', 'prac')))
-                p.paragraph_format.page_break_before = not is_lab_sec
+                p.paragraph_format.page_break_before = p._p is title_boundary or not is_lab_sec
 
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
@@ -1409,7 +1422,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                             nxt_p.paragraph_format.keep_together = True
                         break
 
-                p.paragraph_format.page_break_before = not (work_type and work_type in ('lab', 'prac'))
+                p.paragraph_format.page_break_before = p._p is title_boundary or not (work_type and work_type in ('lab', 'prac'))
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True, all_caps=True)
                 continue
@@ -1925,8 +1938,6 @@ def replace_title_page(doc: Document, template_type: str, report=None):
     """
     Заменяет титульный лист в doc на эталонный из папки templates/ по типу работы.
     """
-    if template_type == 'dp':
-        template_type = 'specialist'  # Общий титульный бланк ВКР специалитета.
     base_dir = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     template_path = os.path.join(base_dir, "templates", f"{template_type}_title.docx")
     if not os.path.exists(template_path):
@@ -1970,7 +1981,7 @@ def replace_title_page(doc: Document, template_type: str, report=None):
         if re.search(r'\bЗАДАНИЕ\b', t_upper) or structural_title(p) is not None:
             break
         # Город и год внизу титульного листа (например "Красноярск 2024", "г. Красноярск, 2026 г.", "Красноярск – 20__")
-        if re.search(r'^\s*(?:г\.\s*)?(?:Красноярск|Железногорск|Лесосибирск|[А-ЯЁ][а-яё\-]{2,15})\s*[,–\-]?\s*(?:19\d\d|20\d\d|20_{1,4})\s*(?:г\.?)?\s*$', t, re.IGNORECASE) and len(t) < 60 and i >= 2:
+        if RE_CITY_YEAR.fullmatch(t) and i >= 2:
             year_idx = i
             break
 
@@ -2054,6 +2065,7 @@ def replace_title_page(doc: Document, template_type: str, report=None):
     # Первый абзац после титульного листа начинается с новой страницы (п. 7.2 СТО)
     if first_kept_p is not None:
         first_kept_p.paragraph_format.page_break_before = True
+        doc.part._title_page_boundary = first_kept_p._p
 
 
 def update_document_via_word_com(docx_path: str, report=None) -> bool:
@@ -2090,71 +2102,10 @@ def update_document_via_word_com(docx_path: str, report=None) -> bool:
         for toc in doc_com.TablesOfContents:
             toc.Update()
 
-        # 1b. Контроль положения строки «Красноярск 2026» внизу первой страницы титульного листа
+        # 1b. Контроль нижней строки титула без изменения его абзацев и таблиц.
         try:
-            wdActiveEndPageNumber = 3
-            wdAlignParagraphCenter = 1
-            p_krsk = None
-            krsk_idx = None
-            for p_i in range(1, min(45, doc_com.Paragraphs.Count + 1)):
-                p_cand = doc_com.Paragraphs(p_i)
-                p_txt = p_cand.Range.Text.strip()
-                if re.search(r'Красноярск\s*202\d', p_txt, re.IGNORECASE) or \
-                   re.search(r'(?:Железногорск|Лесосибирск|[А-ЯЁ][а-яё\-]{2,15})\s*202\d', p_txt, re.IGNORECASE):
-                    p_krsk = p_cand
-                    krsk_idx = p_i
-                    break
-
-            if p_krsk is not None:
-                max_squeeze_attempts = 15
-                attempts = 0
-                while attempts < max_squeeze_attempts:
-                    page_num = p_krsk.Range.Information(wdActiveEndPageNumber)
-                    if page_num <= 1:
-                        break
-                    attempts += 1
-
-                    # Шаг 1: Удаляем пустые абзацы между началом документа и p_krsk
-                    deleted_empty = False
-                    for p_i in range(krsk_idx - 1, 1, -1):
-                        p_check = doc_com.Paragraphs(p_i)
-                        if not p_check.Range.Text.strip():
-                            p_check.Range.Delete()
-                            krsk_idx -= 1
-                            deleted_empty = True
-                            break
-
-                    if deleted_empty:
-                        continue
-
-                    # Шаг 2: Пропорционально поджимаем SpaceBefore и SpaceAfter
-                    squeezed_spacing = False
-                    for p_i in range(1, krsk_idx + 1):
-                        p_cur = doc_com.Paragraphs(p_i)
-                        pf = p_cur.Range.ParagraphFormat
-                        if pf.SpaceBefore > 2:
-                            pf.SpaceBefore = max(0, pf.SpaceBefore - 4)
-                            squeezed_spacing = True
-                        if pf.SpaceAfter > 2:
-                            pf.SpaceAfter = max(0, pf.SpaceAfter - 4)
-                            squeezed_spacing = True
-
-                    # Также поджимаем таблицы на титульном листе
-                    for t_i in range(1, doc_com.Tables.Count + 1):
-                        t_title = doc_com.Tables(t_i)
-                        if t_title.Range.End <= p_krsk.Range.Start:
-                            t_title.Range.ParagraphFormat.SpaceBefore = 0
-                            t_title.Range.ParagraphFormat.SpaceAfter = 0
-
-                    if not squeezed_spacing:
-                        for p_i in range(1, krsk_idx + 1):
-                            p_cur = doc_com.Paragraphs(p_i)
-                            p_cur.Range.ParagraphFormat.LineSpacingRule = 0
-                        break
-
-                p_krsk.Alignment = wdAlignParagraphCenter
-                p_krsk.Range.ParagraphFormat.FirstLineIndent = 0
-                p_krsk.Range.ParagraphFormat.SpaceAfter = 0
+            from .title_layout import normalize_title_city_via_word
+            normalize_title_city_via_word(doc_com, report)
         except Exception:
             debug_exception()
             pass

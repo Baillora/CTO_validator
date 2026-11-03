@@ -22,6 +22,84 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_generated_title_templates_fit_one_page_and_keep_bottom_city(self):
+        from sto.templates_generator import TITLE_DEFINITIONS, build_title_page_doc
+        from sto.title_data import RE_CITY_YEAR
+
+        def text_range(value):
+            content = value.Duplicate
+            original = content.Text
+            # Маркеры конца абзаца/ячейки не участвуют в измерении строк Word.
+            content.End -= len(original) - len(original.rstrip('\r\x07'))
+            return content
+
+        headers = (
+            ('МИНИСТЕРСТВО НАУКИ', 11, True, 1),
+            ('Федеральное государственное', 12, False, 2),
+            ('«Сибирский государственный', 14, True, 2),
+        )
+        with self.document_folder() as folder:
+            for work_type, definition in TITLE_DEFINITIONS.items():
+                with self.subTest(work_type=work_type):
+                    output = Path(folder) / f'{work_type}-title.docx'
+                    build_title_page_doc(work_type, definition).save(output)
+                    with self.open_in_word(output) as opened:
+                        opened.Repaginate()
+                        self.assertEqual(int(opened.ComputeStatistics(2)), 1)
+                        for index, (prefix, size, bold, lines) in enumerate(headers, 1):
+                            content = text_range(opened.Paragraphs(index).Range)
+                            self.assertTrue(content.Text.startswith(prefix), repr(content.Text))
+                            self.assertEqual(float(content.Font.Size), size, prefix)
+                            self.assertEqual(int(content.Font.Bold), -1 if bold else 0, prefix)
+                            self.assertEqual(int(content.ComputeStatistics(1)), lines, prefix)
+
+                        cities = []
+                        for paragraph in opened.Paragraphs:
+                            content = text_range(paragraph.Range)
+                            text = content.Text.strip()
+                            if RE_CITY_YEAR.fullmatch(text):
+                                cities.append(content)
+                            if '_' in text:
+                                # Явные переводы разрешены; дополнительный перенос
+                                # длинной строки заполнения должен быть замечен.
+                                self.assertEqual(int(content.ComputeStatistics(1)),
+                                                 len(text.splitlines()), repr(text))
+                        self.assertEqual(len(cities), 1)
+                        city = cities[0]
+                        self.assertEqual(int(city.Information(3)), 1)
+                        self.assertEqual(float(city.Font.Size), 14)
+                        self.assertEqual(int(city.Font.Bold), 0)
+                        self.assertEqual(int(city.Font.Color), 0)
+                        self.assertEqual(int(city.ComputeStatistics(1)), 1)
+                        city_frames = [frame for frame in opened.Frames
+                                       if text_range(frame.Range).Text == city.Text]
+                        self.assertEqual(len(city_frames), 1)
+                        frame = city_frames[0]
+                        self.assertEqual(int(frame.RelativeVerticalPosition), 1)  # page
+                        setup = opened.Sections(1).PageSetup
+                        page_bottom = float(setup.PageHeight) - float(setup.BottomMargin)
+                        text_bottom = float(frame.VerticalPosition) + float(city.Font.Size)
+                        self.assertGreaterEqual(text_bottom, page_bottom - 45)
+                        self.assertLessEqual(text_bottom, page_bottom + 2)
+
+                        for section in opened.Sections:
+                            for footer in section.Footers:
+                                if footer.Exists:
+                                    self.assertFalse(any(RE_CITY_YEAR.fullmatch(
+                                        p.Range.Text.strip()) for p in footer.Range.Paragraphs))
+                        content_width = (float(setup.PageWidth) - float(setup.LeftMargin)
+                                         - float(setup.RightMargin))
+                        for table in opened.Tables:
+                            self.assertEqual(int(table.Columns.Count), 3)
+                            self.assertLessEqual(sum(float(column.Width) for column in table.Columns),
+                                                 content_width + 1)
+                            for cell in table.Range.Cells:
+                                content = text_range(cell.Range)
+                                if content.Text.strip() in ('Преподаватель',
+                                                           'Ответственный за нормоконтроль'):
+                                    self.assertEqual(int(content.ComputeStatistics(1)), 1,
+                                                     repr(content.Text))
+
     def test_standard_examples_keep_units_explanations_headers_and_page_geometry(self):
         from tests.test_objects_recheck import picture
         from sto.classifier import analyze_document_zones

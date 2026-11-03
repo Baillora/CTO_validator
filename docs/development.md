@@ -25,6 +25,7 @@ python -m sto.templates_generator
 ```console
 python -m unittest tests.test_coursework_regressions tests.test_remaining_compliance tests.test_sto_reaudit tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
 python -m unittest discover -s tests -p "test_*recheck.py" -v
+python -m unittest tests.test_templates_layout tests.test_title_layout -v
 ```
 
 Без включённого режима интеграции реальные проверки Word пропускаются.
@@ -49,6 +50,9 @@ python -m unittest discover -s tests -p "test_*recheck.py" -v
 групповые приложения в содержании, многострочные шапки, общую единицу над
 таблицей, пояснения рисунка, формулы, библиографию, сноски и скрытые настройки
 полей и номера страницы. Основания перечислены в [материалах повторной сверки](sto_recheck_1_5_6.md).
+`test_templates_layout` проверяет геометрию всех титульных бланков и полей,
+`test_title_layout` — сохранность шапки, исходного года и границы основной части
+после вставки титула и повторной обработки.
 
 Дополнительные проверки CI используют функции и сценарии, которые нужно
 запускать отдельно, а не только через поиск `unittest`:
@@ -121,6 +125,13 @@ python scripts\run_word_tests.py --test test_multipage_table_with_merged_two_row
 
 ```console
 python scripts\run_word_tests.py --test test_standard_examples_keep_units_explanations_headers_and_page_geometry
+```
+
+Отдельная проверка всех титулов в Word создаёт бланки из актуального генератора
+и проверяет одну страницу, шапку, строки заполнителей и нижнее положение города:
+
+```console
+python scripts\run_word_tests.py --test test_generated_title_templates_fit_one_page_and_keep_bottom_city
 ```
 
 Другая папка результатов:

@@ -1,0 +1,132 @@
+"""Положение нижних строк титула без пустых абзацев и колонтитулов."""
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Pt, Twips
+from docx.text.paragraph import Paragraph
+
+from . import config as cfg
+from .title_data import RE_CITY_YEAR
+from .xml_helpers import set_run_fonts, sort_ppr_elements
+
+
+def pin_title_line(paragraph, section, y, alignment=WD_ALIGN_PARAGRAPH.CENTER, height_pt=18):
+    """Закрепляет обычный абзац относительно страницы; y задаётся как docx Length."""
+    if paragraph._p.getparent().tag != qn('w:body'):
+        raise ValueError('Нижняя строка титула должна быть абзацем основного документа')
+    props = paragraph._p.get_or_add_pPr()
+    for frame in list(props.findall(qn('w:framePr'))):
+        props.remove(frame)
+    frame = OxmlElement('w:framePr')
+    width = section.page_width - section.left_margin - section.right_margin
+    for name, value in {
+        'w': round(width / 635), 'h': Pt(height_pt).twips, 'hRule': 'atLeast',
+        'hAnchor': 'page', 'vAnchor': 'page', 'xAlign': 'center',
+        'y': round(y / 635), 'wrap': 'none', 'hSpace': '0', 'vSpace': '0',
+        'anchorLock': '1',
+    }.items():
+        frame.set(qn('w:' + name), str(value))
+    props.append(frame)
+    paragraph.alignment = alignment
+    pf = paragraph.paragraph_format
+    pf.first_line_indent = pf.left_indent = pf.right_indent = Pt(0)
+    indent = props.find(qn('w:ind'))
+    for name in ('leftChars', 'rightChars', 'firstLineChars', 'hangingChars', 'start', 'end', 'startChars', 'endChars'):
+        indent.attrib.pop(qn('w:' + name), None)
+    pf.space_before = pf.space_after = Pt(0)
+    pf.line_spacing = 1.0
+    pf.keep_with_next = pf.keep_together = False
+    # Writer воспринимает explicit false внутри frame как разрыв страницы.
+    # Удаление свойства одновременно очищает старый прямой разрыв.
+    pf.page_break_before = None
+    sort_ppr_elements(props)
+
+
+def pin_title_city_year(paragraph, section, reserve_pt=None):
+    """Закрепляет город и год; повторный проход сохраняет зарезервированное место."""
+    frame = paragraph._p.find('./' + qn('w:pPr') + '/' + qn('w:framePr'))
+    y = section.page_height - section.bottom_margin - Pt(18 + (reserve_pt or 0))
+    height = None
+    if reserve_pt is None and frame is not None and frame.get(qn('w:vAnchor')) == 'page':
+        try:
+            previous_y = Twips(int(frame.get(qn('w:y'))))
+            if 0 <= previous_y <= section.page_height - Pt(18):
+                y = previous_y
+                previous_height = int(frame.get(qn('w:h'), '360'))
+                if previous_height > 0:
+                    height = (str(previous_height), frame.get(qn('w:hRule'), 'atLeast'))
+        except (TypeError, ValueError):
+            pass
+    pin_title_line(paragraph, section, y)
+    if height is not None:
+        frame = paragraph._p.find('./' + qn('w:pPr') + '/' + qn('w:framePr'))
+        frame.set(qn('w:h'), height[0])
+        frame.set(qn('w:hRule'), height[1])
+    for run in paragraph.runs:
+        set_run_fonts(run, cfg.PRIMARY_FONT, 14, bold=False, italic=False)
+
+
+def ensure_title_anchor(paragraph):
+    """Даёт рамке собственный 1 пт anchor перед разрывом основной части."""
+    following = paragraph._p.getnext()
+    if following is not None and following.tag == qn('w:p') and not following.xpath(
+            './/w:t | .//w:drawing | .//w:pict | .//w:br | .//w:sectPr | ./w:pPr/w:framePr | ./w:pPr/w:pageBreakBefore[not(@w:val="0")]'):
+        anchor = Paragraph(following, paragraph._parent)
+    else:
+        node = OxmlElement('w:p')
+        paragraph._p.addnext(node)
+        anchor = Paragraph(node, paragraph._parent)
+    anchor.style = 'Normal'
+    pf = anchor.paragraph_format
+    pf.first_line_indent = pf.left_indent = pf.right_indent = Pt(0)
+    pf.space_before = pf.space_after = Pt(0)
+    pf.line_spacing = Pt(1)
+    pf.keep_with_next = pf.keep_together = False
+    pf.page_break_before = None
+    props = anchor._p.get_or_add_pPr()
+    spacing = props.find(qn('w:spacing'))
+    for name in ('beforeLines', 'afterLines', 'beforeAutospacing', 'afterAutospacing'):
+        spacing.set(qn('w:' + name), '0')
+    rpr = props.find(qn('w:rPr'))
+    if rpr is None:
+        rpr = OxmlElement('w:rPr')
+        props.append(rpr)
+    for name in ('sz', 'szCs'):
+        size = rpr.find(qn('w:' + name))
+        if size is None:
+            size = OxmlElement('w:' + name)
+            rpr.append(size)
+        size.set(qn('w:val'), '2')
+    sort_ppr_elements(props)
+    return anchor
+
+
+def is_title_anchor(paragraph):
+    """Распознаёт пустой 1 пт anchor по его прямым свойствам без новых стилей."""
+    node = getattr(paragraph, '_p', paragraph)
+    return not ''.join(node.xpath('.//w:t/text()')).strip() and not node.xpath(
+        './/w:drawing | .//w:pict | .//w:br | .//w:sectPr | .//w:fldSimple | .//w:fldChar') and bool(
+        node.xpath('./w:pPr[w:spacing[@w:line="20" and @w:lineRule="exact"] and w:rPr/w:sz[@w:val="2"] and w:rPr/w:szCs[@w:val="2"]]'))
+
+
+def normalize_title_city_via_word(document, report=None):
+    """Проверяет титульную строку Word, сохраняя абзацы и геометрию рамки."""
+    for index in range(1, document.Paragraphs.Count + 1):
+        paragraph = document.Paragraphs(index)
+        text = paragraph.Range.Text.rstrip('\r\x07').strip()
+        if cfg.RE_STANDARD_STRUCTURAL_HEADINGS.fullmatch(text) or text.upper() in cfg.LAB_HEADINGS_NAMES:
+            break
+        if not RE_CITY_YEAR.fullmatch(text):
+            continue
+        # Положение framePr уже задано до открытия Word. Пересчёт полей не
+        # должен удалять пустые абзацы или поджимать авторские таблицы титула.
+        if not paragraph.Range.Frames.Count:
+            paragraph.Alignment = 1  # wdAlignParagraphCenter
+            pf = paragraph.Range.ParagraphFormat
+            pf.FirstLineIndent = pf.LeftIndent = pf.RightIndent = 0
+            pf.SpaceAfter = 0
+        if report is not None:
+            page = int(paragraph.Range.Information(3))  # wdActiveEndPageNumber
+            if page != 1:
+                report.add_warning(f'Титульный лист: строка «{text}» находится на странице {page}; проверьте объём заполненных реквизитов')
+        return

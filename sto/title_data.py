@@ -40,10 +40,6 @@ def transfer_lab_title_details(source, template, cutoff):
             values['number'] = number[1]
     filled = []
     for p in template.paragraphs:
-        following = p._p.getnext()
-        if re.fullmatch(r'_{69,}', p.text) and following is not None and following.tag == qn('w:p'):
-            if Paragraph(following, template._body).text.strip().casefold() == 'тема':
-                replace_text(p, '_' * 68)  # Поле темы 14 пт должно помещаться в рабочую ширину A4.
         if RE_CITY_YEAR.fullmatch(p.text.strip()) and values.get('city_year'):
             replace_text(p, values['city_year'])
             filled.append('город и год')
