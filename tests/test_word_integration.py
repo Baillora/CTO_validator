@@ -44,9 +44,30 @@ class WordIntegrationTests(unittest.TestCase):
             visible = read_visible_text(SimpleNamespace(_element=toc))
             self.assertIn('1.2 Физическая структура', ' '.join(visible.split()))
             self.assertFalse(any('отсутствует обязательный элемент' in error for error in report.errors), report.errors)
-            with self.open_in_word(output) as opened:
-                for row in (2, 3):
-                    self.assertEqual(opened.Tables(1).Cell(row, 1).Range.ComputeStatistics(1), 1)
+            with self.open_in_word(output, read_only=False) as opened:
+                opened.Repaginate()
+
+                def cell_lines(row):
+                    value = opened.Tables(1).Cell(row, 1).Range.Duplicate
+                    # ComputeStatistics по полной ячейке может вернуть 0:
+                    # маркер конца ячейки должен быть исключён из диапазона.
+                    self.assertTrue(value.Text.endswith('\x07'), repr(value.Text))
+                    value.End -= 1
+                    return value.ComputeStatistics(1)
+
+                for row, expected in ((2, '13'), (3, '20')):
+                    text = opened.Tables(1).Cell(row, 1).Range.Text
+                    self.assertEqual(text.rstrip('\r\x07'), expected)
+                    self.assertEqual(cell_lines(row), 1, f'Строка таблицы {row}: {text!r}')
+
+                # Контроль самого измерения: явный перенос должен дать две строки.
+                # Изменяем только открытый тестовый экземпляр; Close(SaveChanges=0)
+                # сохраняет исходный DOCX результата для проверки пользователем.
+                value = opened.Tables(1).Cell(2, 1).Range.Duplicate
+                value.End -= 2  # оставляем завершающие абзац и ячейку
+                value.Text = '1\v3'
+                opened.Repaginate()
+                self.assertEqual(cell_lines(2), 2)
 
     @contextmanager
     def open_in_word(self, path, read_only=True):
