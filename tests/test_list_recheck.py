@@ -1,0 +1,74 @@
+"""Регрессии отступов стандартных списков Word по п. 7.4.12 СТО."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from docx import Document
+from docx.oxml.ns import qn
+
+from sto.formatter import process_docx_document
+from sto.xml_helpers import normalize_numbering_bullet_markers
+
+
+def bullet_level(doc):
+    """Уровень нумерации, используемый встроенным стилем List Bullet."""
+    num_id = doc.styles['List Bullet'].element.pPr.numPr.numId.val
+    root = doc.part.numbering_part.element
+    num = next(node for node in root.findall(qn('w:num'))
+               if node.get(qn('w:numId')) == str(num_id))
+    abstract_id = num.find(qn('w:abstractNumId')).get(qn('w:val'))
+    abstract = next(node for node in root.findall(qn('w:abstractNum'))
+                    if node.get(qn('w:abstractNumId')) == abstract_id)
+    return abstract.find(qn('w:lvl'))
+
+
+class WordListIndentTests(unittest.TestCase):
+    def assert_bullet_indent(self, doc):
+        level = bullet_level(doc)
+        indent = level.find(qn('w:pPr')).find(qn('w:ind'))
+        self.assertEqual(indent.get(qn('w:left')), '0')
+        self.assertEqual(indent.get(qn('w:firstLine')), '709')
+        for attr in ('hanging', 'hangingChars', 'firstLineChars', 'leftChars', 'start', 'startChars'):
+            self.assertNotIn(qn('w:' + attr), indent.attrib)
+        self.assertEqual(level.find(qn('w:lvlText')).get(qn('w:val')), '–')
+        return dict(indent.attrib)
+
+    def test_standard_word_bullet_drops_hanging_indent(self):
+        doc = Document()
+        doc.add_paragraph('Элемент перечня;', style='List Bullet')
+        indent = bullet_level(doc).find(qn('w:pPr')).find(qn('w:ind'))
+        self.assertIn(qn('w:hanging'), indent.attrib)
+        normalize_numbering_bullet_markers(doc)
+        expected = self.assert_bullet_indent(doc)
+        normalize_numbering_bullet_markers(doc)
+        self.assertEqual(self.assert_bullet_indent(doc), expected)
+
+    def test_character_and_logical_indents_cannot_override_canonical_indent(self):
+        doc = Document()
+        indent = bullet_level(doc).find(qn('w:pPr')).find(qn('w:ind'))
+        for attr in ('hangingChars', 'firstLineChars', 'leftChars', 'start', 'startChars'):
+            indent.set(qn('w:' + attr), '100')
+        normalize_numbering_bullet_markers(doc)
+        self.assert_bullet_indent(doc)
+
+    def test_full_formatting_preserves_bullets_and_indent_on_second_pass(self):
+        doc = Document()
+        doc.add_paragraph('ВВЕДЕНИЕ')
+        texts = ['Первый пункт;', 'Второй пункт.']
+        for text in texts:
+            doc.add_paragraph(text, style='List Bullet')
+        with tempfile.TemporaryDirectory() as folder:
+            source, first, second = (Path(folder) / name for name in ('source.docx', 'first.docx', 'second.docx'))
+            doc.save(source)
+            process_docx_document(str(source), str(first), update_word=False)
+            output = Document(first)
+            expected = self.assert_bullet_indent(output)
+            process_docx_document(str(first), str(second), update_word=False)
+            again = Document(second)
+            self.assertEqual(self.assert_bullet_indent(again), expected)
+            for document in (output, again):
+                self.assertEqual([p.text for p in document.paragraphs if p.style.name == 'List Bullet'], texts)
+
+
+if __name__ == '__main__':
+    unittest.main()

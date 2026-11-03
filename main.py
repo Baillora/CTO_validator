@@ -429,6 +429,7 @@ def interactive_mode():
     print(f"   {cyan(bold('[13]'))} ВКР СПО (дипломный проект / работа) (spo)")
     print(f"   {cyan(bold('[14]'))} Научный доклад об основных результатах НКР (nkr)")
     print(f"   {cyan(bold('[15]'))} Дипломный проект с рамками ЕСКД (dp)")
+    print(f"   {cyan(bold('[16]'))} НКР (диссертация) (nkr_dissertation)")
     print(f"   {cyan(bold('[0]'))} Без валидации структуры по типам / общее оформление")
 
     type_mapping = {
@@ -447,12 +448,13 @@ def interactive_mode():
         '12': 'lab',
         '13': 'spo',
         '14': 'nkr',
+        '16': 'nkr_dissertation',
         '0': None,
         '': None
     }
 
     try:
-        t_choice = input("   Ваш выбор [0-15, по умолчанию 0]: ").strip()
+        t_choice = input("   Ваш выбор [0-16, по умолчанию 0]: ").strip()
     except (KeyboardInterrupt, EOFError):
         debug_exception()
         return
@@ -566,7 +568,7 @@ def main():
             pass
 
     VALID_TYPES = [
-        'bachelor', 'master', 'specialist', 'spo', 'spo_project', 'spo_work', 'nkr', 'kp', 'kr',
+        'bachelor', 'master', 'specialist', 'spo', 'spo_project', 'spo_work', 'nkr', 'nkr_dissertation', 'kp', 'kr',
         'report', 'practice', 'nir', 'referat', 'control',
         'rgr', 'esse', 'lab', 'prac'
     ]
@@ -709,6 +711,12 @@ def main():
                 from sto.bib_input import load_sources
                 source_warnings = []
                 raw_sources = load_sources(target_file, warnings=source_warnings)
+                if args.bib_sort == 'as_is':
+                    from sto.bibliography import bibliography_group_key
+                    source_groups = [bibliography_group_key(source) for source in raw_sources]
+                    if source_groups != sorted(source_groups):
+                        source_warnings.append('Сохранён исходный порядок источников; он нарушает '
+                                               'последовательность групп по СТО п. 7.9.3–7.9.4.')
                 for warning in source_warnings:
                     print(yellow('[!] ' + warning))
             except Exception as e_read:

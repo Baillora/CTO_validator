@@ -2,6 +2,14 @@
 import re
 
 
+def has_access_date(text):
+    """Дата обращения в русскоязычном либо иностранном описании ресурса."""
+    plain = re.sub(r'(?:https?://|www\.)\S+', '', text, flags=re.I)
+    return bool(re.search(
+        r'\b(?:дата\s+обращения|accessed|access\s+date|date\s+of\s+access)'
+        r'\s*:?\s*\d{1,2}\.\d{1,2}\.\d{4}\b', plain, re.I))
+
+
 def structured_issues(source):
     kind = source.get('type')
     required = {
@@ -25,7 +33,7 @@ def description_issues(text):
     plain = re.sub(r'(?:https?://|www\.)\S+', '', text)
     issues = []
     if re.search(r'https?://|www\.', text, re.I):
-        if not re.search(r'дата\s+обращения\s*:\s*\d{2}\.\d{2}\.\d{4}', plain, re.I):
+        if not has_access_date(text):
             issues.append('не найдена дата обращения к электронному ресурсу')
         return issues
     if not re.search(r'\b(?:1[5-9]\d{2}|20\d{2}|21\d{2})\b|б\.\s*г\.|без\s+года', plain, re.I):
@@ -36,10 +44,18 @@ def description_issues(text):
     else:
         standard = bool(re.search(r'\b(?:ГОСТ|СТО|СНиП|СанПиН|ISO|IEC|СП)\b', plain, re.I))
         legal = bool(re.search(r'\b(?:закон|указ|постановление|кодекс|приказ)\b', plain, re.I))
+        patent = bool(re.match(r'^\s*(?:\d+[.)]\s*)?Патент\s*(?:№|\d)', plain, re.I))
+        dissertation = bool(re.search(r'\b(?:автореферат\s+)?диссертаци[яи]\s+на\s+соискание\b', plain, re.I))
         publication = re.search(r'(?:[–—]\s*|\.\s+)[А-ЯЁA-Za-z][\w.\-]*(?:\s+[\w.\-]+){0,3}\s*:\s*[^–—\n]+,\s*(?:1[5-9]\d{2}|20\d{2}|21\d{2})', plain)
-        if not legal and not publication:
+        # Для диссертаций приложение Т приводит город и год без издательства;
+        # патент описывается номером, датами заявки и публикации, а не издателем.
+        if dissertation:
+            if not re.search(r'(?:[–—]\s*|\.\s+)[А-ЯЁA-Za-z][\w.\-]*(?:\s+[\w.\-]+){0,3},\s*(?:1[5-9]\d{2}|20\d{2}|21\d{2})', plain):
+                issues.append('не распознан блок места и года издания диссертации')
+        elif not legal and not patent and not publication:
             issues.append('не распознан блок места издания и издательства')
-        if not standard and not legal and not re.search(r'\b\d+\s*(?:с\.|p\.|pages?)', plain, re.I):
+        carrier = re.search(r'\b[1-9]\d*\s+(?:[CС]D-ROM|DVD(?:-ROM)?)\b', plain, re.I)
+        if not standard and not legal and not carrier and not re.search(r'\b\d+\s*(?:с\.|p\.|pages?)', plain, re.I):
             issues.append('не найден объём издания')
     return issues
 

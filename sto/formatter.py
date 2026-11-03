@@ -296,6 +296,9 @@ def setup_page_geometry_and_footers(doc: Document):
     """
     from .page_layout import section_zones, large_page_status
     contexts = section_zones(doc, analyze_document_zones(doc))
+    # Односторонние листы с полями 25/15 мм не используют зеркальные поля.
+    for mirror in list(doc.settings.element.findall(qn('w:mirrorMargins'))):
+        doc.settings.element.remove(mirror)
     for s_idx, section in enumerate(doc.sections):
         # Старые результаты без прохода Word могли содержать неполный sectPr.
         if section.page_width is None:
@@ -336,6 +339,7 @@ def setup_page_geometry_and_footers(doc: Document):
         section.right_margin = Mm(cfg.MARGIN_RIGHT_MM)
         section.top_margin = Mm(cfg.MARGIN_TOP_MM)
         section.bottom_margin = Mm(cfg.MARGIN_BOTTOM_MM)
+        section.gutter = Mm(0)
 
         # Титульный лист входит в нумерацию, но номер на нем не ставится (п. 7.2.2)
         # Применяется ТОЛЬКО к первой секции документа, чтобы на остальных секциях номера не пропадали
@@ -618,7 +622,7 @@ def split_paragraphs_on_code_soft_breaks(doc: Document, work_type: str = None):
         if has_drawing(p) or has_omath(p) or safe_xpath(p_elm, './/w:sectPr') or is_sql_script(p.text):
             continue
         from .classifier import classify_paragraph
-        if classify_paragraph(p, DocumentZone.BODY)[0] == ParagraphType.FORMULA:
+        if classify_paragraph(p, DocumentZone.BODY)[0] in (ParagraphType.FORMULA, ParagraphType.APPENDIX_HEADING):
             continue
         brs = p_elm.xpath('.//w:br[not(@w:type) or @w:type="textWrapping"]')
         if not brs:
@@ -671,7 +675,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
 
     first_body_idx = body_elm.index(first_body_elm) if (first_body_elm is not None and first_body_elm in body_elm) else 0
 
-    from .figures import unlabelled_figure_caption
+    from .figures import unlabelled_figure_caption, figure_caption_chain
     # Восстанавливаем подпись из уже имеющегося названия, не добавляя пустой дубль.
     pending_titles = {}
     for elem in list(body_elm)[first_body_idx:]:
@@ -738,7 +742,8 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
             if body_elm.index(elem) >= first_body_idx:
                 if has_drawing(p_obj):
                     from .embedded_captions import embedded_captions
-                    has_caption = bool(cfg.RE_FIGURE_CAPTION.search(txt)) or any(embedded_captions(p_obj))
+                    has_caption = (bool(cfg.RE_FIGURE_CAPTION.search(txt)) or any(embedded_captions(p_obj))
+                                   or bool(figure_caption_chain(p_obj, doc)))
                     if not has_caption:
                         next_sib = elem.getnext()
                         while next_sib is not None:
@@ -782,23 +787,9 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                 if not full_tbl_text:
                     continue
 
-                prev_sib = elem.getprevious()
-                prev_p = None
-                while prev_sib is not None:
-                    if prev_sib.tag.endswith('}p'):
-                        cand_p = Paragraph(prev_sib, doc)
-                        if figure_caption_text(cand_p).strip():
-                            prev_p = cand_p
-                            break
-                    elif prev_sib.tag.endswith('}tbl'):
-                        break
-                    prev_sib = prev_sib.getprevious()
-
-                has_tbl_caption = False
-                if prev_p is not None:
-                    p_txt = figure_caption_text(prev_p)
-                    if cfg.RE_TABLE_CAPTION.match(p_txt) or RE_TABLE_CONTINUATION.match(p_txt):
-                        has_tbl_caption = True
+                from .table_text import table_caption_context
+                prev_p, _ = table_caption_context(elem, doc)
+                has_tbl_caption = prev_p is not None
 
                 if not has_tbl_caption:
                     tbl_num_str = next_number(table_numbering, 'Таблица')
@@ -990,6 +981,11 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
     удаляя паразитные пустые строки с защитой нумерации списков в Word,
     обеспечивая изоляцию рисунков и таблиц ровно одним пустым абзацем (Enter) по п. 7.6, 7.7 СТО.
     """
+    from .figures import figure_caption_chain
+    from .table_text import table_caption_context
+    paragraph_indices = {p._p: index for index, (p, _, _, _) in enumerate(classified_items)}
+    table_unit_nodes = {unit._p for table in doc.tables
+                        for _, unit in [table_caption_context(table._tbl, doc)] if unit is not None}
     # 1. Поиск блоков «Рисунок + подпись» вне титульного листа
     # Каждый блок: (start_idx, end_idx)
     figure_blocks = []
@@ -1005,6 +1001,12 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             figure_blocks.append((i, i))
             i += 1
         elif has_drawing(p):
+            chain = figure_caption_chain(p, doc)
+            if chain and chain[-1]._p in paragraph_indices:
+                end_idx = paragraph_indices[chain[-1]._p]
+                figure_blocks.append((i, end_idx))
+                i = end_idx + 1
+                continue
             start_idx = i
             end_idx = i
             curr = i
@@ -1261,6 +1263,18 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # Вставка пустого абзаца-разделителя (Enter) перед элементом
             if idx in insert_empty_before:
                 create_empty_spacer(p, 'before', doc)
+
+            if p._p in table_unit_nodes:
+                p.style = get_or_create_style(doc, 'Normal')
+                p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                pf = p.paragraph_format
+                pf.first_line_indent = pf.left_indent = pf.right_indent = Mm(0)
+                pf.space_before = pf.space_after = Pt(0)
+                pf.line_spacing = 1.0
+                pf.keep_with_next = True
+                for run in p.runs:
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_TABLE_TITLE, bold=False)
+                continue
 
             # Рисунок с подписью в одном абзаце (Shift+Enter)
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
@@ -1539,6 +1553,16 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     sectPr.append(type_elm)
                 type_elm.set(qn('w:val'), 'nextPage')
 
+                # Пункт 7.10.8 требует именно A4 для листа-разделителя.
+                # Соседние секции сохраняют свою геометрию из section_template.
+                size = sectPr.find(qn('w:pgSz'))
+                if size is None:
+                    size = OxmlElement('w:pgSz')
+                    sectPr.append(size)
+                size.set(qn('w:w'), str(Mm(210).twips))
+                size.set(qn('w:h'), str(Mm(297).twips))
+                size.set(qn('w:orient'), 'portrait')
+
                 # Скрываем колонтитул на листе разделителя
                 titlePg = sectPr.find(qn('w:titlePg'))
                 if titlePg is None:
@@ -1554,13 +1578,15 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 letter = meta.get('letter')
                 status = meta.get('status', '')
                 is_title = meta.get('is_appendix_title', False)
+                title = clean_run_text(meta.get('title', p.text.strip()) if is_title else meta.get('title', ''))
+                title = re.sub(r'[А-Яа-яЁёA-Za-z]', lambda match: match.group().upper(), title, count=1)
 
                 if letter:
                     app_text = f"ПРИЛОЖЕНИЕ {letter}"
                     if status:
                         app_text += f"\n{clean_run_text(status)}"
-                    if meta.get('title'):
-                        app_text += f"\n{clean_run_text(meta['title'])}"
+                    if title:
+                        app_text += f"\n{title}"
                     set_paragraph_text_preserve_bookmarks(p, app_text)
                     p.paragraph_format.page_break_before = True
                     p.paragraph_format.space_before = Pt(cfg.SPACING_HEADING_1_BEFORE)
@@ -1581,7 +1607,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     p.paragraph_format.space_after = Pt(cfg.SPACING_HEADING_2_AFTER)
                     bold_flag = True  # СТО п. 7.10.3: статус приложения печатается полужирным шрифтом
                 elif is_title:
-                    set_paragraph_text_preserve_bookmarks(p, clean_run_text(meta.get('title', p.text.strip())))
+                    set_paragraph_text_preserve_bookmarks(p, title)
                     p.style = get_or_create_style(doc, 'Normal')
                     p.paragraph_format.page_break_before = False
                     p.paragraph_format.space_before = Pt(0)
@@ -1593,11 +1619,12 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     bold_flag = True
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p.paragraph_format.left_indent = p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.keep_with_next = True
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=bold_flag)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=bold_flag, all_caps=False)
                 continue
 
             # ПОДПИСЬ ТАБЛИЦЫ (п. 1.4, 7.6.3: 12 pt, 0 cm отступ, 0 pt до/после, по ширине, keep_with_next=True, bold=False)
@@ -1657,7 +1684,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 next_is_formula = False
                 for next_i in range(idx + 1, len(classified_items)):
                     cand_p, _, cand_pt, _ = classified_items[next_i]
-                    if cand_pt != ParagraphType.EMPTY and cand_p.text.strip():
+                    if cand_pt != ParagraphType.EMPTY:
                         if cand_pt == ParagraphType.FORMULA:
                             next_is_formula = True
                         break
@@ -1668,12 +1695,12 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     if m_num:
                         num_str = m_num.group(1)
                         body_text = p.text[:m_num.start()].rstrip()
-                        if next_is_formula and not body_text.endswith((',', ';')):
-                            body_text += ','
+                        if next_is_formula and not body_text.endswith(','):
+                            body_text = body_text.rstrip(';') + ','
                         replace_text(p, f"{body_text}\t{num_str}")
                     else:
-                        if next_is_formula and not p.text.rstrip().endswith((',', ';')):
-                            replace_text(p, p.text.rstrip() + ',')
+                        if next_is_formula and not p.text.rstrip().endswith(','):
+                            replace_text(p, p.text.rstrip().rstrip(';') + ',')
                 elif p.runs:
                     # Если формула набрана в OMML, а в последнем run указан её номер через пробелы
                     last_run = p.runs[-1]

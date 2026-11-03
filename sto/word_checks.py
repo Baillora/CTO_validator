@@ -109,8 +109,25 @@ def check_layout_records(records, objects, report, work_type=None):
         end = next((i for i in range(start + 1, len(body)) if body[i].get('heading')), len(body))
         content = [r for r in body[start:end] if r['text']]
         pages = content[-1]['end_page'] - content[0]['page'] + 1
-        if pages > max_pages or (min_pages and pages < min_pages and work_type in (None, 'bachelor', 'master', 'specialist', 'kp', 'dp', 'kr', 'nkr')):
+        if pages > max_pages or (min_pages and pages < min_pages and work_type in (None, 'bachelor', 'master', 'specialist', 'kp', 'dp', 'kr', 'nkr_dissertation')):
             report.add_warning(f'Раздел «{title}»: фактический объём {pages} стр.; проверьте {"рекомендуемый " if title == "ВВЕДЕНИЕ" else ""}объём по СТО п. {"6.3.6" if title in ("АННОТАЦИЯ", "ABSTRACT") else "6.6" if title == "ВВЕДЕНИЕ" else "6.8"}')
+
+
+def caption_record_before_table(records, start):
+    """Общая единица над таблицей принадлежит таблице, а не основному тексту."""
+    from .table_text import is_table_unit_label
+    preceding = [r for r in records if r['end'] <= start and r['text']]
+    if not preceding:
+        return None
+    nearest = preceding[-1]
+    if cfg.RE_TABLE_CAPTION.match(nearest['text']):
+        return nearest
+    if is_table_unit_label(nearest['text']) and len(preceding) > 1:
+        caption = preceding[-2]
+        if cfg.RE_TABLE_CAPTION.match(caption['text']):
+            nearest['caption'] = True
+            return caption
+    return None
 
 
 def check_word_layout(document, report, work_type=None):
@@ -199,7 +216,7 @@ def check_word_layout(document, report, work_type=None):
                                         caption_page=page, caption_object_page=image['end_page']))
     for table in document.Tables:
         start = int(table.Range.Start)
-        prior = next((r for r in reversed(records) if r['end'] <= start and r['text']), None)
+        prior = caption_record_before_table(records, start)
         match = cfg.RE_TABLE_CAPTION.match(prior['text']) if prior else None
         if match:
             objects.append(dict(kind='tab', number=match.group(2), start=start,

@@ -52,7 +52,7 @@ def has_structured_toc(doc):
     return False
 
 
-def reference_paragraphs(doc, items, include_appendix=True, include_captions=False):
+def reference_paragraphs(doc, items, include_appendix=True, include_captions=False, include_formulas=False):
     """Основной текст и ячейки, включая вложенные таблицы, но не оглавление."""
     metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
     zone = 'TITLE_ASSIGNMENT'
@@ -61,6 +61,8 @@ def reference_paragraphs(doc, items, include_appendix=True, include_captions=Fal
                 'FORMULA', 'CODE_BLOCK', 'APPENDIX_HEADING', 'STRUCTURAL_HEADING'}
     if include_captions:
         excluded -= {'TABLE_CAPTION', 'FIGURE_CAPTION', 'DRAWING_WITH_CAPTION'}
+    if include_formulas:
+        excluded.discard('FORMULA')
     for block in doc._body._element:
         if block in metadata:
             zone, kind = metadata[block]
@@ -76,7 +78,7 @@ def reference_paragraphs(doc, items, include_appendix=True, include_captions=Fal
 def citation_paragraphs(doc, items):
     """Источники могут цитироваться в подписях и сносках; это не ссылки на сам рисунок."""
     from docx.oxml import parse_xml
-    yield from reference_paragraphs(doc, items, include_captions=True)
+    yield from reference_paragraphs(doc, items, include_captions=True, include_formulas=True)
     for part in doc.part.package.parts:
         if str(part.partname) not in ('/word/footnotes.xml', '/word/endnotes.xml'):
             continue
@@ -120,15 +122,20 @@ def bibliography_issues(text):
     issues = []
     if re.search(r'(?<!\s)//|//(?!\s)', plain):
         issues.append('разделитель «//» должен отделяться пробелами с обеих сторон « // » (СТО Приложение Т)')
-    if re.search(r'(?:[а-яёa-z]|\.)(?:\s*:\s*)(?=[а-яёa-z])', plain, re.IGNORECASE):
-        # Проверяем каждый разделитель, а не наличие хотя бы одного правильного.
-        for match in re.finditer(r'(?<=[а-яёa-z.])\s*:\s*(?=[а-яёa-z])', plain, re.IGNORECASE):
-            if match.group() != ' : ':
-                issues.append('двоеточие в библиографическом описании должно отделяться пробелами « : » (СТО Приложение Т)')
-                break
-    electronic = bool(re.search(r'https?://|www\.|электронный ресурс|режим доступа|\bURL\b', text, re.IGNORECASE))
-    if electronic and not re.search(r'дата\s+обращения\s*:?\s*\d{1,2}\.\d{1,2}\.\d{4}\b', text, re.IGNORECASE):
+    # Двоеточие внутри заглавия и примечания — авторская пунктуация.
+    # Проверяем только распознаваемые области выходных данных и вида текста.
+    colon_areas = [
+        r'(?:\.\s+(?:[–—-]\s*)?)[А-ЯЁA-Z][\w.\-]*(?:\s+[\w.\-]+){0,3}'
+        r'(?P<separator>\s*:\s*)[^:;/–—\n]+,\s*(?:1[5-9]\d{2}|20\d{2}|21\d{2})\b',
+        r'\b(?:Текст|text)(?P<separator>\s*:\s*)(?:электронный|непосредственный|electronic|direct)\b',
+    ]
+    if any(match.group('separator') != ' : ' for pattern in colon_areas
+           for match in re.finditer(pattern, plain, re.I)):
+        issues.append('двоеточие в библиографическом описании должно отделяться пробелами « : » (СТО Приложение Т)')
+    electronic = bool(re.search(r'https?://|www\.|режим доступа|\bURL\b', text, re.IGNORECASE))
+    from .bibliography_checks import has_access_date
+    if electronic and not has_access_date(text):
         issues.append('для электронного ресурса рекомендуется указать дату обращения в формате ДД.ММ.ГГГГ (СТО Приложение Т)')
-    if not electronic and not re.search(r'\b(?:1[5-9]\d{2}|20\d{2})\b', text):
+    if not electronic and not re.search(r'\b(?:1[5-9]\d{2}|20\d{2}|21\d{2})\b|б\.\s*г\.|без\s+года', text, re.I):
         issues.append('не указан год издания; проверьте библиографическое описание (СТО п. 7.9)')
     return issues

@@ -7,6 +7,44 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
 
+def figure_caption_chain(paragraph, doc=None):
+    """Ищет подпись через пустые строки и явную экспликацию рисунка.
+
+    Обычный текст и пункты вида «1. Текст» заканчивают поиск. Название
+    существующей подписи не извлекается из произвольного соседнего текста.
+    """
+    from .captions import figure_caption_text
+    from .config import RE_FIGURE_CAPTION
+    from .xml_helpers import has_drawing
+    chain = []
+    node = paragraph._p.getnext()
+    while node is not None and node.tag == qn('w:p'):
+        following = Paragraph(node, doc._body if doc is not None else paragraph._parent)
+        if node.xpath('./w:pPr/w:sectPr'):
+            break
+        value = figure_caption_text(following).strip()
+        if RE_FIGURE_CAPTION.match(value):
+            return chain + [following]
+        if has_drawing(following):
+            if value:
+                break
+            chain.append(following)
+            node = node.getnext()
+            continue
+        style = (getattr(following.style, 'name', '') or '').lower()
+        if (any(word in style for word in ('heading', 'заголовок'))
+                or node.xpath('./w:pPr/w:outlineLvl[not(@w:val="9")] | ./w:pPr/w:numPr')):
+            break
+        explanation = bool(re.match(r'^(?:[а-яёa-zα-ω]|\d+)\s*[–—−-]\s*\S', value, re.I))
+        math = bool(node.xpath('.//m:oMath | .//m:oMathPara'))
+        where = bool(chain and re.match(r'^где\b', value, re.I))
+        if value and not (explanation or math or where):
+            break
+        chain.append(following)
+        node = node.getnext()
+    return []
+
+
 def _automatic_inline_picture(anchor):
     return anchor.get('behindDoc', '0') == '0' and (
         anchor.find(qn('wp:wrapTopAndBottom')) is not None or anchor.find(qn('wp:wrapNone')) is not None)
@@ -54,6 +92,8 @@ def _shared_figure_caption(paragraph, doc):
     from .embedded_captions import embedded_captions
     from .xml_helpers import has_drawing
     if any(embedded_captions(paragraph)) or unlabelled_figure_caption(paragraph):
+        return True
+    if figure_caption_chain(paragraph, doc):
         return True
     node = paragraph._p.getnext()
     while node is not None and node.tag == qn('w:p'):
@@ -178,25 +218,15 @@ def keep_figure_captions_together(doc, paragraphs=None):
         if RE_FIGURE_CAPTION.match(figure_caption_text(paragraph)):
             paragraph.paragraph_format.keep_together = True
             continue
-        chain = [paragraph]
-        node = paragraph._p.getnext()
-        while node is not None and node.tag == qn('w:p'):
-            next_p = Paragraph(node, doc._body)
-            if next_p._p.xpath('.//w:sectPr'):
-                break
-            value = figure_caption_text(next_p).strip()
-            if RE_FIGURE_CAPTION.match(value):
-                for member in chain:
-                    member.paragraph_format.keep_with_next = True
-                    member.paragraph_format.keep_together = True
-                next_p.paragraph_format.keep_together = True
-                next_p.paragraph_format.keep_with_next = False
-                next_p.paragraph_format.page_break_before = False
-                break
-            if value and not has_drawing(next_p):
-                break
-            chain.append(next_p)
-            node = node.getnext()
+        chain = figure_caption_chain(paragraph, doc)
+        if chain:
+            for member in [paragraph] + chain[:-1]:
+                member.paragraph_format.keep_with_next = True
+                member.paragraph_format.keep_together = True
+            caption = chain[-1]
+            caption.paragraph_format.keep_together = True
+            caption.paragraph_format.keep_with_next = False
+            caption.paragraph_format.page_break_before = False
 
 
 def normalize_floating_figures(items, enabled, report):
@@ -205,7 +235,8 @@ def normalize_floating_figures(items, enabled, report):
         if not anchors or zone.value not in ('BODY', 'APPENDIX'):
             continue
         following = next((pt.value for _, _, pt, _ in items[index + 1:] if pt.value != 'EMPTY'), None)
-        recognized = kind.value == 'DRAWING_WITH_CAPTION' or (not p.text.strip() and following == 'FIGURE_CAPTION')
+        recognized = kind.value == 'DRAWING_WITH_CAPTION' or (not p.text.strip() and (
+            following == 'FIGURE_CAPTION' or bool(figure_caption_chain(p))))
         if not enabled and not (len(anchors) == 1 and _automatic_inline_picture(anchors[0])):
             report.add_warning(f'Абзац {index + 1}: плавающий рисунок; проверьте положение или используйте --inline-figures')
             continue

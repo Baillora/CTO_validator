@@ -134,3 +134,7 @@ jobs:
       - name: Курсовая с оглавлением SDT, смешанной нумерацией и SQL
         shell: pwsh
         run: python -m unittest tests.test_coursework_regressions -v
+
+      - name: Повторная сверка СТО (структура, объекты, формулы, источники и поля)
+        shell: pwsh
+        run: python -m unittest discover -s tests -p "test_*recheck.py" -v

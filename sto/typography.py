@@ -104,24 +104,17 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     # приводим их к базовым кавычкам, затем конвертируем в канонические «...» с защитой дюймов (24", 3.5")
     text = text.replace('“', '"').replace('”', '"').replace('„', '"')
 
-    if in_quotes_state is not None:
-        chars = list(text)
-        for i, ch in enumerate(chars):
-            if ch == '"':
-                # Если перед кавычкой стоит цифра - это дюйм, не трогаем
-                if i > 0 and chars[i - 1].isdigit():
-                    continue
-
-                if not in_quotes_state[0]:
-                    chars[i] = '«'
-                    in_quotes_state[0] = True
-                else:
-                    chars[i] = '»'
-                    in_quotes_state[0] = False
-        text = "".join(chars)
-    else:
-        text = re.sub(r'(^|[\s\(\[\{])"([^\s"])', r'\1«\2', text)
-        text = re.sub(r'([^\s"\d])"([\s\)\],;:\.\?!]|$)', r'\1»\2', text)
+    quote_state = in_quotes_state if in_quotes_state is not None else [False]
+    chars = list(text)
+    for i, ch in enumerate(chars):
+        if ch == '"':
+            # Цифра перед знаком дюйма не означает закрывающую кавычку.
+            # Но уже открытое название «Модель 24» должно закрываться.
+            if i > 0 and chars[i - 1].isdigit() and not quote_state[0]:
+                continue
+            chars[i] = '»' if quote_state[0] else '«'
+            quote_state[0] = not quote_state[0]
+    text = ''.join(chars)
 
     # Восстановление пропущенного пробела после расширений и имен файлов (postgresql.confвключается -> postgresql.conf включается)
     text = re.sub(r'([a-zA-Z0-9]\.[a-zA-Z]{2,5})([а-яёА-ЯЁ]{3,})', r'\1 \2', text)

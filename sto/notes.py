@@ -20,6 +20,23 @@ def _child(parent, name, **attrs):
     return node
 
 
+def _font(props):
+    fonts = _child(props, 'rFonts', ascii=cfg.PRIMARY_FONT, hAnsi=cfg.PRIMARY_FONT,
+                   cs=cfg.PRIMARY_FONT, eastAsia=cfg.PRIMARY_FONT)
+    for name in ('asciiTheme', 'hAnsiTheme', 'eastAsiaTheme', 'cstheme', 'csTheme'):
+        fonts.attrib.pop(qn('w:' + name), None)
+
+
+def _footnote_properties(props):
+    position = _child(props, 'pos', val='pageBottom')
+    number_format = _child(props, 'numFmt', val='decimal')
+    # Порядок CT_FtnProps: pos, numFmt, numStart, numRestart.
+    props.remove(position)
+    props.insert(0, position)
+    props.remove(number_format)
+    props.insert(1, number_format)
+
+
 def _marker(reference, style_id):
     original = reference.getparent()
     if original.tag != qn('w:r'):
@@ -50,7 +67,7 @@ def _marker(reference, style_id):
     _child(props, 'vertAlign', val='superscript')
     _child(props, 'sz', val='20')
     _child(props, 'szCs', val='20')
-    _child(props, 'rFonts', ascii=cfg.PRIMARY_FONT, hAnsi=cfg.PRIMARY_FONT, cs=cfg.PRIMARY_FONT)
+    _font(props)
     from .xml_helpers import sort_rpr_elements
     sort_rpr_elements(props)
 
@@ -61,16 +78,17 @@ def format_notes(doc):
     if style is None:
         style = doc.styles.add_style('Footnote Reference', WD_STYLE_TYPE.CHARACTER)
     style.font.name, style.font.size, style.font.superscript = cfg.PRIMARY_FONT, Pt(10), True
+    _font(style.element.get_or_add_rPr())
     for reference in list(doc._element.xpath('.//w:footnoteReference')):
         _marker(reference, style.style_id)
         if reference.get(qn('w:customMarkFollows')) in ('1', 'true', 'on'):
             warnings.append('Сохранен авторский знак сноски; СТО п. 7.8.3 предусматривает арабскую надстрочную цифру')
     settings = doc.settings.element
-    _child(_child(settings, 'footnotePr'), 'numFmt', val='decimal')
+    _footnote_properties(_child(settings, 'footnotePr'))
     for section in doc.sections:
         pr = section._sectPr.find(qn('w:footnotePr'))
         if pr is not None:
-            _child(pr, 'numFmt', val='decimal')
+            _footnote_properties(pr)
     for rel in doc.part.rels.values():
         if not str(rel.reltype).endswith('/footnotes'):
             continue
@@ -119,7 +137,7 @@ def format_notes(doc):
                     if props is None:
                         props = OxmlElement('w:rPr')
                         run.insert(0, props)
-                    _child(props, 'rFonts', ascii=cfg.PRIMARY_FONT, hAnsi=cfg.PRIMARY_FONT, cs=cfg.PRIMARY_FONT)
+                    _font(props)
                     _child(props, 'sz', val='20')
                     _child(props, 'szCs', val='20')
                     sort_rpr_elements(props)

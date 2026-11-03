@@ -50,8 +50,9 @@ def clean_spaces(text: str) -> str:
     if not text:
         return ""
     text = re.sub(r'\s+', ' ', str(text).strip())
-    # Убираем пробелы перед запятой, точкой, точкой с запятой (двоеточие ':' сохраняет пробел по СТО)
-    text = re.sub(r'\s+([,.;?!])', r'\1', text)
+    # Двоеточие и точка с запятой могут быть предписанными разделителями
+    # библиографических областей; их авторские пробелы сохраняем.
+    text = re.sub(r'\s+([,.?!])', r'\1', text)
     return text.strip()
 
 
@@ -69,6 +70,16 @@ def join_bib_parts(parts: List[str]) -> str:
             s += "."
         cleaned_parts.append(s)
     return " – ".join(cleaned_parts)
+
+
+def _extent(pages, unit="с."):
+    """Сохраняет составную пагинацию, включая римские и ненумерованные страницы."""
+    value = clean_spaces(pages)
+    if not value:
+        return ""
+    if re.search(r'\b(?:с|c|p|pp)\.', value, re.I):
+        return value
+    return f"{value.rstrip('.')} {unit}"
 
 
 def parse_author(author_raw: str) -> Dict[str, str]:
@@ -89,8 +100,8 @@ def parse_author(author_raw: str) -> Dict[str, str]:
         parts = [p.strip() for p in raw.split(',', 1)]
         surname = parts[0]
         initials_raw = parts[1]
-        inits = re.findall(r'[A-Za-zА-Яа-яЁё]\.?', initials_raw)
-        formatted_inits = ' '.join(f"{ch.rstrip('.')}." for ch in inits if ch.strip('.'))
+        names = re.findall(r'[A-Za-zА-Яа-яЁё]+', initials_raw)
+        formatted_inits = ' '.join(f"{name[0]}." for name in names)
         return {'surname': surname, 'initials': formatted_inits}
 
     words = raw.split()
@@ -251,9 +262,7 @@ def format_book(
 
     # Количество страниц
     if pages:
-        p_clean = re.sub(r'[^\d]', '', str(pages))
-        if p_clean:
-            parts.append(f"{p_clean} с.")
+        parts.append(_extent(pages))
 
     # Сведения о носителе
     if is_electronic:
@@ -425,9 +434,7 @@ def format_law(
         pub_block = _publication_block(city, publisher, year)
         parts.append(pub_block)
         if pages:
-            p_clean = re.sub(r'[^\d]', '', str(pages))
-            if p_clean:
-                parts.append(f"{p_clean} с.")
+            parts.append(_extent(pages))
         parts.append("Текст : непосредственный")
     else:
         parts.append("Текст : электронный")
@@ -467,9 +474,7 @@ def format_standard(
         pub_block = _publication_block(city, publisher, year)
         parts.append(pub_block)
         if pages:
-            p_clean = re.sub(r'[^\d]', '', str(pages))
-            if p_clean:
-                parts.append(f"{p_clean} с.")
+            parts.append(_extent(pages))
         parts.append("Текст : непосредственный")
     else:
         parts.append("Текст : электронный")
@@ -583,9 +588,7 @@ def format_dissertation(
     parts.append(city_year)
 
     if pages:
-        p_clean = re.sub(r'[^\d]', '', str(pages))
-        if p_clean:
-            parts.append(f"{p_clean} с.")
+        parts.append(_extent(pages))
 
     parts.append("Текст : непосредственный")
     return join_bib_parts(parts)
@@ -636,9 +639,7 @@ def format_patent(
 
     parts = [head]
     if pages:
-        p_clean = re.sub(r'[^\d]', '', str(pages))
-        if p_clean:
-            parts.append(f"{p_clean} с.")
+        parts.append(_extent(pages))
     parts.append("Текст : непосредственный")
 
     return join_bib_parts(parts)
@@ -690,9 +691,7 @@ def format_foreign(
         if pub_block:
             parts.append(pub_block)
         if pages:
-            p_clean = re.sub(r'[^\d]', '', str(pages))
-            if p_clean:
-                parts.append(f"{p_clean} p.")
+            parts.append(_extent(pages, "p."))
 
     if url:
         url_part = f"URL: {clean_spaces(url)}"
@@ -716,17 +715,22 @@ def detect_category(entry: str) -> SourceCategory:
     """
     text = entry.strip()
 
-    # 1. Иностранный источник (если первые 20 символов на латинице)
-    words = re.findall(r'[A-Za-zА-Яа-яЁё]+', text)
+    # Язык автора/заглавия не определяется русским названием ЭБС,
+    # местом издания или примечанием о доступе в конце описания.
+    language_area = re.split(r'\s+/\s+|\.\s*[–—-]\s+', text, maxsplit=1)[0]
+    words = re.findall(r'[A-Za-zА-Яа-яЁё]+', language_area)
     if words and re.match(r'^[A-Za-z]', words[0]):
         # Проверяем, преобладают ли латинские буквы
-        latin_count = len(re.findall(r'[A-Za-z]', text))
-        cyr_count = len(re.findall(r'[А-Яа-яЁё]', text))
+        latin_count = len(re.findall(r'[A-Za-z]', language_area))
+        cyr_count = len(re.findall(r'[А-Яа-яЁё]', language_area))
         if latin_count > cyr_count:
             return SourceCategory.FOREIGN
 
     # 2. Официальные документы и законы
-    if re.search(r'(?:Российская Федерация\.\s*Законы|Федеральный закон|Указ Президента|Постановление Правительства|Кодекс Российской Федерации|Конституция Российской)', text, re.I):
+    educational = re.search(r':\s*(?:учебник|учебн\w*\s+пособие|монография|комментарий)\b', text, re.I)
+    official_heading = re.match(r'^(?:Российская Федерация\.\s*Законы\b|Конституция Российской Федерации\b|(?:[А-ЯЁа-яё-]+\s+){0,3}кодекс Российской Федерации\b)', text, re.I)
+    official_record = re.search(r'(?:^|:\s*)(?:Федеральный\s+(?:конституционный\s+)?закон|Закон\b[^:;.]*|Указ\b[^:;.]*|Постановление\b[^:;.]*)(?:\s+от\s+\d|\s+№\s*\d)', text, re.I)
+    if not educational and (official_heading or official_record):
         return SourceCategory.OFFICIAL
 
     # 3. Стандарты
@@ -734,11 +738,18 @@ def detect_category(entry: str) -> SourceCategory:
         return SourceCategory.STANDARDS
 
     # 4. Веб-сайты (без бумажного аналога)
-    if re.search(r'Текст\s*:\s*электронный', text, re.I) and ('//' in text or 'URL:' in text) and not re.search(r'Журнал|Вестник|Сборник|с\.|стр\.', text, re.I):
+    if re.search(r'Текст\s*:\s*электронный', text, re.I) and ('//' in text or 'URL:' in text) and not re.search(r'\b(?:Журнал|Вестник|Сборник)\b|\b[СсCc]\.\s*\d|\d+\s*[сc]\.', text, re.I):
         return SourceCategory.WEB
 
     # 5. Литературные источники по умолчанию
     return SourceCategory.LITERATURE
+
+
+def bibliography_group_key(entry):
+    """Обязательные группы 7.9.3 и отдельный иностранный ряд 7.9.4."""
+    category = detect_category(entry)
+    return (category == SourceCategory.FOREIGN,
+            {SourceCategory.OFFICIAL: 0, SourceCategory.WEB: 2}.get(category, 1))
 
 
 def sort_bibliography(entries: List[str], sort_mode: str = "sto") -> List[str]:
@@ -746,9 +757,9 @@ def sort_bibliography(entries: List[str], sort_mode: str = "sto") -> List[str]:
     Сортирует список библиографических записей по требованиям СТО 7.5.04–2019 (п. 7.9.3, 7.9.4):
       - 'sto': по категориям СТО (Официальные -> Стандарты -> Литература -> Электронные -> Иностранные),
                внутри каждой группы - по алфавиту.
-      - 'alpha': строгий алфавитный порядок (русские А-Я, затем иностранные A-Z).
+      - 'alpha': алфавитный порядок внутри обязательных групп СТО.
       - 'as_is': сохранять порядок добавления/упоминания (п. 7.9.3).
-      - 'chrono': по году издания, иностранные после русскоязычных.
+      - 'chrono': по году издания внутри обязательных групп СТО.
     """
     clean_entries = [clean_spaces(e) for e in entries if clean_spaces(e)]
 
@@ -768,21 +779,16 @@ def sort_bibliography(entries: List[str], sort_mode: str = "sto") -> List[str]:
 
     if sort_mode == 'chrono':
         def chronological_key(item):
-            publication = re.sub(r'\([^)]*дата обращения[^)]*\)|https?://\S+', '', item, flags=re.I)
+            publication = re.sub(r'\([^)]*(?:дата\s+обращения|accessed|access\s+date|date\s+of\s+access)[^)]*\)|(?:https?://|www\.)\S+', '', item, flags=re.I)
+            # Год оригинала в примечании о переводе относится к другому
+            # изданию, а не к описываемому документу (пример приложения Т).
+            publication = re.split(r'\b(?:Перевод\s+изд\.|Пер\.\s+изд\.)', publication, maxsplit=1, flags=re.I)[0]
             years = re.findall(r'\b(?:1[5-9]\d{2}|20\d{2})\b', publication)
-            return (detect_category(item) == SourceCategory.FOREIGN, int(years[-1]) if years else 9999, get_sort_key(item))
+            return (bibliography_group_key(item), int(years[-1]) if years else 9999, get_sort_key(item))
         return sorted(clean_entries, key=chronological_key)
 
     if sort_mode == "alpha":
-        # Делим на русские и иностранные по п. 7.9.4
-        cyrillic = []
-        foreign = []
-        for e in clean_entries:
-            if detect_category(e) == SourceCategory.FOREIGN:
-                foreign.append(e)
-            else:
-                cyrillic.append(e)
-        return sorted(cyrillic, key=get_sort_key) + sorted(foreign, key=get_sort_key)
+        return sorted(clean_entries, key=lambda item: (bibliography_group_key(item), get_sort_key(item)))
 
     # Режим 'sto' (по академическим группам СТО 7.5.04–2019 п. 7.9.3, 7.9.4)
     groups: Dict[SourceCategory, List[str]] = {
@@ -1278,12 +1284,16 @@ def interactive_bibliography_cli():
 
             print("\nВыберите способ сортировки:")
             print(f"  {cyan(bold('[1]'))} По академическим группам СТО (Законы -> Стандарты -> Литература -> Сайты -> Иностранные) [СТО 7.5.04–2019]")
-            print(f"  {cyan(bold('[2]'))} Сквозной алфавитный порядок (А–Я, затем A–Z)")
+            print(f"  {cyan(bold('[2]'))} Алфавитный порядок внутри групп СТО")
             print(f"  {cyan(bold('[3]'))} В порядке добавления / упоминания в тексте")
-            print(f"  {cyan(bold('[4]'))} По году издания (хронологический порядок)")
+            print(f"  {cyan(bold('[4]'))} По году издания внутри групп СТО")
             s_choice = input("Ваш выбор [1, 2, 3, 4, по умолчанию 1]: ").strip()
             sort_map = {'1': 'sto', '2': 'alpha', '3': 'as_is', '4': 'chrono', '': 'sto'}
             mode = sort_map.get(s_choice, 'sto')
+            if mode == 'as_is':
+                groups = [bibliography_group_key(source) for source in sources]
+                if groups != sorted(groups):
+                    print(yellow('[!] Сохранён порядок добавления; он нарушает последовательность групп источников по СТО п. 7.9.3–7.9.4.'))
 
             out_docx = input("Путь к файлу DOCX [по умолчанию 'список_литературы.docx']: ").strip().strip('"').strip("'") or "список_литературы.docx"
             saved_docx = create_bibliography_docx(sources, out_docx, sort_mode=mode)

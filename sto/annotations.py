@@ -7,7 +7,7 @@ from .validation_helpers import read_visible_text
 
 KEYWORDS = re.compile(r'^\s*(ключевые\s+слова|key\s*words)\s*[:—–-]?\s*(.*)$', re.I | re.S)
 COUNTER = re.compile(r'(?<![\w])(?P<number>\d+|_{2,})\s*(?P<unit>страниц[а-яё]*|лист[а-яё]*|с\.|стр\.|таблиц[а-яё]*|табл\.|рисун[а-яё]*|иллюстраци[а-яё]*|рис\.|приложени[а-яё]*|прил\.|источник[а-яё]*|pages?|tables?|figures?|append(?:ix|ices|ixes)|sources?)(?!\w)', re.I)
-REVERSE_SOURCE = re.compile(r'(?:использованных\s+источников|источников)\s*[-–—:=]?\s*(\d+|_{2,})(?!\d)', re.I)
+REVERSE_SOURCE = re.compile(r'(?:использованных\s+источников|источников|sources?(?:\s+used)?)\s*[-–—:=]?\s*(\d+|_{2,})(?!\d)', re.I)
 LABELS = {'pages_count': 'объём в страницах', 'tables_count': 'таблицы', 'figures_count': 'рисунки',
           'appendices_count': 'приложения', 'sources_count': 'источники'}
 WORK_LABEL = r'(?:(?:(?:данная|курсовая|дипломная|бакалаврская|выпускная(?:\s+квалификационная)?)\s+)?работа|(?:магистерская\s+)?диссертация|пояснительная\s+записка)'

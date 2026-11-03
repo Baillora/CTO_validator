@@ -291,7 +291,7 @@ def enable_update_fields_on_open(doc):
 def clear_footer(footer):
     """
     Полностью очищает колонтитул от старых номеров, блоков <w:sdt>, лишних абзацев и таблиц,
-    оставляя ровно один пустой абзац w:p с его свойствами w:pPr.
+    оставляя ровно один абзац номера страницы без старых отступов и рамок.
     """
     if footer is None or getattr(footer, '_element', None) is None:
         return
@@ -310,19 +310,37 @@ def clear_footer(footer):
         if child is not p_elm:
             f_elm.remove(child)
 
-    # 2. Внутри p_elm сохраняем только w:pPr, удаляя ВСЕ остальные дочерние элементы
-    pPr = p_elm.find(qn('w:pPr'))
+    # 2. Старый pPr может содержать смещение, текстовую рамку или нумерацию.
     for child in list(p_elm):
-        if child is not pPr:
-            p_elm.remove(child)
+        p_elm.remove(child)
 
     p = footer.paragraphs[0]
+    try:
+        p.style = 'Footer'
+        # Рамка из исходного Footer или его родительского стиля также смещает
+        # PAGE. Канонический стиль номера не наследует плавающее размещение.
+        p.style.base_style = None
+        style_props = p.style.element.find(qn('w:pPr'))
+        if style_props is not None:
+            for frame in list(style_props.findall(qn('w:framePr'))):
+                style_props.remove(frame)
+    except KeyError:
+        pass
     p.text = ""
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.line_spacing = 1.0
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(0)
     p.paragraph_format.first_line_indent = Mm(0)
+    p.paragraph_format.left_indent = Mm(0)
+    p.paragraph_format.right_indent = Mm(0)
+    props = p._p.get_or_add_pPr()
+    ind = props.find(qn('w:ind'))
+    # Прямые нули отменяют также смещения, унаследованные от стиля.
+    for name in ('leftChars', 'rightChars', 'firstLineChars', 'hangingChars', 'start', 'end', 'startChars', 'endChars'):
+        ind.set(qn('w:' + name), '0')
+    props.get_or_add_numPr().get_or_add_numId().val = 0
+    sort_ppr_elements(props)
 
 
 def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_FOOTER):
@@ -362,6 +380,7 @@ def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt
     if szCs_p is None:
         szCs_p = OxmlElement('w:szCs')
         rPr_p.append(szCs_p)
+    szCs_p.set(qn('w:val'), half_points)
     sort_rpr_elements(rPr_p)
     sort_ppr_elements(pPr)
 
@@ -480,7 +499,7 @@ def add_right_tab_stop(paragraph, position_mm: float = cfg.CONTENT_WIDTH_MM, lea
 
 def detect_header_row_count(table) -> int:
     """
-    Определяет количество строк шапки таблицы (1 или 2).
+    Определяет число явно отмеченных строк шапки или распознаёт 1–2 строки.
     Двухэтажная шапка (2 строки) определяется наличием:
     - w:tblHeader на 2-й строке
     - объединенных ячеек по вертикали (w:vMerge continuation в строке 1),
@@ -490,7 +509,17 @@ def detect_header_row_count(table) -> int:
     if table is None or len(table.rows) < 2:
         return 1
 
-    # 1. Если на второй строке явно прописан tblHeader
+    # Явная непрерывная шапка Word может иметь любое число строк.
+    explicit = 0
+    for row in table.rows:
+        flag = row._tr.get_or_add_trPr().find(qn('w:tblHeader'))
+        if flag is None or flag.get(qn('w:val')) in ('0', 'false', 'off'):
+            break
+        explicit += 1
+    if explicit > 1:
+        return explicit
+
+    # Совместимость с документами, где отмечена только вторая строка.
     trPr1 = table.rows[1]._tr.get_or_add_trPr()
     header_flag = trPr1.find(qn('w:tblHeader'))
     if header_flag is not None and header_flag.get(qn('w:val')) not in ('0', 'false', 'off'):
@@ -780,6 +809,10 @@ def normalize_numbering_bullet_markers(doc):
                 if ind is None:
                     ind = OxmlElement('w:ind')
                     pPr.append(ind)
+                # hanging перекрывает firstLine, а символьные и start-отступы
+                # могут перекрывать заданные значения в твипах.
+                for attr in ('hanging', 'hangingChars', 'firstLineChars', 'leftChars', 'start', 'startChars'):
+                    ind.attrib.pop(qn('w:' + attr), None)
                 ind.set(qn('w:left'), '0')
                 ind.set(qn('w:firstLine'), '709')
     except Exception:

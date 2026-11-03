@@ -6,7 +6,7 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 from lxml.etree import tostring
-from .bibliography import clean_spaces, sort_bibliography
+from .bibliography import bibliography_group_key, clean_spaces, sort_bibliography
 from .reference_lists import resolve_reference_labels
 from .safe_text import replace_text, visible_text
 from .validation_helpers import reference_paragraphs
@@ -42,7 +42,7 @@ def remap_citations(text, mapping):
         if updated != match.group() and match.start() and re.match(r'\w', text[match.start() - 1]):
             raise ValueError('числовой индекс или отсылка без разделяющего пробела: ' + match.group())
         return updated
-    return re.sub(r'\[([^\[\]\n]{1,100})\]', replace, text)
+    return re.sub(r'\[([^\[\]\n]+)\]', replace, text)
 
 
 def reorder_bibliography(doc, items, mode, report):
@@ -82,7 +82,7 @@ def reorder_bibliography(doc, items, mode, report):
             text = ''.join(node.text or '' for node in box.iter(qn('w:t')))
             if remap_citations(text, mapping) != text:
                 raise ValueError('изменяемая отсылка находится в текстовом поле')
-        for paragraph in reference_paragraphs(doc, items, include_captions=True):
+        for paragraph in reference_paragraphs(doc, items, include_captions=True, include_formulas=True):
             text = visible_text(paragraph)
             updated = remap_citations(text, mapping)
             if updated != text:
@@ -132,5 +132,11 @@ def reorder_bibliography(doc, items, mode, report):
     for part, root in notes:
         part._blob = tostring(root, encoding='UTF-8', xml_declaration=True, standalone=True)
     report.add_auto_fixed(f'Список источников перестроен ({mode}); отсылки согласованы с новой нумерацией: {mapping}')
+    if mode == 'as_is':
+        groups = [bibliography_group_key(body) for _, _, _, body, _ in ordered]
+        if groups != sorted(groups):
+            report.add_warning('Сохранён исходный порядок источников; он нарушает последовательность '
+                               'групп по СТО п. 7.9.3–7.9.4. Выберите перестановку внутри групп СТО '
+                               'или согласуйте порядок списка.')
     report.set_check('Перестановка источников', 'fixed', 'Проверены номера и обновлены текстовые отсылки, включая сноски.')
     return True

@@ -13,7 +13,7 @@
 """
 from sto.colors import debug_exception
 from sto.captions import figure_caption_text, figure_caption_label
-from .validation_helpers import (read_visible_text, reference_paragraphs, normalize_title,
+from .validation_helpers import (read_visible_text, reference_paragraphs,
                                  extract_appendix_references, extract_formula_references,
                                  bibliography_issues, has_unit_spacing_issue, has_structured_toc)
 import os
@@ -291,7 +291,8 @@ def extract_citation_sources(text: str) -> set:
     - Ссылки с томами и выпусками: [1, Т. 2, с. 15]
     """
     sources = set()
-    for m in re.finditer(r'\[([^\[\]\n]{1,100})\]', text):
+    text = re.sub(r'(?:https?://|www\.)\S+|`[^`\n]+`', '', text)
+    for m in re.finditer(r'\[([^\[\]\n]+)\]', text):
         inside = m.group(1).strip()
         # Ссылка на литературу должна начинаться с номера источника
         if not re.match(r'^\d', inside):
@@ -415,8 +416,11 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         if work_type in ('kp', 'dp') and sec.right_margin is not None and abs(sec.right_margin.mm - 10) < 1:
             bottom = 60 if sec.bottom_margin is not None and abs(sec.bottom_margin.mm - 60) < 1 else 35
             expected_margins = (25, 10, 20, bottom)
-        if any(value is None or abs(value.mm - expected) > 1.0
-               for value, expected in zip(margins, expected_margins)):
+        mirror = doc.settings.element.find(qn('w:mirrorMargins'))
+        mirrored = mirror is not None and mirror.get(qn('w:val'), '1') not in ('0', 'false', 'off')
+        if (any(value is None or abs(value.mm - expected) > 1.0
+                for value, expected in zip(margins, expected_margins))
+                or bool(sec.gutter) or mirrored):
             report.propose_fix('margins',
                 f"Секция {i + 1}: исходные поля документа не соответствовали СТО п. 7.1.4 "
                 "(25 / 15 / 20 / 20 мм). Исправлено скриптом")
@@ -458,7 +462,6 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     title_consecutive_empty = 0
     max_title_consecutive_empty = 0
     manual_toc_entries = []
-    actual_headings = []
     current_structural_name = ""
 
     for idx, (p, zone, p_type, meta) in enumerate(classified_items, start=1):
@@ -467,6 +470,13 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         if meta.get('missing_where'):
             report.propose_fix('where', f'Абзац {idx}: перед первым пояснением символа формулы добавлено «где» (СТО п. 7.5.5)')
+
+        if p_type.value == 'APPENDIX_SEPARATOR':
+            from .page_layout import section_for_block
+            section = section_for_block(doc, p)
+            if section.page_width is not None and section.page_height is not None and (
+                    abs(section.page_width.mm - 210) > 2 or abs(section.page_height.mm - 297) > 2):
+                report.propose_fix('page_size', f'Лист-разделитель «ПРИЛОЖЕНИЯ» приведён к A4 (СТО п. 7.10.8)')
 
         # Контроль пустых строк на титульном листе и проверка шапки (п. 7.1.2 СТО)
         if zone.value == "TITLE_ASSIGNMENT":
@@ -622,21 +632,21 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             current_structural_name = meta.get('title', text).upper()
 
         if zone.value == "TOC_ABBR" and any(k in current_structural_name for k in ['СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ']):
-            m_toc = re.match(r'^(.*?)(?:\t|\.{2,}|…|\.\s\.\s\.)\s*(\d+)\s*$', text)
+            m_toc = re.match(r'^(.*?)(?:\t|\.{2,}|…|\.\s\.\s\.)\s*(\d+(?:\s*[-–—]\s*\d+)?)\s*$', text)
             if m_toc:
                 t_title = m_toc.group(1).strip()
                 if t_title and not any(k in t_title.upper() for k in ['СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ']):
                     manual_toc_entries.append((t_title, m_toc.group(2)))
-
-        if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4", "STRUCTURAL_HEADING", "APPENDIX_HEADING"):
-            if zone.value not in ("TITLE_ASSIGNMENT", "TOC_ABBR"):
-                actual_headings.append((text, p_type.value))
 
         # 2. Проверка заголовков и подписей на запрещенные сокращения и точки в конце
         if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
             if p_type.value.startswith("HEADING_") and zone.value in ("BODY", "APPENDIX"):
                 if meta.get("number"):
                     section_numbers.append(meta["number"])
+                    if zone.value == 'APPENDIX' and meta.get('appendix_letter'):
+                        prefix = meta['number'].partition('.')[0]
+                        if prefix != meta['appendix_letter']:
+                            report.add_warning(f'Заголовок {meta["number"]} находится в приложении {meta["appendix_letter"]}: номер должен начинаться с обозначения этого приложения (СТО п. 7.10.5); согласуйте исправление с отсылками')
 
             for abbr_pattern in FORBIDDEN_TITLE_ABBREVIATIONS:
                 if re.search(abbr_pattern, text, re.IGNORECASE):
@@ -676,12 +686,16 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             next_p_type = None
             for next_i in range(idx, len(classified_items)):
                 cand_p, cand_z, cand_pt, cand_m = classified_items[next_i]
-                if cand_pt.value != "EMPTY" and cand_p.text.strip():
+                if cand_pt.value != "EMPTY":
                     next_p_type = cand_pt.value
                     break
             if next_p_type == "FORMULA":
-                f_expr = re.sub(r'\s*\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\)\s*$', '', text).strip()
-                if not f_expr.endswith((',', ';')):
+                from .formula_checks import symbol_text
+                from .formula_layout import NUMBER
+                f_expr = NUMBER.sub('', symbol_text(p)).rstrip()
+                if f_expr.endswith(';') and p._p.xpath('.//m:oMath') and not NUMBER.sub('', text).rstrip().endswith(';'):
+                    report.add_warning(f'Строка {idx}: между последовательными формулами требуется запятая (СТО п. 7.5.8); точка с запятой внутри OMML сохранена, проверьте математический объект вручную')
+                elif not f_expr.endswith(','):
                     report.propose_fix('formula_comma',
                         f"Строка {idx}: формулы, следующие одна за другой и не разделенные текстом, разделены запятой (СТО п. 7.5.8)"
                     )
@@ -720,11 +734,11 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 report.propose_fix('figure_caption',
                     f'Строка {idx}: подпись рисунка приведена к формату «{expected}» '
                     '(СТО п. 7.7.3: «Рисунок N – Название», с заглавной буквы, без точки в конце)')
-            if sheet is None or meta.get('number') not in figure_sheets:
+            if sheet in (None, 1) or meta.get('number') not in figure_sheets:
                 report.stats['figures_count'] += 1
             if 'number' in meta:
                 num_val = meta['number']
-                if sheet is None or num_val not in figure_sheets:
+                if sheet in (None, 1) or num_val not in figure_sheets:
                     figure_numbers.append(num_val)
                 if sheet is not None:
                     previous_sheet = figure_sheets.get(num_val, 0)
@@ -733,6 +747,10 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     if sheet > 1 and title.strip():
                         report.add_warning(f'Рисунок {num_val}, лист {sheet}: на продолжении указывают номер рисунка и листа без повторения наименования (СТО п. 7.7.4)')
                     figure_sheets[num_val] = sheet
+                else:
+                    # П. 7.7.4 требует на первой странице номер и название;
+                    # явное «лист 1» в подписи не обязательно.
+                    figure_sheets.setdefault(num_val, 1)
                 if zone.value == "APPENDIX" or meta.get('in_appendix'):
                     app_let = meta.get('appendix_letter')
                     if not re.match(r'^[А-ЯA-Z]\.\d+', num_val):
@@ -778,7 +796,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             clean_entry = re.sub(r'^\s*(?:\d+[\.\)]|\(?\d+\)|[-•*])\s*', '', text).strip()
             cyr_count = len(re.findall(r'[а-яёА-ЯЁ]', clean_entry))
             lat_count = len(re.findall(r'[a-zA-Z]', clean_entry))
-            if lat_count > 5 and cyr_count == 0:
+            from .bibliography import detect_category, SourceCategory
+            if detect_category(clean_entry) == SourceCategory.FOREIGN:
                 saw_foreign_source = True
             elif saw_foreign_source and cyr_count > 5 and cyr_count > lat_count:
                 if not foreign_order_warned:
@@ -849,10 +868,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     from .embedded_captions import figure_records
     figure_numbers, embedded_sheets = [], set()
     for number, sheet in figure_records(doc, classified_items):
-        if sheet is None or number not in embedded_sheets:
+        if sheet in (None, 1) or number not in embedded_sheets:
             figure_numbers.append(number)
-        if sheet is not None:
-            embedded_sheets.add(number)
+        embedded_sheets.add(number)
 
     # 4. Проверка обязательных ссылок в тексте (п. 7.6.7, 7.7.7)
     # Исключаем сами подписи таблиц/рисунков и титульный лист, чтобы исключить самосрабатывание
@@ -951,31 +969,40 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     f"(СТО п. 6.9.1, 7.8.4: все включенные в список источники должны иметь ссылки в тексте)"
                 )
 
-    # Проверка ссылок на приложения в тексте (СТО п. 7.10.2)
+    # Дополнительные рекомендации по отсылкам. Пункт 7.10.2 задаёт
+    # обозначения приложений, но не требует ссылок или порядка упоминания.
     body_paragraphs_text = [read_visible_text(p) for p in reference_paragraphs(doc, classified_items, include_appendix=False)]
     body_text_for_apps = " ".join(body_paragraphs_text)
     app_refs = extract_appendix_references(body_text_for_apps)
     for app_let in sorted(set(app_refs) - set(appendix_letters)):
-        report.add_error(f'Ссылка на несуществующее приложение {app_let} (СТО п. 7.10.2)')
+        report.add_error(f'Ссылка на несуществующее приложение {app_let}: проверьте обозначение и наличие приложения')
     if len(appendix_letters) != len(set(appendix_letters)):
         report.add_error('Обнаружены повторяющиеся обозначения приложений (СТО п. 7.10.2)')
+    valid_letters = [letter for letter in appendix_letters if letter in VALID_APPENDIX_LETTERS]
+    expected_letters = list(VALID_APPENDIX_LETTERS[:len(valid_letters)])
+    if valid_letters != expected_letters:
+        report.add_warning('Нарушена последовательность обозначений приложений: ожидается ' +
+                           ', '.join(expected_letters) + ', указано ' + ', '.join(valid_letters) +
+                           ' (СТО п. 7.10.2: начиная с А, с исключением перечисленных букв); согласуйте обозначения и отсылки')
     first_mentions = list(dict.fromkeys(letter for letter in app_refs if letter in appendix_letters))
     if first_mentions != [letter for letter in appendix_letters if letter in first_mentions]:
-        report.add_warning('Порядок приложений не соответствует порядку первого упоминания в тексте (СТО п. 7.10.2)')
+        report.add_warning('Порядок приложений не соответствует порядку первого упоминания в тексте; рекомендуется проверить удобство отсылок для читателя')
     for app_let in sorted(set(appendix_letters)):
         if not app_let or app_let not in VALID_APPENDIX_LETTERS:
             continue
         if app_let not in app_refs:
             report.add_warning(
                 f"На Приложение {app_let} не найдена ссылка в основном тексте документа "
-                f"(СТО п. 7.10.2: на каждое приложение в тексте должна быть ссылка вида «...приведено в приложении {app_let}»)"
+                f"— рекомендуется добавить отсылку, например: «...приведено в приложении {app_let}»"
             )
 
     for number in sorted(set(extract_formula_references(ref_search_text)) - set(formula_numbers)):
         report.add_error(f'Ссылка на несуществующую формулу ({number}) (СТО п. 7.5.6)')
+    for match in re.finditer(r'\bформул(?:а|е|у|ой|ою)\s*(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\b', ref_search_text, re.IGNORECASE):
+        report.add_warning(f'Ссылка «{match.group()}»: номер формулы указывают в круглых скобках (СТО п. 7.5.6); проверьте текстовую отсылку')
 
     # Подсчет объема и содержательных элементов Введения (СТО п. 6.6)
-    if not work_type or work_type in ('bachelor', 'master', 'specialist', 'kp', 'kr', 'nkr'):
+    if not work_type or work_type in ('bachelor', 'master', 'specialist', 'kp', 'kr', 'nkr_dissertation'):
         intro_paragraphs = []
         in_intro = False
         for p_item, z_item, pt_item, m_item in classified_items:
@@ -994,7 +1021,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 report.add_warning("В разделе «ВВЕДЕНИЕ» не обнаружено обоснование актуальности темы (СТО п. 6.6)")
             if 'цель' not in intro_text_all or 'задач' not in intro_text_all:
                 report.add_warning("В разделе «ВВЕДЕНИЕ» не обнаружены формулировки цели и задач работы (СТО п. 6.6)")
-            if work_type in ('bachelor', 'master', 'specialist', 'nkr'):
+            if work_type in ('bachelor', 'master', 'specialist', 'nkr_dissertation'):
                 if 'объект' not in intro_text_all or 'предмет' not in intro_text_all:
                     report.add_warning("В разделе «ВВЕДЕНИЕ» выпускной квалификационной работы не указаны объект и предмет исследования (СТО п. 6.6)")
 
@@ -1095,6 +1122,12 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     found_elements.add('АННОТАЦИЯ')
                 if 'СОДЕРЖАНИЕ' in t or 'ОГЛАВЛЕНИЕ' in t:
                     found_elements.add('СОДЕРЖАНИЕ')
+                if 'СОКРАЩЕНИ' in t or 'ОБОЗНАЧЕНИ' in t:
+                    found_elements.add('ПЕРЕЧЕНЬ СОКРАЩЕНИЙ')
+                if any(word in t for word in ('ОПРЕДЕЛЕНИЯ', 'ОБОЗНАЧЕНИ', 'СОКРАЩЕНИ')):
+                    found_elements.add('ОПРЕДЕЛЕНИЯ, ОБОЗНАЧЕНИЯ И СОКРАЩЕНИЯ')
+                if 'НОРМАТИВНЫЕ ССЫЛКИ' in t:
+                    found_elements.add('НОРМАТИВНЫЕ ССЫЛКИ')
                 if 'СПИСОК' in t and ('ИСТОЧНИК' in t or 'ЛИТЕРАТУР' in t or 'БИБЛИОГРАФИЧЕСК' in t):
                     found_elements.add('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ')
             elif p_t.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4") and z.value == "BODY":
@@ -1124,44 +1157,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     # 8. Проверка соответствия ручного оглавления реальным заголовкам (СТО п. 6.4.1)
     if manual_toc_entries:
-        def norm_title(s: str) -> str:
-            return normalize_title(s)
-
-        toc_norms = [norm_title(t[0]) for t in manual_toc_entries]
-
-        # Проверяем основные заголовки текста (главы 1 уровня, введение, заключение, список источников)
-        for h_text, h_type in actual_headings:
-            h_norm = norm_title(h_text)
-            if not h_norm:
-                continue
-            if h_type in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4", "STRUCTURAL_HEADING", "APPENDIX_HEADING"):
-                if any(k in h_text.upper() for k in ['АННОТАЦИЯ', 'ABSTRACT', 'СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ']):
-                    continue
-                matched = h_norm in toc_norms
-                if not matched:
-                    report.add_warning(
-                        f"Раздел «{h_text[:60]}» присутствует в тексте документа, но не найден в содержании "
-                        f"(СТО п. 6.4.1: содержание должно включать все разделы работы)"
-                    )
-
-        # Проверяем пункты оглавления, чтобы не было несуществующих разделов
-        doc_norms = [norm_title(h[0]) for h in actual_headings]
-        for t_title, _ in manual_toc_entries:
-            t_norm = norm_title(t_title)
-            if not t_norm:
-                continue
-            matched = t_norm in doc_norms
-            if not matched:
-                report.add_warning(
-                    f"Пункт оглавления «{t_title[:60]}» не найден среди заголовков в тексте документа "
-                    f"(СТО п. 6.4.1: наименования в содержании должны точно соответствовать заголовкам в тексте)"
-                )
-
-        matched_order = [doc_norms.index(title) for title in toc_norms if title in doc_norms]
-        if matched_order != sorted(matched_order):
-            report.add_warning('Порядок пунктов содержания не соответствует порядку заголовков в тексте (СТО п. 6.4.1)')
-        if len(toc_norms) != len(set(toc_norms)):
-            report.add_warning('В содержании обнаружены повторяющиеся пункты; проверьте номера и заголовки (СТО п. 6.4.1)')
+        from .toc_checks import check_manual_toc
+        check_manual_toc(classified_items, manual_toc_entries, report)
 
     from .formula_checks import check_formula_definitions
     from .bibliography_checks import check_bibliography_completeness

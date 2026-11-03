@@ -20,9 +20,54 @@ def column_heading_text(paragraph, row_index):
         return value
     if re.match(r'^(?:sin|cos|tg|ctg|ln|log)\s*\(', value):
         return value
-    continuation = row_index > 0 and re.match(
-        r'^(?:в\s+том\s+числе|в\s+т\.?\s*ч\.?|из\s+них|включая|из\s+которых|в\s+процентах|по|на|до|после|при|от|к|для|с|со|без|под|над|через|за)\b', value, re.I)
-    return (value[0].lower() if continuation else value[0].upper()) + value[1:]
+    if row_index > 0:
+        continuation = re.match(
+            r'^(?:в\s+том\s+числе|в\s+т\.?\s*ч\.?|из\s+них|включая|из\s+которых|в\s+процентах|по|на|до|после|при|от|к|для|с|со|без|под|над|через|за)\b',
+            value, re.I)
+        if continuation:
+            return value[0].lower() + value[1:]
+        # В остальных подзаголовках сохраняем авторский регистр: «крупных»
+        # в образце СТО продолжает «Годовой объем выпуска деталей».
+        return value
+    return value[0].upper() + value[1:]
+
+
+def is_table_unit_label(value):
+    value = re.sub(r'^в\s+', '', value.strip(), flags=re.I)
+    return unit_heading(value) or bool(re.fullmatch(
+        r'(?:штуках|процентах|единицах|рублях|(?:тыс\.?|млн\.?)\s+(?:шт\.?|руб\.?))', value, re.I))
+
+
+def table_caption_context(table_node, parent):
+    """Подпись и отдельная строка общей единицы над таблицей (п. 7.6.9)."""
+    from docx.oxml.ns import qn
+    from docx.text.paragraph import Paragraph
+    from . import config as cfg
+
+    def preceding(node):
+        node = node.getprevious()
+        while node is not None and node.tag == qn('w:p'):
+            paragraph = Paragraph(node, parent)
+            if visible_text(paragraph).strip():
+                return paragraph
+            if node.xpath('.//w:drawing | .//w:pict | .//w:sectPr'):
+                break
+            node = node.getprevious()
+        return None
+
+    def caption(paragraph):
+        value = visible_text(paragraph).strip() if paragraph is not None else ''
+        return bool(cfg.RE_TABLE_CAPTION.match(value) or re.match(
+            r'^(?:Продолжение|Окончание)\s+таблицы\s+', value, re.I))
+
+    nearest = preceding(table_node)
+    if caption(nearest):
+        return nearest, None
+    if nearest is None:
+        return None, None
+    is_unit = is_table_unit_label(visible_text(nearest))
+    previous = preceding(nearest._p) if is_unit else None
+    return (previous, nearest) if caption(previous) else (None, None)
 
 
 def italicize_parameter_symbol(paragraph):

@@ -22,6 +22,51 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_standard_examples_keep_units_explanations_headers_and_page_geometry(self):
+        from tests.test_objects_recheck import picture
+        from sto.classifier import analyze_document_zones
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'standard.docx', Path(folder) / 'standard-out.docx'
+            doc = Document()
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            doc.add_paragraph('В таблице 1 приведены данные, на рисунке 1 показана схема.')
+            doc.add_paragraph('Таблица 1 – Выпуск деталей')
+            unit = doc.add_paragraph('В штуках')
+            unit.alignment = 2
+            table = doc.add_table(rows=4, cols=2)
+            for index, row in enumerate(table.rows):
+                for column, cell in enumerate(row.cells):
+                    cell.text = ('Показатель' if column == 0 else 'Значение') if index < 3 else str(column + 1)
+                if index < 3:
+                    row._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+            picture(doc)
+            doc.add_paragraph('а – вход; б – выход')
+            doc.add_paragraph('Рисунок 1 – Схема')
+            doc.sections[0].gutter = Mm(10)
+            doc.settings.element.append(OxmlElement('w:mirrorMargins'))
+            doc.styles['Footer'].paragraph_format.left_indent = Mm(20)
+            doc.styles['Footer'].element.get_or_add_pPr().append(OxmlElement('w:framePr'))
+            doc.sections[0].footer.paragraphs[0].paragraph_format.left_indent = Mm(50)
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kr', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            self.assertEqual(report.stats['tables_count'], 1)
+            self.assertEqual(report.stats['figures_count'], 1)
+            result = Document(output)
+            items = analyze_document_zones(result, 'kr')
+            self.assertEqual(sum(kind.value == 'TABLE_CAPTION' for _, _, kind, _ in items), 1)
+            self.assertEqual(sum(kind.value == 'FIGURE_CAPTION' for _, _, kind, _ in items), 1)
+            unit = next(p for p in result.paragraphs if p.text.replace('\xa0', ' ') == 'В штуках')
+            self.assertEqual(unit.alignment, 2)
+            self.assertTrue(all(row._tr.xpath('./w:trPr/w:tblHeader') for row in result.tables[0].rows[:3]))
+            with self.open_in_word(output) as opened:
+                self.assertEqual(float(opened.Sections(1).PageSetup.Gutter), 0)
+                self.assertFalse(opened.Sections(1).PageSetup.MirrorMargins)
+                footer = opened.Sections(1).Footers(1).Range.Paragraphs(1).Range
+                self.assertEqual(float(footer.ParagraphFormat.LeftIndent), 0)
+                self.assertEqual(float(footer.ParagraphFormat.RightIndent), 0)
+                self.assertEqual(float(footer.Fields(1).Result.Font.Size), 12)
+
     def test_coursework_toc_mixed_heading_lists_and_sql_in_word(self):
         from tests.test_coursework_regressions import coursework_fixture, SQL_VIEW, add_numbered_table
         from sto.validation_helpers import has_structured_toc, read_visible_text

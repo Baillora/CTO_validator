@@ -24,6 +24,7 @@ try:
         RE_HEADING_4,
         RE_APPENDIX_HEADING_2,
         RE_APPENDIX_HEADING_3,
+        RE_APPENDIX_HEADING_4,
         RE_TABLE_CAPTION,
         RE_FIGURE_CAPTION,
         RE_APPENDIX,
@@ -45,6 +46,7 @@ except ImportError:
         RE_HEADING_4,
         RE_APPENDIX_HEADING_2,
         RE_APPENDIX_HEADING_3,
+        RE_APPENDIX_HEADING_4,
         RE_TABLE_CAPTION,
         RE_FIGURE_CAPTION,
         RE_APPENDIX,
@@ -384,7 +386,8 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             return ParagraphType.APPENDIX_SEPARATOR, meta
 
     # 7. Приложения ("ПРИЛОЖЕНИЕ А")
-    m_app = RE_APPENDIX.match(text)
+    from .validation_helpers import read_visible_text
+    m_app = RE_APPENDIX.match(read_visible_text(p).strip())
     if m_app:
         raw_letter = m_app.group(2).upper()
         letter = LATIN_TO_CYRILLIC_LOOKALIKES.get(raw_letter, raw_letter)
@@ -428,6 +431,16 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             meta['number'] = f"{app_let}.{m_app_h3.group(2)}.{m_app_h3.group(3)}"
             meta['clean_title'] = f"{meta['number']} {raw_title}"
             return ParagraphType.HEADING_3, meta
+
+        m_app_h4 = RE_APPENDIX_HEADING_4.match(text)
+        if m_app_h4:
+            raw_title = m_app_h4.group(5).strip().rstrip('.')
+            if raw_title.isupper():
+                raw_title = raw_title.capitalize()
+            app_let = LATIN_TO_CYRILLIC_LOOKALIKES.get(m_app_h4.group(1).upper(), m_app_h4.group(1).upper())
+            meta['number'] = '.'.join((app_let, *m_app_h4.groups()[1:4]))
+            meta['clean_title'] = f"{meta['number']} {raw_title}"
+            return ParagraphType.HEADING_4, meta
 
     # 8. Структурные заголовки (ВВЕДЕНИЕ, ЗАКЛЮЧЕНИЕ, СПИСОК...)
     st_title = structural_title(p, work_type=work_type, in_title_assignment=(current_zone == DocumentZone.TITLE_ASSIGNMENT))

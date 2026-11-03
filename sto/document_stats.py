@@ -13,10 +13,9 @@ def collect_output_stats(doc, work_type=None):
     figures_count, sheet_numbers = 0, set()
     from .embedded_captions import figure_records
     for number, sheet in figure_records(doc, items):
-        if sheet is None or number not in sheet_numbers:
+        if sheet in (None, 1) or number not in sheet_numbers:
             figures_count += 1
-        if sheet is not None:
-            sheet_numbers.add(number)
+        sheet_numbers.add(number)
     for table in doc.tables:
         if body.index(table._tbl) < first:
             continue

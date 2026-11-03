@@ -111,12 +111,19 @@ def normalize_formula_breaks(items, report):
 
 
 def check_formula_layout(items, report):
-    explicit = uncertain = total = missing = 0
+    explicit = uncertain = total = missing = numbered_explanations = inline_text = 0
     for index, (paragraph, zone, kind, _) in enumerate(items):
         if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX'):
             continue
         total += 1
         number = formula_number(paragraph)
+        external = NUMBER.sub('', read_visible_text(paragraph))
+        if paragraph._p.xpath('.//m:oMath') and len(re.findall(r'[А-Яа-яЁё]{3,}|[A-Za-z]{3,}', external)) > 2:
+            inline_text += 1
+            report.add_warning('Математический объект находится в абзаце с обычным текстом: выделите формулу в отдельную строку (СТО п. 7.5.1); границы переноса текста требуют проверки автора')
+        if number is not None and figure_explanation(items, index):
+            numbered_explanations += 1
+            report.add_warning(f'Формула ({number}) в поясняющих данных рисунка не должна иметь номера (СТО п. 7.5.3); согласуйте удаление номера с текстовыми отсылками')
         if number is None and not figure_explanation(items, index):
             missing += 1
             report.add_warning('Формула без распознанного номера: добавьте номер в круглых скобках справа (СТО п. 7.5.2); номер внутри OMML/поля требует ручной проверки')
@@ -126,10 +133,12 @@ def check_formula_layout(items, report):
             if break_issues(lines):
                 uncertain += 1
                 report.add_warning(f'Формула {"(" + number + ")" if number else "без номера"}: перенос должен проходить на знаке операции с повторением знака на следующей строке (СТО п. 7.5.1)')
-    report.set_check('Формулы: нумерация', 'needs_review' if missing else 'checked',
-                     f'Формул: {total}; без распознанного номера вне пояснений рисунков: {missing}.')
+    report.set_check('Формулы: нумерация', 'needs_review' if missing or numbered_explanations else 'checked',
+                     f'Формул: {total}; без распознанного номера вне пояснений рисунков: {missing}; с номером в поясняющих данных рисунка: {numbered_explanations}.')
     report.set_check('Формулы: переносы', 'needs_review' if uncertain else 'not_checked' if total else 'checked',
                      f'Явных многострочных формул: {explicit}; нарушений: {uncertain}. Автоматические переносы по ширине проверяются в Word.')
+    report.set_check('Формулы: отдельные строки', 'needs_review' if inline_text else 'checked',
+                     f'Абзацев с математическим объектом и окружающим обычным текстом: {inline_text}; границы формул в сложных композициях проверяет автор.')
 
 
 def normalize_math_separators(items, report):
@@ -138,7 +147,17 @@ def normalize_math_separators(items, report):
             continue
         following = next((other.value for _, _, other, _ in items[index + 1:] if other.value != 'EMPTY'), None)
         value = NUMBER.sub('', symbol_text(paragraph)).rstrip()
-        if following != 'FORMULA' or value.endswith((',', ';')):
+        if following != 'FORMULA' or value.endswith(','):
+            continue
+        if value.endswith(';'):
+            # Внешняя пунктуация исправляется отдельно; содержимое OMML,
+            # включая разделители матриц и условий, остаётся неизменным.
+            visible = read_visible_text(paragraph)
+            external_body = NUMBER.sub('', visible).rstrip()
+            if external_body.endswith(';'):
+                offset = len(external_body) - 1
+                if replace_text(paragraph, visible[:offset] + ',' + visible[offset + 1:]):
+                    report.add_auto_fixed('Внешняя точка с запятой между формулами Word заменена запятой (СТО п. 7.5.8)')
             continue
         if formula_number(paragraph) is None and NUMBER.search(symbol_text(paragraph)):
             continue

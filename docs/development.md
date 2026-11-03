@@ -24,6 +24,7 @@ python -m sto.templates_generator
 
 ```console
 python -m unittest tests.test_coursework_regressions tests.test_remaining_compliance tests.test_sto_reaudit tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
+python -m unittest discover -s tests -p "test_*recheck.py" -v
 ```
 
 Без включённого режима интеграции реальные проверки Word пропускаются.
@@ -44,6 +45,10 @@ python -m unittest tests.test_coursework_regressions tests.test_remaining_compli
 Это поведение описано в [документации Microsoft](https://learn.microsoft.com/en-us/office/vba/api/word.range.computestatistics#remarks).
 Контрольный перенос внутри числа должен давать две строки; это изменение
 открытого тестового документа не сохраняется в результирующий DOCX.
+Наборы `test_*recheck.py` проверяют повторную сверку с СТО: разные профили НКР,
+групповые приложения в содержании, многострочные шапки, общую единицу над
+таблицей, пояснения рисунка, формулы, библиографию, сноски и скрытые настройки
+полей и номера страницы. Основания перечислены в [материалах повторной сверки](sto_recheck_1_5_6.md).
 
 Дополнительные проверки CI используют функции и сценарии, которые нужно
 запускать отдельно, а не только через поиск `unittest`:
@@ -109,7 +114,16 @@ python scripts\run_word_tests.py --test test_coursework_toc_mixed_heading_lists_
 python scripts\run_word_tests.py --test test_multipage_table_with_merged_two_row_header
 ```
 
-Параметр `--test` можно повторять для нескольких методов. Другая папка результатов:
+Параметр `--test` можно повторять для нескольких методов.
+
+Для новых примеров СТО (единица над таблицей, пояснения рисунка,
+трёхстрочная шапка и действующие поля страницы):
+
+```console
+python scripts\run_word_tests.py --test test_standard_examples_keep_units_explanations_headers_and_page_geometry
+```
+
+Другая папка результатов:
 
 ```console
 python scripts\run_word_tests.py --output "C:\Работы\Проверки Word"
