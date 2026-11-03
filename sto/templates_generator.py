@@ -215,6 +215,17 @@ TITLE_DEFINITIONS['dp'] = {
     'subtitle': 'Вид ВКР: дипломный проект',
 }
 
+# Расстояния между самостоятельными блоками бланка в пунктах. У простых
+# отчётов оставляем больше воздуха; у ВКР место резервируется под реквизиты.
+TITLE_SPACING = {
+    'standard': dict(title_before=60, title_after=48, theme_before=14,
+                     theme_after=36, signature_before=24, student_before=12),
+    'discipline': dict(title_before=48, title_after=36, theme_before=14,
+                      theme_after=32, signature_before=24, student_before=10),
+    'nir': dict(title_before=30, title_after=24, theme_before=10,
+               theme_after=24, signature_before=18, student_before=8),
+}
+
 
 def _paragraph(parent, text='', size=14, bold=False, alignment=WD_ALIGN_PARAGRAPH.LEFT,
                before=0, after=0):
@@ -313,7 +324,7 @@ def _row(table, widths, size=14, before=0, after=0):
 
 
 def _signature(table, widths, label, *, first_field=False, first_hint='',
-               signature_hint='подпись', name_hint='инициалы и фамилия', before=3):
+               signature_hint='подпись', name_hint='инициалы и фамилия', before=4):
     row = _row(table, widths, before=before)
     p = row.cells[0].paragraphs[0]
     if first_field:
@@ -330,14 +341,14 @@ def _signature(table, widths, label, *, first_field=False, first_hint='',
             set_run_fonts(p.add_run(text), cfg.PRIMARY_FONT, 9, color_hex='000000')
 
 
-def _standard_signatures(doc, leader_role):
+def _standard_signatures(doc, leader_role, before=24, student_before=12):
     widths = (75, 40, 55)
     table = _table(doc, widths)
     _signature(table, widths, leader_role, signature_hint='подпись, дата',
-               name_hint='инициалы, фамилия', before=12)
+               name_hint='инициалы, фамилия', before=before)
     _signature(table, widths, 'Обучающийся', first_field=True,
                first_hint='номер группы, зачетной книжки', signature_hint='подпись, дата',
-               name_hint='инициалы, фамилия', before=6)
+               name_hint='инициалы, фамилия', before=student_before)
     return table
 
 
@@ -402,11 +413,11 @@ def build_title_page_doc(work_type, defn):
             if work_type.startswith('spo') and line.startswith('Аэрокосмический колледж'):
                 continue
             _field(doc, line.split('_', 1)[0].strip(), after=2)
-        _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER, before=12, after=3)
+        _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER, before=24, after=3)
         if defn.get('subtitle'):
-            _paragraph(doc, defn['subtitle'], alignment=WD_ALIGN_PARAGRAPH.CENTER, after=4)
+            _paragraph(doc, defn['subtitle'], alignment=WD_ALIGN_PARAGRAPH.CENTER, after=8)
         _theme(doc, 'наименование темы ВКР заполняется заглавными буквами полужирным шрифтом',
-               lines=3, before=4, after=6)
+               lines=3, before=4, after=10)
         widths = (80, 35, 55)
         table = _table(doc, widths)
         _signature(table, widths, 'Обучающийся')
@@ -423,7 +434,7 @@ def build_title_page_doc(work_type, defn):
             _signature(table, widths, 'б)', first_field=True)
         _signature(table, widths, 'Ответственный за нормоконтроль')
         _paragraph(doc, 'Допускается к представлению в ГЭК' if defn.get('is_nkr') else 'Допускается к защите',
-                   before=8, after=2)
+                   before=12, after=2)
         admission = _table(doc, widths)
         _signature(admission, widths, 'Председатель цикловой комиссии' if work_type.startswith('spo')
                    else 'Заведующий кафедрой', before=0)
@@ -439,7 +450,7 @@ def build_title_page_doc(work_type, defn):
 
     elif layout == 'practice':
         _org_header(doc, ('институт/ подразделение',))
-        _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER, before=18, after=12)
+        _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER, before=42, after=24)
         for hint in ('фамилия', 'имя, отчество'):
             _field(doc, before=4)
             _hint(doc, hint, after=6)
@@ -451,9 +462,10 @@ def build_title_page_doc(work_type, defn):
         widths = (75, 40, 55)
         table = _table(doc, widths)
         _signature(table, widths, 'Руководитель практики', signature_hint='подпись, дата',
-                   name_hint='инициалы, фамилия')
+                   name_hint='инициалы, фамилия', before=12)
 
     else:
+        spacing = TITLE_SPACING[layout]
         _org_header(doc, ('институт/ факультет', 'кафедра') if layout == 'nir'
                     else ('институт/ факультет/ подразделение', 'кафедра/ цикловая комиссия'))
         if layout == 'nir':
@@ -463,15 +475,18 @@ def build_title_page_doc(work_type, defn):
             approval = _table(doc, widths)
             _signature(approval, widths, '', before=0, signature_hint='подпись, дата', name_hint='инициалы, фамилия')
             _paragraph(doc, '«___» ____________ 2026 г.', alignment=WD_ALIGN_PARAGRAPH.RIGHT, after=8)
-        _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER, before=18, after=12)
+        _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER,
+                   before=spacing['title_before'], after=spacing['title_after'])
         if layout == 'discipline':
             _field(doc, 'по', before=4)
             _hint(doc, 'наименование дисциплины', after=8)
         if layout == 'nir':
             _field(doc, before=6)
             _hint(doc, 'код и наименование магистерской/ аспирантской программы', after=8)
-        _theme(doc, defn.get('work_label', 'тема').strip('[]'), before=8, after=16)
-        _standard_signatures(doc, defn.get('leader_role', 'Преподаватель'))
+        _theme(doc, defn.get('work_label', 'тема').strip('[]'),
+               before=spacing['theme_before'], after=spacing['theme_after'])
+        _standard_signatures(doc, defn.get('leader_role', 'Преподаватель'),
+                             before=spacing['signature_before'], student_before=spacing['student_before'])
 
     city = _paragraph(doc, 'Красноярск 2026', alignment=WD_ALIGN_PARAGRAPH.CENTER)
     pin_title_city_year(city, sec, reserve_pt=22 if has_note else 0)

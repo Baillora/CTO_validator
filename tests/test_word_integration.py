@@ -53,6 +53,13 @@ class WordIntegrationTests(unittest.TestCase):
                             self.assertEqual(int(content.Font.Bold), -1 if bold else 0, prefix)
                             self.assertEqual(int(content.ComputeStatistics(1)), lines, prefix)
 
+                        if definition.get('layout') in ('standard', 'discipline'):
+                            expected_title = ' '.join(definition['title'].split())
+                            title = next(p for p in opened.Paragraphs
+                                         if ' '.join(text_range(p.Range).Text.split()) == expected_title)
+                            self.assertGreaterEqual(float(title.Range.ParagraphFormat.SpaceBefore), 36)
+                            self.assertGreaterEqual(float(title.Range.ParagraphFormat.SpaceAfter), 28)
+
                         cities = []
                         for paragraph in opened.Paragraphs:
                             content = text_range(paragraph.Range)

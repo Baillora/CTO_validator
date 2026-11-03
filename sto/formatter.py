@@ -677,7 +677,11 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
     if body_elm is None:
         return uncaptioned_tables, uncaptioned_figures
 
-    first_body_idx = body_elm.index(first_body_elm) if (first_body_elm is not None and first_body_elm in body_elm) else 0
+    if first_body_elm is not None and first_body_elm in body_elm:
+        first_body_idx = body_elm.index(first_body_elm)
+    else:
+        from .title_layout import framed_title_end_index
+        first_body_idx = framed_title_end_index(doc) or 0
 
     from .figures import unlabelled_figure_caption, figure_caption_chain
     # Восстанавливаем подпись из уже имеющегося названия, не добавляя пустой дубль.
@@ -851,6 +855,10 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
     first_body_idx = None
     if first_body_elm is not None and first_body_elm in body_elm:
         first_body_idx = body_elm.index(first_body_elm)
+
+    if first_body_idx is None:
+        from .title_layout import framed_title_end_index
+        first_body_idx = framed_title_end_index(doc)
 
     tables_to_remove = []
     from .tables import document_tables, body_block, available_table_width, fit_numeric_cell_padding

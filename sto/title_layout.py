@@ -10,6 +10,15 @@ from .title_data import RE_CITY_YEAR
 from .xml_helpers import set_run_fonts, sort_ppr_elements
 
 
+def framed_title_end_index(doc):
+    """Находит конец отдельного бланка по закреплённой строке города и года."""
+    for paragraph in doc.paragraphs:
+        if (RE_CITY_YEAR.fullmatch(paragraph.text.strip())
+                and paragraph._p.xpath('./w:pPr/w:framePr')):
+            return doc._body._element.index(paragraph._p) + 1
+    return None
+
+
 def pin_title_line(paragraph, section, y, alignment=WD_ALIGN_PARAGRAPH.CENTER, height_pt=18):
     """Закрепляет обычный абзац относительно страницы; y задаётся как docx Length."""
     if paragraph._p.getparent().tag != qn('w:body'):

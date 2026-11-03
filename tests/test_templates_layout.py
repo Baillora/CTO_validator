@@ -12,9 +12,28 @@ from sto import config as cfg
 from sto.templates_generator import TITLE_DEFINITIONS, build_title_page_doc, generate_all_title_templates
 from sto.title_data import RE_CITY_YEAR
 from sto.title_layout import is_title_anchor
+from sto.formatter import process_docx_document
 
 
 class TemplateLayoutTests(unittest.TestCase):
+    def test_simple_report_spacing_survives_a_full_formatting_pass(self):
+        for kind in ('lab', 'prac', 'control'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                source, target = Path(folder) / 'source.docx', Path(folder) / 'result.docx'
+                build_title_page_doc(kind, TITLE_DEFINITIONS[kind]).save(source)
+                process_docx_document(str(source), str(target), work_type=kind, update_word=False)
+                doc = Document(target)
+                title = next(p for p in doc.paragraphs if p.text == TITLE_DEFINITIONS[kind]['title'])
+                self.assertGreaterEqual(title.paragraph_format.space_before.pt, 36)
+                self.assertGreaterEqual(title.paragraph_format.space_after.pt, 28)
+                teacher = next(row.cells[0].paragraphs[0] for table in doc.tables for row in table.rows
+                               if row.cells[0].text in ('Преподаватель', 'Руководитель'))
+                self.assertGreaterEqual(teacher.paragraph_format.space_before.pt, 18)
+                self.assertEqual(sum(RE_CITY_YEAR.fullmatch(p.text) is not None for p in doc.paragraphs), 1)
+                self.assertFalse(any(p.text.startswith('Таблица ') for p in doc.paragraphs))
+                self.assertFalse(doc.tables[0]._tbl.xpath('./w:tblPr/w:tblBorders/w:top[@w:val="single"]'))
+                self.assertTrue(all(run.font.size.pt == 14 for run in teacher.runs))
+
     def test_all_templates_have_explicit_single_spacing_and_three_header_blocks(self):
         for kind, definition in TITLE_DEFINITIONS.items():
             with self.subTest(kind=kind):
