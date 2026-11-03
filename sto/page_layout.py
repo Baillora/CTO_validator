@@ -36,6 +36,7 @@ def content_width_mm(doc, block=None):
 def section_zones(doc, items):
     """Зоны значимого содержимого секции, а не только её последнего абзаца."""
     metadata = {p._p: zone.value for p, zone, _, _ in items}
+    object_tags = {qn(name) for name in ('w:drawing', 'w:pict', 'm:oMath', 'm:oMathPara')}
     scopes, current = {}, None
     for block in reversed(list(doc._body._element)):
         if block.tag == qn('w:sectPr'):
@@ -51,7 +52,9 @@ def section_zones(doc, items):
         zone = metadata.get(block, zone)
         if block.tag == qn('w:sectPr'):
             continue
-        significant = bool(''.join(block.itertext()).strip()) or bool(block.xpath('.//w:drawing | .//w:pict | .//m:oMath'))
+        # sdt, customXml и служебные метки могут быть обычными элементами
+        # lxml: их xpath не получает пространство имён python-docx автоматически.
+        significant = bool(''.join(block.itertext()).strip()) or any(node.tag in object_tags for node in block.iter())
         if significant and scopes.get(block) in result:
             result[scopes[block]].add(zone)
     return result

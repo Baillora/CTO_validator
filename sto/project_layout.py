@@ -181,8 +181,8 @@ def apply_project_layout(doc, classified_items, info=None, frame='standard', sta
     previous = first._p.getprevious()
     if previous is not None and previous.tag == qn('w:p') and previous.find('./' + qn('w:pPr') + '/' + qn('w:sectPr')) is not None:
         pass
-    elif any(element.tag == qn('w:tbl') or ''.join(element.xpath('.//w:t/text()')).strip()
-             or element.xpath('.//w:drawing | .//w:pict')
+    elif any(element.tag == qn('w:tbl') or any((node.text or '').strip() for node in element.iter(qn('w:t')))
+             or any(node.tag in (qn('w:drawing'), qn('w:pict')) for node in element.iter())
              for element in list(doc._body._element)[:doc._body._element.index(first._p)]):
         # Секция, свойства которой хранятся после first, должна остаться секцией текста.
         following = first._p.xpath('following::w:sectPr')[0]

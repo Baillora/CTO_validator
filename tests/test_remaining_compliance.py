@@ -14,7 +14,7 @@ from lxml.etree import tostring
 
 from sto import config as cfg
 from sto.captions import figure_caption_text
-from sto.classifier import analyze_document_zones
+from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType
 from sto.formatter import process_docx_document, ensure_captions_for_tables_and_figures
 from sto.validator import validate_document
 
@@ -562,6 +562,97 @@ class RemainingComplianceTests(unittest.TestCase):
         self.picture(doc)
         _, numbers = ensure_captions_for_tables_and_figures(doc)
         self.assertEqual(numbers, ['2'])
+
+    def test_empty_generic_document_blocks_do_not_crash_section_scan(self):
+        from sto.page_layout import section_zones
+        for name in ('sdt', 'customXml', 'bookmarkStart', 'bookmarkEnd', 'proofErr'):
+            with self.subTest(block=name):
+                doc = self.doc()
+                block = OxmlElement('w:' + name)
+                doc._body._element.insert(1, block)
+                contexts = section_zones(doc, analyze_document_zones(doc))
+                self.assertEqual(contexts[doc.sections[0]._sectPr], {'BODY'})
+
+    def test_generic_content_control_objects_are_significant_without_text(self):
+        from sto.page_layout import section_zones
+        for name in ('w:drawing', 'w:pict', 'm:oMath', 'm:oMathPara'):
+            with self.subTest(object=name):
+                doc = Document()
+                p = doc.add_paragraph()
+                control, content = OxmlElement('w:sdt'), OxmlElement('w:sdtContent')
+                content.append(OxmlElement(name))
+                control.append(content)
+                p._p.addnext(control)
+                contexts = section_zones(doc, [(p, DocumentZone.BODY, ParagraphType.EMPTY, {})])
+                self.assertEqual(contexts[doc.sections[0]._sectPr], {'BODY'})
+
+    def test_docx_roundtrip_keeps_empty_content_control_and_body_bookmarks(self):
+        doc = self.doc()
+        control, content, props = OxmlElement('w:sdt'), OxmlElement('w:sdtContent'), OxmlElement('w:sdtPr')
+        tag = OxmlElement('w:tag')
+        tag.set(qn('w:val'), 'preserved-control')
+        props.append(tag)
+        protected_p = OxmlElement('w:p')
+        protected_p.append(OxmlElement('w:pPr'))
+        content.append(protected_p)
+        control.extend((props, content))
+        doc._body._element.insert(1, control)
+        start, end = OxmlElement('w:bookmarkStart'), OxmlElement('w:bookmarkEnd')
+        start.set(qn('w:id'), '42')
+        start.set(qn('w:name'), 'preserved-anchor')
+        end.set(qn('w:id'), '42')
+        doc._body._element.insert(2, start)
+        p = doc.add_paragraph('Основной текст работы.')
+        p.add_run(' Проверяемый фрагмент.').font.size = Pt(18)
+        p._p.addnext(end)
+        before = tostring(control, method='c14n')
+        output, _ = self.format(doc, 'generic-controls')
+        after = output._element.xpath('./w:body/w:sdt')[0]
+        self.assertEqual(tostring(after, method='c14n'), before)
+        self.assertEqual(output._element.xpath('./w:body/w:bookmarkStart/@w:name'), ['preserved-anchor'])
+        self.assertEqual(output._element.xpath('./w:body/w:bookmarkEnd/@w:id'), ['42'])
+        p = next(p for p in output.paragraphs if 'Проверяемый фрагмент' in p.text)
+        self.assertTrue(all(r.font.size.pt == 14 for r in p.runs if r.text.strip()))
+
+    def test_project_with_generic_frontmatter_control_keeps_content_and_creates_frame(self):
+        doc = Document()
+        control, content = OxmlElement('w:sdt'), OxmlElement('w:sdtContent')
+        p, run, text = OxmlElement('w:p'), OxmlElement('w:r'), OxmlElement('w:t')
+        text.text = 'Сведения титульного листа'
+        run.append(text)
+        p.append(run)
+        content.append(p)
+        control.append(content)
+        doc._body._element.insert(0, control)
+        doc.add_paragraph('ВВЕДЕНИЕ')
+        doc.add_paragraph('Основной текст проекта.')
+        source, target = self.root / 'project-control.docx', self.root / 'project-control-out.docx'
+        doc.save(source)
+        process_docx_document(str(source), str(target), work_type='kp', update_word=False,
+                              project_info={'designation': 'ТЕСТ-001 ПЗ'})
+        output = Document(target)
+        self.assertEqual(output._element.xpath('./w:body/w:sdt//w:t/text()'), ['Сведения титульного листа'])
+        self.assertGreaterEqual(len(output.sections), 2)
+        self.assertTrue(any('ТЕСТ-001 ПЗ' in ''.join(s.footer._element.itertext()) for s in output.sections))
+
+    def test_formula_separator_keeps_trailing_generic_content_control(self):
+        from sto.formula_layout import normalize_math_separators
+        from sto.validator import NormocontrolReport
+        doc = self.doc()
+        p = doc.add_paragraph()
+        math = equation(p)
+        p.add_run('\t(1)')
+        control = OxmlElement('w:sdt')
+        control.append(OxmlElement('w:sdtContent'))
+        p._p.append(control)
+        following = doc.add_paragraph()
+        equation(following, 'c+d')
+        following.add_run('\t(2)')
+        before_math, before_control = tostring(math, method='c14n'), tostring(control, method='c14n')
+        normalize_math_separators(analyze_document_zones(doc), NormocontrolReport())
+        self.assertEqual(tostring(math, method='c14n'), before_math)
+        self.assertEqual(tostring(control, method='c14n'), before_control)
+        self.assertEqual(math.getnext().find(qn('w:t')).text, ',')
 
 
 if __name__ == '__main__':

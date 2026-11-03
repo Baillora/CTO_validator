@@ -142,7 +142,9 @@ def normalize_math_separators(items, report):
             continue
         if formula_number(paragraph) is None and NUMBER.search(symbol_text(paragraph)):
             continue
-        child = next((node for node in reversed(list(paragraph._p)) if node.tag == qn('m:oMath') or node.tag == qn('m:oMathPara') or node.xpath('.//m:oMath')), None)
+        child = next((node for node in reversed(list(paragraph._p))
+                      if node.tag in (qn('m:oMath'), qn('m:oMathPara'))
+                      or next(node.iter(qn('m:oMath')), None) is not None), None)
         if child is not None:
             run, text = OxmlElement('w:r'), OxmlElement('w:t')
             text.text = ','
