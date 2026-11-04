@@ -139,7 +139,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p "test_*recheck.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest tests.test_templates_layout tests.test_title_layout tests.test_title_info tests.test_title_info_integration tests.test_sto_recheck_160 tests.test_formula_bib_recheck_160 -v
+          python -m unittest tests.test_templates_layout tests.test_title_layout tests.test_title_info tests.test_title_info_integration tests.test_sto_recheck_160 tests.test_formula_bib_recheck_160 tests.test_complex_table_splitting tests.test_title_fit tests.test_appendix_reorder tests.test_figure_layout tests.test_formatting_automation -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Компиляция sto.exe через PyInstaller
@@ -191,7 +191,7 @@ jobs:
         shell: pwsh
         run: |
           $zipName = "sto-v$($env:RELEASE_VERSION)-windows-x64.zip"
-          Compress-Archive -Path "dist\sto.exe", "README.md", "bib_input.json.example", "project_info.json.example", "title_info.json.example", "docs", "install_cli.bat", "scripts" -DestinationPath $zipName -Force
+          Compress-Archive -Path "dist\sto.exe", "README.md", "bib_input.json.example", "project_info.json.example", "title_info.json.example", "figure_layout.json.example", "docs", "install_cli.bat", "scripts" -DestinationPath $zipName -Force
           Write-Host "Создан портативный архив: $zipName"
 
       - name: Публикация GitHub Release

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "images": ["2", "1"],
+      "mode": "separate",
+      "placement": "after_text",
+      "captions": ["Добавление записи", "Вывод списка записей"]
+    }
+  ]
+}

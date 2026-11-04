@@ -123,7 +123,11 @@ def process_single_file(
     project_frame: str = 'standard',
     project_standard: str = 'eskd',
     bib_reorder: str = None,
-    title_info: dict = None
+    title_info: dict = None,
+    complex_tables: bool = False,
+    fit_title: bool = False,
+    renumber_appendices: bool = False,
+    figure_layout: dict = None
 ) -> Dict[str, Any]:
     """
     Обрабатывает один документ DOCX с перехватом PermissionError и экспортом отчета.
@@ -154,7 +158,11 @@ def process_single_file(
             project_frame=project_frame,
             project_standard=project_standard,
             bib_reorder=bib_reorder,
-            title_info=title_info
+            title_info=title_info,
+            complex_tables=complex_tables,
+            fit_title=fit_title,
+            renumber_appendices=renumber_appendices,
+            figure_layout=figure_layout
         )
         report.save_to_file(report_path)
         result['success'] = True
@@ -184,7 +192,11 @@ def process_single_file(
                 project_frame=project_frame,
                 project_standard=project_standard,
                 bib_reorder=bib_reorder,
-                title_info=title_info
+                title_info=title_info,
+                complex_tables=complex_tables,
+                fit_title=fit_title,
+                renumber_appendices=renumber_appendices,
+                figure_layout=figure_layout
             )
             report.save_to_file(alt_report)
             result['output_path'] = alt_output
@@ -218,7 +230,11 @@ def process_batch(
     project_frame: str = 'standard',
     project_standard: str = 'eskd',
     bib_reorder: str = None,
-    title_info: dict = None
+    title_info: dict = None,
+    complex_tables: bool = False,
+    fit_title: bool = False,
+    renumber_appendices: bool = False,
+    figure_layout: dict = None
 ):
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -269,7 +285,11 @@ def process_batch(
             project_frame=project_frame,
             project_standard=project_standard,
             bib_reorder=bib_reorder,
-            title_info=title_info
+            title_info=title_info,
+            complex_tables=complex_tables,
+            fit_title=fit_title,
+            renumber_appendices=renumber_appendices,
+            figure_layout=figure_layout
         )
         batch_results.append(res)
 
@@ -676,6 +696,16 @@ def main():
                         help='Реквизиты основной надписи для --type kp/dp: путь к JSON')
     parser.add_argument('--title-info', metavar='JSON',
                         help='Реквизиты титульного листа из JSON; применяется с --replace-title')
+    parser.add_argument('--complex-tables', action='store_true',
+                        help='Переносить сложные таблицы по внешним строкам через Word')
+    parser.add_argument('--fit-title', action='store_true',
+                        help='Уместить стандартный титул на одной странице через Word, сохраняя текст и кегль')
+    parser.add_argument('--renumber-appendices', action='store_true',
+                        help='Исправить обозначения приложений и согласованно обновить отсылки')
+    parser.add_argument('--figure-layout', metavar='JSON',
+                        help='Порядок и подписи существующих изображений из JSON')
+    parser.add_argument('--export-figure-layout', metavar='JSON',
+                        help='Сохранить список изображений и заготовку плана размещения без изменения DOCX')
     parser.add_argument('--project-standard', choices=['eskd', 'spds'], default='eskd',
                         help='Основная надпись КП/ДП: eskd (формы 1/3) или spds (формы 2/4)')
     parser.add_argument('--bib-reorder', choices=['sto', 'alpha', 'chrono', 'as_is'],
@@ -701,6 +731,43 @@ def main():
             return
     if args.bib_reorder and args.input_path is None:
         parser.error('--bib-reorder требует путь к DOCX или папке с --batch')
+    if any((args.complex_tables, args.fit_title, args.renumber_appendices, args.figure_layout,
+            args.export_figure_layout)) and (not args.input_path or args.bib or args.bib_input):
+        parser.error('Параметры оформления требуют путь к DOCX или папке')
+    if args.no_word_update and (args.complex_tables or args.fit_title):
+        parser.error('--complex-tables и --fit-title требуют Word; уберите --no-word-update')
+    if args.export_figure_layout:
+        if any((args.figure_layout, args.renumber_appendices, args.replace_title, args.title_info,
+                args.fit_title, args.complex_tables, args.bib_reorder, args.output_path,
+                args.inline_figures, args.project_info, args.report_file)):
+            parser.error('--export-figure-layout только сохраняет план; параметры изменения документа применяйте отдельной командой')
+        if args.batch or not os.path.isfile(args.input_path):
+            parser.error('--export-figure-layout применяется к одному DOCX')
+        if not args.export_figure_layout.lower().endswith(('.json', '.json.example')):
+            parser.error('--export-figure-layout: укажите выходной файл .json')
+        if os.path.abspath(args.export_figure_layout) == os.path.abspath(args.input_path):
+            parser.error('План размещения должен сохраняться отдельно от исходного DOCX')
+        try:
+            from docx import Document
+            from sto.figure_layout import export_figure_layout
+            plan = export_figure_layout(Document(args.input_path))
+            with open(args.export_figure_layout, 'w', encoding='utf-8') as stream:
+                json.dump(plan, stream, ensure_ascii=False, indent=2)
+                stream.write('\n')
+        except Exception as error:
+            debug_exception()
+            parser.error(f'Не удалось экспортировать план рисунков: {error}')
+        print(f'План рисунков сохранён: {args.export_figure_layout}')
+        return
+    figure_layout = None
+    if args.figure_layout:
+        if args.batch or os.path.isdir(args.input_path):
+            parser.error('--figure-layout применяется к одному DOCX: ID рисунков относятся к этому файлу')
+        try:
+            from sto.figure_layout import load_figure_layout
+            figure_layout = load_figure_layout(args.figure_layout)
+        except (OSError, ValueError) as error:
+            parser.error(f'Не удалось прочитать --figure-layout: {error}')
     title_info = None
     if args.title_info:
         if not args.replace_title or not args.input_path or args.bib or args.bib_input:
@@ -800,7 +867,11 @@ def main():
             project_frame=args.project_frame,
             project_standard=args.project_standard,
             bib_reorder=args.bib_reorder,
-            title_info=title_info
+            title_info=title_info,
+            complex_tables=args.complex_tables,
+            fit_title=args.fit_title,
+            renumber_appendices=args.renumber_appendices,
+            figure_layout=figure_layout
         )
         return
 
@@ -831,7 +902,11 @@ def main():
         project_frame=args.project_frame,
         project_standard=args.project_standard,
         bib_reorder=args.bib_reorder,
-        title_info=title_info
+        title_info=title_info,
+        complex_tables=args.complex_tables,
+        fit_title=args.fit_title,
+        renumber_appendices=args.renumber_appendices,
+        figure_layout=figure_layout
     )
 
     if res['success']:

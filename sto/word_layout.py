@@ -18,13 +18,13 @@ class TableSplitSkipped(ValueError):
     """Штатный отказ от небезопасного разрезания без изменения таблицы."""
 
 
-def table_xml(package):
+def table_xml(package, allow_nested=False):
     root = parse_xml(package.encode('utf-8') if isinstance(package, str) else package)
     body = next(root.iter(qn('w:body')), None)
     if body is None:
         raise ValueError('WordOpenXML не содержит body')
     tables = [node for node in body if node.tag == qn('w:tbl')]
-    if len(tables) != 1 or next(tables[0].iterdescendants(qn('w:tbl')), None) is not None:
+    if len(tables) != 1 or (not allow_nested and next(tables[0].iterdescendants(qn('w:tbl')), None) is not None):
         raise TableSplitSkipped('Вложенная/неоднозначная таблица сохранена без разрезания')
     return root, tables[0]
 
@@ -45,15 +45,72 @@ def safe_boundary(table, cut):
     if not header_count(table) < cut < len(rows):
         return False
     return not any(node.get(qn('w:val'), 'continue') != 'restart'
-                   for node in rows[cut].iter(qn('w:vMerge')))
+                   for node in rows[cut].xpath('./w:tc/w:tcPr/w:vMerge'))
 
 
-def split_package(package, cut, label):
-    root, table = table_xml(package)
+def earlier_safe_boundary(table, cut):
+    """Переносит объединённую группу целиком, не копируя её данные."""
+    return next((candidate for candidate in range(cut, header_count(table), -1)
+                 if safe_boundary(table, candidate)), None)
+
+
+def _freeze_header_sequences(row):
+    """Повторяет cached-результат SEQ, не создавая новый счётчик во второй шапке."""
+    for field in list(row.iter(qn('w:fldSimple'))):
+        if re.match(r'\s*SEQ\b', field.get(qn('w:instr'), ''), re.I):
+            if not ''.join(field.itertext()).strip() or not any((n.text or '').strip() for n in field.iter(qn('w:t'))):
+                raise TableSplitSkipped('В поле SEQ шапки нет сохранённого результата; обновите поля Word')
+            parent, index = field.getparent(), field.getparent().index(field)
+            for child in list(field):
+                parent.insert(index, child)
+                index += 1
+            parent.remove(field)
+    stack, sequences = [], []
+    for node in list(row.iter()):
+        if node.tag == qn('w:fldChar'):
+            kind = node.get(qn('w:fldCharType'))
+            if kind == 'begin':
+                stack.append(dict(code=[], controls=[node], text=[], result=False))
+            elif kind == 'separate' and stack:
+                stack[-1]['controls'].append(node)
+                stack[-1]['result'] = True
+            elif kind == 'end' and stack:
+                current = stack.pop()
+                current['controls'].append(node)
+                if re.match(r'\s*SEQ\b', ''.join(n.text or '' for n in current['code']), re.I):
+                    sequences.append(current)
+        elif node.tag == qn('w:instrText') and stack and not stack[-1]['result']:
+            stack[-1]['code'].append(node)
+        elif node.tag == qn('w:t'):
+            for current in stack:
+                if current['result']:
+                    current['text'].append(node.text or '')
+    if stack:
+        raise TableSplitSkipped('Незавершённое поле в повторяемой шапке')
+    for current in sequences:
+        if not ''.join(current['text']).strip():
+            raise TableSplitSkipped('В поле SEQ шапки нет сохранённого результата; обновите поля Word')
+        for node in current['controls'] + current['code']:
+            if node.getparent() is not None:
+                node.getparent().remove(node)
+
+
+REVISION_TAGS = {qn('w:' + name) for name in (
+    'ins', 'del', 'moveFrom', 'moveTo', 'moveFromRangeStart', 'moveFromRangeEnd',
+    'moveToRangeStart', 'moveToRangeEnd', 'cellIns', 'cellDel', 'cellMerge',
+    'pPrChange', 'rPrChange', 'trPrChange', 'tcPrChange', 'tblPrChange',
+    'tblGridChange', 'sectPrChange', 'customXmlInsRangeStart', 'customXmlInsRangeEnd',
+    'customXmlDelRangeStart', 'customXmlDelRangeEnd',
+    'customXmlMoveFromRangeStart', 'customXmlMoveFromRangeEnd',
+    'customXmlMoveToRangeStart', 'customXmlMoveToRangeEnd')}
+
+
+def split_package(package, cut, label, complex_tables=False):
+    root, table = table_xml(package, allow_nested=complex_tables)
     if not safe_boundary(table, cut):
         raise TableSplitSkipped('Разрез через шапку/вертикальное объединение запрещен')
     rows = table.findall(qn('w:tr'))
-    for row in rows[:header_count(table)]:
+    for row in rows[:header_count(table)] if not complex_tables else ():
         if any(node.tag in {qn('w:ins'), qn('w:del'), qn('w:moveFrom'), qn('w:moveTo')}
                or node.tag == qn('w:instrText') and re.match(r'\s*SEQ\b', node.text or '', re.IGNORECASE)
                or node.tag == qn('w:fldSimple') and re.match(r'\s*SEQ\b', node.get(qn('w:instr'), ''), re.IGNORECASE)
@@ -63,9 +120,14 @@ def split_package(package, cut, label):
     for row in list(second.findall(qn('w:tr'))):
         second.remove(row)
     next_drawing_id = max([int(n.get('id', '0')) for n in root.iter(qn('wp:docPr'))] + [0]) + 1
+    next_revision_id = max([int(n.get(qn('w:id'))) for n in root.iter()
+                            if n.tag in REVISION_TAGS and (n.get(qn('w:id')) or '').isdigit()] + [0]) + 1
+    revision_ids = {}
     for index, row in enumerate(rows[:header_count(table)] + rows[cut:]):
         clone = copy.deepcopy(row)
         if index < header_count(table):
+            if complex_tables:
+                _freeze_header_sequences(clone)
             # Закладки исходной шапки остаются в первой части. Повторять их
             # идентификаторы в том же документе нельзя.
             for node in list(clone.iter()):
@@ -75,6 +137,13 @@ def split_package(package, cut, label):
                 elif node.tag == qn('wp:docPr'):
                     node.set('id', str(next_drawing_id))
                     next_drawing_id += 1
+                elif complex_tables and node.tag in REVISION_TAGS:
+                    old_id = node.get(qn('w:id'))
+                    if old_id is not None:
+                        if old_id not in revision_ids:
+                            revision_ids[old_id] = str(next_revision_id)
+                            next_revision_id += 1
+                        node.set(qn('w:id'), revision_ids[old_id])
         second.append(clone)
     for row in rows[cut:]:
         table.remove(row)
@@ -87,6 +156,8 @@ def split_package(package, cut, label):
         for key, value in attrs.items():
             node.set(qn('w:' + key), value)
         props.append(node)
+    if complex_tables:
+        props.insert(1, OxmlElement('w:pageBreakBefore'))
     run = OxmlElement('w:r')
     rpr = OxmlElement('w:rPr')
     fonts = OxmlElement('w:rFonts')
@@ -106,9 +177,12 @@ def split_package(package, cut, label):
     return tostring(root, encoding='unicode')
 
 
-def _table_row_pages(table):
+def _table_row_pages(table, outer_only=False):
     pages = {}
+    level = int(getattr(table, 'NestingLevel', 1))
     for cell in table.Range.Cells:
+        if outer_only and int(getattr(cell, 'NestingLevel', level)) != level:
+            continue
         start = cell.Range.Duplicate
         start.Collapse(1)
         page = start.Information(3)
@@ -117,7 +191,7 @@ def _table_row_pages(table):
     return pages
 
 
-def _move_orphan_header(document, table, xml, row_pages):
+def _move_orphan_header(document, table, xml, row_pages, complex_tables=False):
     count = header_count(xml)
     first_data = row_pages.get(count + 1)
     if first_data is None or not any(page < first_data for row, page in row_pages.items() if row <= count):
@@ -137,14 +211,18 @@ def _move_orphan_header(document, table, xml, row_pages):
     caption.ParagraphFormat.KeepWithNext = True
     caption.ParagraphFormat.PageBreakBefore = True
     document.Repaginate()
-    updated = _table_row_pages(table)
+    updated = _table_row_pages(table, outer_only=complex_tables) if complex_tables else _table_row_pages(table)
     first_data = updated.get(count + 1)
     if first_data is None or any(page < first_data for row, page in updated.items() if row <= count):
         return updated, 'шапка и первая строка данных не помещаются вместе; проверьте высоту строк'
     return updated, None
 
 
-def _replace_table_block(document, table, index, package, row_counts):
+def _outer_tables(document):
+    return [table for table in document.Tables if int(getattr(table, 'NestingLevel', 1)) == 1]
+
+
+def _replace_table_block(document, table, index, package, row_counts, complex_tables=False):
     """Вставляет части на уровне body, проверяя результат импорта Word.
 
     Начало Table.Range находится в первой ячейке. InsertXML непосредственно
@@ -155,6 +233,10 @@ def _replace_table_block(document, table, index, package, row_counts):
     Ошибка после Delete отменяет COM-обновление целиком у вызывающей стороны.
     """
     start, old_count = int(table.Range.Start), int(document.Tables.Count)
+    if complex_tables:
+        outer = _outer_tables(document)
+        old_count = len(outer)
+        outer_index = sum(int(candidate.Range.Start) < start for candidate in outer)
     target = document.Range(start, start)
     table.Delete()
     target.Collapse(1)  # wdCollapseStart: диапазон уже учитывает результат Delete
@@ -163,18 +245,19 @@ def _replace_table_block(document, table, index, package, row_counts):
         raise RuntimeError('Точка вставки продолжения осталась внутри таблицы')
     target.InsertXML(package)
     document.Repaginate()
-    new_count = int(document.Tables.Count)
+    new_count = len(_outer_tables(document)) if complex_tables else int(document.Tables.Count)
     debug(f'Word: вставка частей таблицы {index}, таблиц до/после: {old_count}/{new_count}')
     if new_count != old_count + 1:
         raise RuntimeError(f'Word не создал две отдельные таблицы: до {old_count}, после {new_count}')
     for offset, expected in enumerate(row_counts):
-        _, imported = table_xml(document.Tables(index + offset).Range.WordOpenXML)
+        imported_table = _outer_tables(document)[outer_index + offset] if complex_tables else document.Tables(index + offset)
+        _, imported = table_xml(imported_table.Range.WordOpenXML, allow_nested=complex_tables)
         actual = len(imported.findall(qn('w:tr')))
         if actual != expected:
             raise RuntimeError(f'Word изменил число строк части таблицы {index + offset}: {actual} вместо {expected}')
 
 
-def paginate_tables(document):
+def paginate_tables(document, complex_tables=False):
     # Fields.Update и открытие документа не гарантируют готовность номеров страниц.
     document.Repaginate()
     warnings, index, operations = [], 1, 0
@@ -183,15 +266,21 @@ def paginate_tables(document):
             warnings.append('Достигнут предел разрезания таблиц; проверьте оставшиеся продолжения вручную')
             break
         table = document.Tables(index)
+        if complex_tables and int(getattr(table, 'NestingLevel', 1)) != 1:
+            index += 1
+            continue
         mutating = False
         try:
             package = table.Range.WordOpenXML
-            _, xml = table_xml(package)
-            row_pages = _table_row_pages(table)
+            _, xml = table_xml(package, allow_nested=complex_tables)
+            row_pages = _table_row_pages(table, outer_only=True) if complex_tables else _table_row_pages(table)
             debug(f'Word: таблица {index}, строки/страницы {row_pages}')
             if not row_pages:
                 raise TableSplitSkipped('Не удалось определить страницы строк')
-            row_pages, orphan_warning = _move_orphan_header(document, table, xml, row_pages)
+            if complex_tables:
+                row_pages, orphan_warning = _move_orphan_header(document, table, xml, row_pages, complex_tables=True)
+            else:
+                row_pages, orphan_warning = _move_orphan_header(document, table, xml, row_pages)
             if orphan_warning:
                 warnings.append(f'Таблица {index}: {orphan_warning}; разрезание не выполнено')
                 index += 1
@@ -209,7 +298,11 @@ def paginate_tables(document):
                 index += 1
                 continue
             if not safe_boundary(xml, candidate):
-                raise TableSplitSkipped('Перенос пересекает вертикально объединенную ячейку')
+                adjusted = earlier_safe_boundary(xml, candidate) if complex_tables else None
+                if adjusted is None:
+                    raise TableSplitSkipped('Перенос пересекает вертикально объединенную ячейку; объединённая группа не имеет безопасной границы')
+                debug(f'Word: таблица {index}, объединённая группа целиком переносится после строки {adjusted}')
+                candidate = adjusted
             before = document.Range(max(0, table.Range.Start - 800), table.Range.Start)
             matches = list(re.finditer(r'(?:Таблица|(?:Продолжение|Окончание)\s+таблицы)\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', before.Text, re.IGNORECASE))
             if matches:
@@ -221,7 +314,7 @@ def paginate_tables(document):
                 suffix = 'приложения ' + apps[-1].upper()
             # Если последняя часть снова разрезается, она становится продолжением.
             previous = before.Paragraphs(before.Paragraphs.Count).Range
-            replacement = split_package(package, candidate, 'Окончание ' + suffix)
+            replacement = split_package(package, candidate, 'Окончание ' + suffix, complex_tables=complex_tables)
             mutating = True
             ending = re.match(r'^[^\S\r\n]*(Окончание)(?=\s)', previous.Text, re.IGNORECASE)
             if ending:
@@ -237,8 +330,12 @@ def paginate_tables(document):
                     raise RuntimeError('Word склеил части таблицы при изменении подписи; обновление не сохранено')
                 debug(f'Word: подпись таблицы {index} изменена на «Продолжение» с сохранением знака абзаца')
             row_count = len(xml.findall(qn('w:tr')))
-            _replace_table_block(document, table, index, replacement,
-                                 (candidate, header_count(xml) + row_count - candidate))
+            if complex_tables:
+                _replace_table_block(document, table, index, replacement,
+                                     (candidate, header_count(xml) + row_count - candidate), complex_tables=True)
+            else:
+                _replace_table_block(document, table, index, replacement,
+                                     (candidate, header_count(xml) + row_count - candidate))
             mutating = False
             operations += 1
         except Exception as error:

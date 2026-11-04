@@ -2135,7 +2135,7 @@ def replace_title_page(doc: Document, template_type: str, report=None, title_inf
     doc.part._standalone_title = first_kept_elm is None
 
 
-def update_document_via_word_com(docx_path: str, report=None) -> bool:
+def update_document_via_word_com(docx_path: str, report=None, *, complex_tables=False, fit_title=False) -> bool:
     """
     Открывает документ в фоновом режиме через MS Word COM на Windows,
     обновляет оглавление (TOC) и все поля (нумерацию страниц, сноски, ссылки),
@@ -2169,6 +2169,10 @@ def update_document_via_word_com(docx_path: str, report=None) -> bool:
         for toc in doc_com.TablesOfContents:
             toc.Update()
 
+        if fit_title:
+            from .title_fit import fit_title_via_word
+            fit_title_via_word(doc_com, report)
+
         # 1b. Контроль нижней строки титула без изменения его абзацев и таблиц.
         try:
             from .title_layout import normalize_title_city_via_word
@@ -2182,7 +2186,8 @@ def update_document_via_word_com(docx_path: str, report=None) -> bool:
         if report is not None:
             from .word_checks import compact_project_first_section
             compact_project_first_section(doc_com, report)
-        for warning in paginate_tables(doc_com):
+        pagination_options = {'complex_tables': True} if complex_tables else {}
+        for warning in paginate_tables(doc_com, **pagination_options):
             if report is not None:
                 report.add_warning(warning)
         wdActiveEndPageNumber = 3
@@ -2256,7 +2261,11 @@ def process_docx_document(
     project_frame: str = 'standard',
     project_standard: str = 'eskd',
     bib_reorder: str = None,
-    title_info: dict = None
+    title_info: dict = None,
+    complex_tables: bool = False,
+    fit_title: bool = False,
+    renumber_appendices: bool = False,
+    figure_layout: dict = None
 ) -> object:
     """
     Основная точка входа: выполняет валидацию ДО мутаций и форматирует документ.
@@ -2303,6 +2312,14 @@ def process_docx_document(
     # 1. Замена титульного листа на эталонный (при запросе)
     if replace_title:
         replace_title_page(doc, replace_title, report=report, title_info=title_info)
+
+    if renumber_appendices:
+        from .appendix_reorder import renumber_appendices as reorder_appendices
+        reorder_appendices(doc, report)
+
+    if figure_layout is not None:
+        from .figure_layout import apply_figure_layout
+        apply_figure_layout(doc, figure_layout, report)
 
     # 2. Настройка геометрии полей и нижнего колонтитула (12 pt)
     setup_page_geometry_and_footers(doc)
@@ -2428,7 +2445,12 @@ def process_docx_document(
     # 9. Автоматическое обновление оглавления и полей через MS Word COM (на Windows)
     updated = False
     if update_word:
-        updated = update_document_via_word_com(output_path, report=report)
+        com_options = {}
+        if complex_tables:
+            com_options['complex_tables'] = True
+        if fit_title:
+            com_options['fit_title'] = True
+        updated = update_document_via_word_com(output_path, report=report, **com_options)
         if updated:
             if report.stats.get('pages_count') is not None:
                 try:
@@ -2441,6 +2463,12 @@ def process_docx_document(
             print("[+] Поля и оглавление обновлены через движок MS Word; замечания по таблицам указаны в отчете.")
         else:
             report.add_warning('Word COM недоступен или обновление не завершено: пагинация, оглавление и продолжения таблиц требуют ручной проверки')
+
+    if (fit_title or complex_tables) and not updated:
+        requested = ', '.join(name for name, enabled in (('Подгонка титула', fit_title),
+                                                        ('Сложные таблицы', complex_tables)) if enabled)
+        report.set_check(requested, 'not_checked', 'Для выполнения требуется успешное обновление в установленном Microsoft Word')
+        report.add_warning(requested + ': оформление через Word не выполнено')
 
     # Повторно открываем именно сохранённый результат, в том числе после Word.
     result = Document(output_path)

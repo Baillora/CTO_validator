@@ -26,6 +26,7 @@ python -m sto.templates_generator
 python -m unittest tests.test_coursework_regressions tests.test_remaining_compliance tests.test_sto_reaudit tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
 python -m unittest discover -s tests -p "test_*recheck.py" -v
 python -m unittest tests.test_templates_layout tests.test_title_layout tests.test_title_info tests.test_title_info_integration tests.test_sto_recheck_160 tests.test_formula_bib_recheck_160 -v
+python -m unittest tests.test_complex_table_splitting tests.test_title_fit tests.test_appendix_reorder tests.test_figure_layout tests.test_formatting_automation -v
 ```
 
 Без включённого режима интеграции реальные проверки Word пропускаются.
@@ -164,7 +165,7 @@ build_exe.bat
 Она выполняет проверки, собирает EXE с шаблонами и встроенными ресурсами,
 проверяет версию и обработку тестового документа, формирует портативный ZIP.
 В архив входят документация из `docs` и заполненные примеры JSON для
-библиографии, реквизитов проекта и титульного листа.
+библиографии, реквизитов проекта, титульного листа и плана рисунков.
 
 Версия хранится в `.version`; её используют CLI, метаданные пакета и сборка.
 При push в `main` с изменением `.version`, push тега `v*` или ручном запуске
@@ -203,6 +204,7 @@ CTO_validator/
 ├── bib_input.json.example   # Заполненный пример списка источников
 ├── project_info.json.example # Заполненный пример реквизитов
 ├── title_info.json.example   # Заполненный пример титульного листа
+├── figure_layout.json.example # Пример порядка и подписей изображений
 ├── main.py                  # CLI и интерактивное меню
 ├── requirements.txt         # Зависимости для работы и сборки
 ├── pyproject.toml           # Метаданные и зависимости Python-пакета

@@ -22,6 +22,102 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_complex_tables_keep_nested_rows_and_repeat_headers_in_word(self):
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'nested-source.docx', Path(folder) / 'nested-paginated.docx'
+            doc = Document()
+            doc.add_paragraph('ВВЕДЕНИЕ')
+            doc.add_paragraph('Данные приведены в таблице 1.')
+            doc.add_paragraph('Таблица 1 – Вложенные данные')
+            table = doc.add_table(rows=15, cols=2)
+            table.cell(0, 0).text = 'Запись'
+            table.cell(0, 1).text = 'Показатели'
+            table.rows[0]._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+            expected = []
+            for index, row in enumerate(table.rows[1:], 1):
+                token = f'OUTER{index:02d}'
+                row.cells[0].text = token
+                expected.append(token)
+                nested = row.cells[1].add_table(rows=5, cols=1)
+                for subindex, cell in enumerate(nested.rows, 1):
+                    token = f'INNER{index:02d}X{subindex}'
+                    cell.cells[0].text = token
+                    expected.append(token)
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='kr',
+                                           complex_tables=True, update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            result = Document(output)
+            self.assertGreater(len(result.tables), 1, report.warnings)
+            self.assertTrue(any(p.text.startswith(('Продолжение таблицы 1', 'Окончание таблицы 1'))
+                                for p in result.paragraphs))
+            text = ''.join(result._element.xpath('.//w:t/text()'))
+            for token in expected:
+                self.assertEqual(text.count(token), 1, token)
+            for table in result.tables:
+                self.assertTrue(table.rows[0]._tr.xpath('./w:trPr/w:tblHeader'))
+            with self.open_in_word(output) as opened:
+                opened.Repaginate()
+                self.assertGreater(int(opened.ComputeStatistics(2)), 1)
+                self.assertFalse(any('Вложенная/неоднозначная' in warning for warning in report.warnings))
+
+    def test_fit_title_reduces_spacing_without_changing_fonts_or_body(self):
+        from sto.templates_generator import TITLE_DEFINITIONS, build_title_page_doc
+        from sto.title_info import fill_title_info
+
+        values = dict(unit='Институт информационных технологий', department='Кафедра систем',
+                      topic='Исследование системы обработки записей',
+                      student={'name': 'Миронов М.М.', 'group': 'ИС-01', 'record_book': '00123'},
+                      teacher={'name': 'Орлов О.О.'})
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'title-overflow.docx', Path(folder) / 'title-fitted.docx'
+            doc = build_title_page_doc('lab', TITLE_DEFINITIONS['lab'])
+            fill_title_info(doc, values, 'lab')
+            title = next(p for p in doc.paragraphs if p._p.xpath(
+                './w:bookmarkStart[@w:name="sto_title_work_title"]'))
+            title.paragraph_format.space_before = Pt(400)
+            title.paragraph_format.space_after = Pt(200)
+            intro = doc.add_paragraph('ВВЕДЕНИЕ')
+            intro.paragraph_format.page_break_before = True
+            body_text = 'Исходный текст основной части сохраняется полностью.'
+            doc.add_paragraph(body_text)
+            doc.save(source)
+            with self.open_in_word(source) as opened:
+                opened.Repaginate()
+                self.assertGreater(int(opened.ComputeStatistics(2)), 2)
+
+            # Без --replace-title: искусственно большие интервалы должны
+            # сохраниться до настоящей подгонки, а не исчезнуть с заменой бланка.
+            report = process_docx_document(str(source), str(output), work_type='lab',
+                                           fit_title=True, update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            with self.open_in_word(output) as opened:
+                opened.Repaginate()
+                self.assertEqual(int(opened.ComputeStatistics(2)), 2)
+                title = opened.Bookmarks('sto_title_work_title').Range.Paragraphs(1)
+                self.assertLess(float(title.Range.ParagraphFormat.SpaceBefore), 400)
+                city = opened.Bookmarks('sto_title_city_year').Range
+                self.assertEqual(int(city.Information(3)), 1)
+                for paragraph in opened.Paragraphs:
+                    if int(paragraph.Range.Start) >= int(city.End):
+                        break
+                    content = paragraph.Range.Duplicate
+                    value = content.Text
+                    content.End -= len(value) - len(value.rstrip('\r\x07'))
+                    content.Collapse(0)
+                    self.assertEqual(int(content.Information(3)), 1)
+                intro = next(p for p in opened.Paragraphs if p.Range.Text.strip() == 'ВВЕДЕНИЕ')
+                self.assertEqual(int(intro.Range.Information(3)), 2)
+                self.assertIn(body_text, opened.Content.Text)
+                for expected in (values['unit'], values['department'], values['topic'],
+                                 values['student']['name'], values['teacher']['name']):
+                    self.assertIn(expected, opened.Content.Text)
+                for index, size in enumerate((11, 12, 14), 1):
+                    content = opened.Paragraphs(index).Range.Duplicate
+                    value = content.Text
+                    content.End -= len(value) - len(value.rstrip('\r\x07'))
+                    self.assertEqual(float(content.Font.Size), size)
+
     def test_json_title_values_fit_before_body_and_survive_word_update(self):
         from sto.title_info import load_title_info
         from sto.title_data import RE_CITY_YEAR
