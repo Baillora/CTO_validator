@@ -1,5 +1,7 @@
 """Регрессии из логов реального Word: страницы, объединённые ячейки и NUMPAGES."""
 from pathlib import Path
+from contextlib import redirect_stdout
+from io import StringIO
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -15,7 +17,7 @@ from sto.field_cache import sync_total_page_caches, update_total_page_caches
 from sto.formatter import update_document_via_word_com
 from sto.validator import NormocontrolReport
 from sto.word_checks import check_word_layout
-from sto.word_layout import paginate_tables, update_page_statistics
+from sto.word_layout import TableSplitSkipped, paginate_tables, update_page_statistics
 
 
 def simple_field(parent, code, value):
@@ -244,6 +246,46 @@ class WordAdapterRegressionTests(unittest.TestCase):
         result = parse_xml(word.target.InsertXML.call_args.args[0].encode())
         self.assertEqual(len(result.xpath('./w:body/w:tbl')), 2)
         self.assertEqual(result.xpath('./w:body/w:p//w:t/text()'), ['Окончание таблицы 1'])
+
+    def test_nested_table_skip_keeps_warning_and_structure_without_debug_traceback(self):
+        word = self.table_document()
+        nested = Document()
+        nested.add_table(rows=1, cols=1).cell(0, 0).add_table(rows=1, cols=1).cell(0, 0).text = 'Данные'
+        package = nested._element.xml
+        table = word.Tables(1)
+        table.Range = SimpleNamespace(WordOpenXML=package)
+        output = StringIO()
+        with patch('sto.config.DEBUG_MODE', True), redirect_stdout(output):
+            warnings = paginate_tables(word)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('Вложенная/неоднозначная', warnings[0])
+        self.assertIn('исходная структура сохранена', warnings[0])
+        self.assertIn('разрезание пропущено', output.getvalue())
+        self.assertNotIn('Traceback', output.getvalue())
+        self.assertEqual(table.Range.WordOpenXML, package)
+        table.Delete.assert_not_called()
+        word.target.InsertXML.assert_not_called()
+
+    def test_unexpected_pagination_error_still_has_debug_traceback(self):
+        word = self.table_document()
+        output = StringIO()
+        with patch('sto.config.DEBUG_MODE', True), redirect_stdout(output), \
+                patch('sto.word_layout._table_row_pages', side_effect=ValueError('Неожиданный сбой измерений')):
+            warnings = paginate_tables(word)
+        self.assertIn('Traceback', output.getvalue())
+        self.assertIn('Неожиданный сбой измерений', warnings[0])
+        word.Tables(1).Delete.assert_not_called()
+        word.target.InsertXML.assert_not_called()
+
+    def test_expected_skip_after_mutation_aborts_instead_of_continuing(self):
+        word = self.table_document()
+        word.insert_error = TableSplitSkipped('Ошибка после начала вставки')
+        output = StringIO()
+        with patch('sto.config.DEBUG_MODE', True), redirect_stdout(output):
+            with self.assertRaisesRegex(RuntimeError, 'обновление не сохранено') as error:
+                paginate_tables(word)
+        self.assertIsInstance(error.exception.__cause__, TableSplitSkipped)
+        self.assertIn('Traceback', output.getvalue())
 
     def test_table_is_removed_before_inserting_two_body_tables(self):
         word = self.table_document()

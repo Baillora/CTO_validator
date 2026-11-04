@@ -14,6 +14,10 @@ from .colors import debug, debug_exception
 from . import config as cfg
 
 
+class TableSplitSkipped(ValueError):
+    """Штатный отказ от небезопасного разрезания без изменения таблицы."""
+
+
 def table_xml(package):
     root = parse_xml(package.encode('utf-8') if isinstance(package, str) else package)
     body = next(root.iter(qn('w:body')), None)
@@ -21,7 +25,7 @@ def table_xml(package):
         raise ValueError('WordOpenXML не содержит body')
     tables = [node for node in body if node.tag == qn('w:tbl')]
     if len(tables) != 1 or next(tables[0].iterdescendants(qn('w:tbl')), None) is not None:
-        raise ValueError('Вложенная/неоднозначная таблица сохранена без разрезания')
+        raise TableSplitSkipped('Вложенная/неоднозначная таблица сохранена без разрезания')
     return root, tables[0]
 
 
@@ -47,14 +51,14 @@ def safe_boundary(table, cut):
 def split_package(package, cut, label):
     root, table = table_xml(package)
     if not safe_boundary(table, cut):
-        raise ValueError('Разрез через шапку/вертикальное объединение запрещен')
+        raise TableSplitSkipped('Разрез через шапку/вертикальное объединение запрещен')
     rows = table.findall(qn('w:tr'))
     for row in rows[:header_count(table)]:
         if any(node.tag in {qn('w:ins'), qn('w:del'), qn('w:moveFrom'), qn('w:moveTo')}
                or node.tag == qn('w:instrText') and re.match(r'\s*SEQ\b', node.text or '', re.IGNORECASE)
                or node.tag == qn('w:fldSimple') and re.match(r'\s*SEQ\b', node.get(qn('w:instr'), ''), re.IGNORECASE)
                for node in row.iter()):
-            raise ValueError('Шапка с исправлениями/полями SEQ требует ручной проверки перед разрезанием')
+            raise TableSplitSkipped('Шапка с исправлениями/полями SEQ требует ручной проверки перед разрезанием')
     second = copy.deepcopy(table)
     for row in list(second.findall(qn('w:tr'))):
         second.remove(row)
@@ -186,7 +190,7 @@ def paginate_tables(document):
             row_pages = _table_row_pages(table)
             debug(f'Word: таблица {index}, строки/страницы {row_pages}')
             if not row_pages:
-                raise ValueError('Не удалось определить страницы строк')
+                raise TableSplitSkipped('Не удалось определить страницы строк')
             row_pages, orphan_warning = _move_orphan_header(document, table, xml, row_pages)
             if orphan_warning:
                 warnings.append(f'Таблица {index}: {orphan_warning}; разрезание не выполнено')
@@ -205,7 +209,7 @@ def paginate_tables(document):
                 index += 1
                 continue
             if not safe_boundary(xml, candidate):
-                raise ValueError('Перенос пересекает вертикально объединенную ячейку')
+                raise TableSplitSkipped('Перенос пересекает вертикально объединенную ячейку')
             before = document.Range(max(0, table.Range.Start - 800), table.Range.Start)
             matches = list(re.finditer(r'(?:Таблица|(?:Продолжение|Окончание)\s+таблицы)\s+(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)', before.Text, re.IGNORECASE))
             if matches:
@@ -213,7 +217,7 @@ def paginate_tables(document):
             else:
                 apps = re.findall(r'(?:ПРИЛОЖЕНИЕ|(?:Продолжение|Окончание)\s+приложения)\s+([А-ЯA-Z])', before.Text, re.IGNORECASE)
                 if not apps:
-                    raise ValueError('Не найдена подпись таблицы или приложения')
+                    raise TableSplitSkipped('Не найдена подпись таблицы или приложения')
                 suffix = 'приложения ' + apps[-1].upper()
             # Если последняя часть снова разрезается, она становится продолжением.
             previous = before.Paragraphs(before.Paragraphs.Count).Range
@@ -238,7 +242,10 @@ def paginate_tables(document):
             mutating = False
             operations += 1
         except Exception as error:
-            debug_exception()
+            if mutating or not isinstance(error, TableSplitSkipped):
+                debug_exception()
+            else:
+                debug(f'Word: таблица {index}, автоматическое разрезание пропущено: {error}')
             if mutating:
                 # COM не обещает атомарности InsertXML. Прерываем обновление:
                 # вызывающая сторона закрывает Word без Save, оставляя DOCX до COM.
