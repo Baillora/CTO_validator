@@ -1,5 +1,6 @@
 """Номера формул и явные переносы без пересоздания OMML."""
 import re
+from types import SimpleNamespace
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from .object_numbering import ObjectNumbering, normalize_number
@@ -149,24 +150,36 @@ def normalize_math_separators(items, report):
         value = NUMBER.sub('', symbol_text(paragraph)).rstrip()
         if following != 'FORMULA' or value.endswith(','):
             continue
-        if value.endswith(';'):
+        children = list(paragraph._p)
+        child = next((node for node in reversed(children)
+                      if node.tag in (qn('m:oMath'), qn('m:oMathPara'))
+                      or next(node.iter(qn('m:oMath')), None) is not None), None)
+        if child is None:
+            continue
+        suffix = ''.join(read_visible_text(SimpleNamespace(_element=node))
+                         for node in children[children.index(child) + 1:])
+        if value.endswith((';', '.')):
             # Внешняя пунктуация исправляется отдельно; содержимое OMML,
             # включая разделители матриц и условий, остаётся неизменным.
             visible = read_visible_text(paragraph)
             external_body = NUMBER.sub('', visible).rstrip()
-            if external_body.endswith(';'):
+            if NUMBER.sub('', suffix).rstrip().endswith((';', '.')):
                 offset = len(external_body) - 1
                 if replace_text(paragraph, visible[:offset] + ',' + visible[offset + 1:]):
-                    report.add_auto_fixed('Внешняя точка с запятой между формулами Word заменена запятой (СТО п. 7.5.8)')
+                    report.add_auto_fixed('Внешний знак пунктуации между формулами Word заменён запятой (СТО п. 7.5.8)')
             continue
         if formula_number(paragraph) is None and NUMBER.search(symbol_text(paragraph)):
             continue
-        child = next((node for node in reversed(list(paragraph._p))
-                      if node.tag in (qn('m:oMath'), qn('m:oMathPara'))
-                      or next(node.iter(qn('m:oMath')), None) is not None), None)
-        if child is not None:
-            run, text = OxmlElement('w:r'), OxmlElement('w:t')
-            text.text = ','
-            run.append(text)
-            child.addnext(run)
-            report.add_auto_fixed('Последовательные формулы Word разделены запятой без замены OMML (СТО п. 7.5.8)')
+        # После OMML формула может продолжаться обычным текстом.
+        # Запятая относится ко всему выражению, а не к последнему объекту.
+        if NUMBER.sub('', suffix).strip():
+            visible = read_visible_text(paragraph)
+            offset = len(NUMBER.sub('', visible).rstrip())
+            if replace_text(paragraph, visible[:offset] + ',' + visible[offset:]):
+                report.add_auto_fixed('Последовательные формулы Word разделены запятой после всего выражения (СТО п. 7.5.8)')
+            continue
+        run, text = OxmlElement('w:r'), OxmlElement('w:t')
+        text.text = ','
+        run.append(text)
+        child.addnext(run)
+        report.add_auto_fixed('Последовательные формулы Word разделены запятой без замены OMML (СТО п. 7.5.8)')

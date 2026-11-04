@@ -10,9 +10,11 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
+from docx.text.paragraph import Paragraph
 
 from sto.classifier import analyze_document_zones
 from sto.formatter import format_paragraphs, process_docx_document, replace_title_page
+from sto.title_data import RE_CITY_YEAR
 from sto.title_layout import pin_title_city_year, pin_title_line, ensure_title_anchor, is_title_anchor, normalize_title_city_via_word
 from sto.xml_helpers import PPR_ELEMENT_ORDER
 
@@ -38,6 +40,78 @@ def title_template(kind='lab', reserve_pt=0):
 
 
 class TitleLayoutTests(unittest.TestCase):
+    def test_title_replacement_keeps_body_table_before_first_body_paragraph(self):
+        for padding in (0, 40):
+            with self.subTest(padding=padding):
+                doc = Document()
+                for text in ('МИНИСТЕРСТВО', 'УНИВЕРСИТЕТ'):
+                    doc.add_paragraph(text)
+                for _ in range(padding):
+                    doc.add_paragraph()
+                doc.add_paragraph('Красноярск 2024')
+                doc.add_table(rows=1, cols=1).cell(0, 0).text = 'Уникальные данные основной части'
+                doc.add_paragraph('ВВЕДЕНИЕ')
+                doc.add_paragraph('Основной текст после таблицы.')
+                replace_title_page(doc, 'lab')
+                body_table = next(table for table in doc.tables
+                                  if table.cell(0, 0).text == 'Уникальные данные основной части')
+                body = doc._body._element
+                city = next(p for p in doc.paragraphs if p.text == 'Красноярск 2024')
+                intro = next(p for p in doc.paragraphs if p.text == 'ВВЕДЕНИЕ')
+                self.assertLess(body.index(city._p), body.index(body_table._tbl))
+                self.assertLess(body.index(body_table._tbl), body.index(intro._p))
+                before_table = body_table._tbl.getprevious()
+                self.assertEqual(before_table.tag, qn('w:p'))
+                self.assertTrue(Paragraph(before_table, doc._body).paragraph_format.page_break_before)
+                self.assertIn('Основной текст после таблицы.', [p.text for p in doc.paragraphs])
+
+    def test_standalone_title_replacement_uses_requested_form(self):
+        doc = title_template()
+        replace_title_page(doc, 'control')
+        self.assertIn('КОНТРОЛЬНАЯ РАБОТА', [p.text for p in doc.paragraphs])
+        self.assertNotIn('ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ', [p.text for p in doc.paragraphs])
+        self.assertEqual(sum(RE_CITY_YEAR.fullmatch(p.text) is not None for p in doc.paragraphs), 1)
+        self.assertFalse(any(p.paragraph_format.page_break_before for p in doc.paragraphs))
+
+    def test_unrecognized_title_boundary_preserves_all_body_content(self):
+        doc = Document()
+        for text in ('Обычный текст без обозначенного титула.', 'Продолжение текста.'):
+            doc.add_paragraph(text)
+        doc.add_table(rows=1, cols=1).cell(0, 0).text = 'Данные автора'
+        before = doc._body._element.xml
+        replace_title_page(doc, 'lab')
+        self.assertEqual(doc._body._element.xml, before)
+
+    def test_framed_consultant_note_after_city_is_replaced_with_title(self):
+        from sto.templates_generator import TITLE_DEFINITIONS, build_title_page_doc
+        doc = build_title_page_doc('bachelor', TITLE_DEFINITIONS['bachelor'])
+        city = next(p for p in doc.paragraphs if RE_CITY_YEAR.fullmatch(p.text))
+        note = next(p for p in doc.paragraphs if p.text.startswith('* Указываются'))
+        city._p.addnext(note._p)
+        doc.add_paragraph('ВВЕДЕНИЕ')
+        doc.add_paragraph('Сохранить основную часть.')
+        replace_title_page(doc, 'bachelor')
+        self.assertEqual(sum(p.text.startswith('* Указываются') for p in doc.paragraphs), 1)
+        intro = next(p for p in doc.paragraphs if p.text == 'ВВЕДЕНИЕ')
+        self.assertTrue(intro.paragraph_format.page_break_before)
+        self.assertIn('Сохранить основную часть.', [p.text for p in doc.paragraphs])
+
+    def test_multiword_and_long_city_names_remain_bottom_lines(self):
+        for city in ('Нижний Новгород', 'Петропавловск-Камчатский', 'Санкт-Петербург', 'Ростов-на-Дону'):
+            with self.subTest(city=city):
+                doc = title_template()
+                paragraph = doc.paragraphs[-1]
+                paragraph.text = f'г. {city}, 2026 г.'
+                for frame in paragraph._p.xpath('./w:pPr/w:framePr'):
+                    frame.getparent().remove(frame)
+                self.assertIsNotNone(RE_CITY_YEAR.fullmatch(paragraph.text))
+                format_paragraphs(doc, analyze_document_zones(doc), work_type='lab')
+                self.assertEqual(paragraph.text, f'г. {city}, 2026 г.')
+                self.assertTrue(paragraph._p.xpath('./w:pPr/w:framePr'))
+                self.assertEqual(paragraph.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+        for text in ('Автор: Нижний Новгород 2026', 'Нижний Новгород', 'Сведения в 2026 году'):
+            self.assertIsNone(RE_CITY_YEAR.fullmatch(text))
+
     def test_city_is_plain_text_with_page_frame_and_ordered_properties(self):
         doc = title_template(reserve_pt=22)
         city, section = doc.paragraphs[-1], doc.sections[0]

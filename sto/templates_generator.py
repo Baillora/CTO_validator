@@ -10,6 +10,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from sto.colors import debug_exception
+from sto.title_info import mark_title_field
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
@@ -324,7 +325,7 @@ def _row(table, widths, size=14, before=0, after=0):
 
 
 def _signature(table, widths, label, *, first_field=False, first_hint='',
-               signature_hint='подпись', name_hint='инициалы и фамилия', before=4):
+               signature_hint='подпись', name_hint='инициалы и фамилия', before=4, role=None):
     row = _row(table, widths, before=before)
     p = row.cells[0].paragraphs[0]
     if first_field:
@@ -333,6 +334,12 @@ def _signature(table, widths, label, *, first_field=False, first_hint='',
         set_run_fonts(p.add_run(label), cfg.PRIMARY_FONT, 14, color_hex='000000')
     for cell, width in zip(row.cells[1:], widths[1:]):
         _cell_field(cell.paragraphs[0], width)
+    if role:
+        mark_title_field(row.cells[-1].paragraphs[0], role + '_name')
+        if role in ('consultant1', 'consultant2'):
+            mark_title_field(row.cells[0].paragraphs[0], role + '_section')
+        if role == 'student' and first_hint:
+            mark_title_field(row.cells[0].paragraphs[0], 'student_details')
     sub = _row(table, widths, size=9, after=2)
     for cell, text in zip(sub.cells, (first_hint, signature_hint, name_hint)):
         p = cell.paragraphs[0]
@@ -345,22 +352,24 @@ def _standard_signatures(doc, leader_role, before=24, student_before=12):
     widths = (75, 40, 55)
     table = _table(doc, widths)
     _signature(table, widths, leader_role, signature_hint='подпись, дата',
-               name_hint='инициалы, фамилия', before=before)
+               name_hint='инициалы, фамилия', before=before,
+               role='teacher' if leader_role == 'Преподаватель' else 'supervisor')
     _signature(table, widths, 'Обучающийся', first_field=True,
                first_hint='номер группы, зачетной книжки', signature_hint='подпись, дата',
-               name_hint='инициалы, фамилия', before=student_before)
+               name_hint='инициалы, фамилия', before=student_before, role='student')
     return table
 
 
 def _org_header(doc, labels=('институт/ факультет/ подразделение', 'кафедра/ цикловая комиссия')):
-    for label in labels:
-        _field(doc, before=6)
+    for key, label in zip(('unit', 'department'), labels):
+        mark_title_field(_field(doc, before=6), key)
         _hint(doc, label, after=6)
 
 
 def _theme(doc, hint, *, lines=2, before=8, after=12):
     for index in range(lines):
         p = _field(doc, before=before if index == 0 else 2)
+        mark_title_field(p, 'topic' if index == 0 else 'topic_extra_' + str(index))
         if index == 0:
             _hint(doc, hint, after=0)
     # Отступ после блока задаётся последнему абзацу, а не пустым Enter.
@@ -412,7 +421,12 @@ def build_title_page_doc(work_type, defn):
         for line in defn.get('org_lines', []):
             if work_type.startswith('spo') and line.startswith('Аэрокосмический колледж'):
                 continue
-            _field(doc, line.split('_', 1)[0].strip(), after=2)
+            label = line.split('_', 1)[0].strip()
+            key = ('unit' if label.startswith('Институт') else 'direction' if label.startswith('Направление')
+                   else 'profile' if label.startswith('Направленность') else 'program' if label.startswith('Магистерская')
+                   else 'specialty' if label.startswith('Специальность') else 'specialization' if label.startswith('Специализация')
+                   else 'department')
+            mark_title_field(_field(doc, label, after=2), key)
         _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER, before=24, after=3)
         if defn.get('subtitle'):
             _paragraph(doc, defn['subtitle'], alignment=WD_ALIGN_PARAGRAPH.CENTER, after=8)
@@ -420,25 +434,25 @@ def build_title_page_doc(work_type, defn):
                lines=3, before=4, after=10)
         widths = (80, 35, 55)
         table = _table(doc, widths)
-        _signature(table, widths, 'Обучающийся')
-        _signature(table, widths, 'Научный руководитель' if defn.get('is_nkr') else 'Руководитель')
+        _signature(table, widths, 'Обучающийся', role='student')
+        _signature(table, widths, 'Научный руководитель' if defn.get('is_nkr') else 'Руководитель', role='supervisor')
         if defn.get('is_nkr'):
-            _signature(table, widths, 'Рецензенты: а)')
-            _signature(table, widths, 'б)')
+            _signature(table, widths, 'Рецензенты: а)', role='reviewer')
+            _signature(table, widths, 'б)', role='reviewer2')
         else:
-            _signature(table, widths, 'Рецензент')
+            _signature(table, widths, 'Рецензент', role='reviewer')
         if work_type.startswith('spo'):
-            _signature(table, widths, 'Консультант по экономической части')
+            _signature(table, widths, 'Консультант по экономической части', role='economic_consultant')
         else:
-            _signature(table, widths, 'Консультанты*: а)', first_field=True)
-            _signature(table, widths, 'б)', first_field=True)
-        _signature(table, widths, 'Ответственный за нормоконтроль')
+            _signature(table, widths, 'Консультанты*: а)', first_field=True, role='consultant1')
+            _signature(table, widths, 'б)', first_field=True, role='consultant2')
+        _signature(table, widths, 'Ответственный за нормоконтроль', role='norm_controller')
         _paragraph(doc, 'Допускается к представлению в ГЭК' if defn.get('is_nkr') else 'Допускается к защите',
                    before=12, after=2)
         admission = _table(doc, widths)
         _signature(admission, widths, 'Председатель цикловой комиссии' if work_type.startswith('spo')
-                   else 'Заведующий кафедрой', before=0)
-        _paragraph(doc, '«___» ______________ 2026 г.', before=2)
+                   else 'Заведующий кафедрой', before=0, role='department_head')
+        mark_title_field(_paragraph(doc, '«___» ______________ 2026 г.', before=2), 'admission_date')
         if has_note:
             note = _paragraph(doc, defn.get('consultants_note',
                 '* Указываются названия разделов ВКР и ФИО консультантов по этим разделам'), size=9)
@@ -449,20 +463,21 @@ def build_title_page_doc(work_type, defn):
             frame.set(qn('w:x'), str(sec.left_margin.twips))
 
     elif layout == 'practice':
-        _org_header(doc, ('институт/ подразделение',))
+        _org_header(doc, ('институт/ подразделение', 'кафедра/ цикловая комиссия'))
         _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER, before=42, after=24)
-        for hint in ('фамилия', 'имя, отчество'):
-            _field(doc, before=4)
+        for key, hint in (('student_surname', 'фамилия'), ('student_given_names', 'имя, отчество')):
+            mark_title_field(_field(doc, before=4), key)
             _hint(doc, hint, after=6)
-        for label in ('Направление / специальность', 'Группа', 'Вид практики', 'Тип практики'):
-            _field(doc, label, before=6, after=2)
+        for key, label in (('practice_direction', 'Направление / специальность'), ('student_group', 'Группа'),
+                           ('practice_kind', 'Вид практики'), ('practice_type', 'Тип практики')):
+            mark_title_field(_field(doc, label, before=6, after=2), key)
         _paragraph(doc, 'Сроки прохождения практики', before=6)
-        _paragraph(doc, 'с «___» __________ 2026 г. по «___» __________ 2026 г.', after=4)
-        _field(doc, 'Оценка кафедры по результатам прохождения практики', before=6, after=12)
+        mark_title_field(_paragraph(doc, 'с «___» __________ 2026 г. по «___» __________ 2026 г.', after=4), 'practice_dates')
+        mark_title_field(_field(doc, 'Оценка кафедры по результатам прохождения практики', before=6, after=12), 'practice_grade')
         widths = (75, 40, 55)
         table = _table(doc, widths)
         _signature(table, widths, 'Руководитель практики', signature_hint='подпись, дата',
-                   name_hint='инициалы, фамилия', before=12)
+                   name_hint='инициалы, фамилия', before=12, role='supervisor')
 
     else:
         spacing = TITLE_SPACING[layout]
@@ -473,15 +488,15 @@ def build_title_page_doc(work_type, defn):
             _paragraph(doc, 'Руководитель программы', alignment=WD_ALIGN_PARAGRAPH.RIGHT, after=2)
             widths = (85, 30, 55)
             approval = _table(doc, widths)
-            _signature(approval, widths, '', before=0, signature_hint='подпись, дата', name_hint='инициалы, фамилия')
-            _paragraph(doc, '«___» ____________ 2026 г.', alignment=WD_ALIGN_PARAGRAPH.RIGHT, after=8)
+            _signature(approval, widths, '', before=0, signature_hint='подпись, дата', name_hint='инициалы, фамилия', role='program_head')
+            mark_title_field(_paragraph(doc, '«___» ____________ 2026 г.', alignment=WD_ALIGN_PARAGRAPH.RIGHT, after=8), 'approval_date')
         _paragraph(doc, defn['title'], bold=True, alignment=WD_ALIGN_PARAGRAPH.CENTER,
                    before=spacing['title_before'], after=spacing['title_after'])
         if layout == 'discipline':
-            _field(doc, 'по', before=4)
+            mark_title_field(_field(doc, 'по', before=4), 'discipline')
             _hint(doc, 'наименование дисциплины', after=8)
         if layout == 'nir':
-            _field(doc, before=6)
+            mark_title_field(_field(doc, before=6), 'program')
             _hint(doc, 'код и наименование магистерской/ аспирантской программы', after=8)
         _theme(doc, defn.get('work_label', 'тема').strip('[]'),
                before=spacing['theme_before'], after=spacing['theme_after'])
@@ -489,6 +504,9 @@ def build_title_page_doc(work_type, defn):
                              before=spacing['signature_before'], student_before=spacing['student_before'])
 
     city = _paragraph(doc, 'Красноярск 2026', alignment=WD_ALIGN_PARAGRAPH.CENTER)
+    mark_title_field(city, 'city_year')
+    title = next(p for p in doc.paragraphs if p.text == defn['title'])
+    mark_title_field(title, 'work_title')
     pin_title_city_year(city, sec, reserve_pt=22 if has_note else 0)
     ensure_title_anchor(city)
     return doc

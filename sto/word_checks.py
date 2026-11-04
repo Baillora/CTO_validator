@@ -102,11 +102,12 @@ def check_layout_records(records, objects, report, work_type=None):
             if int(match.group(2)) != expected:
                 report.add_warning(f'Содержание: «{match.group(1)}» указывает страницу {match.group(2)}, фактическая — {expected} (СТО п. 6.4.1)')
 
-    for title, max_pages, min_pages in (('АННОТАЦИЯ', 1, 0), ('ABSTRACT', 1, 0), ('ВВЕДЕНИЕ', 4, 2), ('ЗАКЛЮЧЕНИЕ', 5 if work_type == 'spo' else None, 0)):
+    for title, max_pages, min_pages in (('АННОТАЦИЯ', 1, 0), ('ABSTRACT', 1, 0), ('ВВЕДЕНИЕ', 4, 2), ('ЗАКЛЮЧЕНИЕ', 5 if work_type in ('spo', 'spo_work', 'spo_project') else None, 0)):
         start = next((i for i, r in enumerate(body) if r['text'].upper() == title), None)
         if start is None or max_pages is None:
             continue
-        end = next((i for i in range(start + 1, len(body)) if body[i].get('heading')), len(body))
+        end = next((i for i in range(start + 1, len(body))
+                    if body[i].get('heading') and not body[i].get('subheading')), len(body))
         content = [r for r in body[start:end] if r['text']]
         pages = content[-1]['end_page'] - content[0]['page'] + 1
         if pages > max_pages or (min_pages and pages < min_pages and work_type in (None, 'bachelor', 'master', 'specialist', 'kp', 'dp', 'kr', 'nkr_dissertation')):

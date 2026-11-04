@@ -122,7 +122,8 @@ def process_single_file(
     inline_figures: bool = False,
     project_frame: str = 'standard',
     project_standard: str = 'eskd',
-    bib_reorder: str = None
+    bib_reorder: str = None,
+    title_info: dict = None
 ) -> Dict[str, Any]:
     """
     Обрабатывает один документ DOCX с перехватом PermissionError и экспортом отчета.
@@ -152,7 +153,8 @@ def process_single_file(
             inline_figures=inline_figures,
             project_frame=project_frame,
             project_standard=project_standard,
-            bib_reorder=bib_reorder
+            bib_reorder=bib_reorder,
+            title_info=title_info
         )
         report.save_to_file(report_path)
         result['success'] = True
@@ -181,7 +183,8 @@ def process_single_file(
                 inline_figures=inline_figures,
                 project_frame=project_frame,
                 project_standard=project_standard,
-                bib_reorder=bib_reorder
+                bib_reorder=bib_reorder,
+                title_info=title_info
             )
             report.save_to_file(alt_report)
             result['output_path'] = alt_output
@@ -214,7 +217,8 @@ def process_batch(
     inline_figures: bool = False,
     project_frame: str = 'standard',
     project_standard: str = 'eskd',
-    bib_reorder: str = None
+    bib_reorder: str = None,
+    title_info: dict = None
 ):
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -264,7 +268,8 @@ def process_batch(
             inline_figures=inline_figures,
             project_frame=project_frame,
             project_standard=project_standard,
-            bib_reorder=bib_reorder
+            bib_reorder=bib_reorder,
+            title_info=title_info
         )
         batch_results.append(res)
 
@@ -471,6 +476,20 @@ def interactive_mode():
             debug_exception()
             return
 
+    title_info = None
+    if replace_title:
+        from sto.title_info import load_title_info
+        while True:
+            try:
+                info_path = input("   JSON с реквизитами титула [Enter — без файла]: ").strip().strip('"').strip("'")
+                if info_path:
+                    title_info = load_title_info(info_path)
+                break
+            except (OSError, ValueError) as error:
+                print(f"[!] Не удалось прочитать реквизиты: {error}")
+            except (KeyboardInterrupt, EOFError):
+                return
+
     # 4. Сжатие таблиц до 10 пт
     shrink_tables = False
     try:
@@ -519,7 +538,8 @@ def interactive_mode():
                 work_type=work_type,
                 update_word=update_word,
                 shrink_tables=shrink_tables,
-                replace_title=replace_title
+                replace_title=replace_title,
+                title_info=title_info
             )
         else:
             base, ext = os.path.splitext(output_path)
@@ -531,7 +551,8 @@ def interactive_mode():
                 work_type=work_type,
                 update_word=update_word,
                 shrink_tables=shrink_tables,
-                replace_title=replace_title
+                replace_title=replace_title,
+                title_info=title_info
             )
             if res['success']:
                 print(f"{green('✓')} Документ успешно оформлен: {res['output_path']}")
@@ -653,6 +674,8 @@ def main():
 
     parser.add_argument('--project-info', metavar='JSON',
                         help='Реквизиты основной надписи для --type kp/dp: путь к JSON')
+    parser.add_argument('--title-info', metavar='JSON',
+                        help='Реквизиты титульного листа из JSON; применяется с --replace-title')
     parser.add_argument('--project-standard', choices=['eskd', 'spds'], default='eskd',
                         help='Основная надпись КП/ДП: eskd (формы 1/3) или spds (формы 2/4)')
     parser.add_argument('--bib-reorder', choices=['sto', 'alpha', 'chrono', 'as_is'],
@@ -678,6 +701,15 @@ def main():
             return
     if args.bib_reorder and args.input_path is None:
         parser.error('--bib-reorder требует путь к DOCX или папке с --batch')
+    title_info = None
+    if args.title_info:
+        if not args.replace_title or not args.input_path or args.bib or args.bib_input:
+            parser.error('--title-info требует путь к DOCX или папке и --replace-title')
+        try:
+            from sto.title_info import load_title_info
+            title_info = load_title_info(args.title_info)
+        except (OSError, ValueError) as error:
+            parser.error(f'Не удалось прочитать --title-info: {error}')
     project_info = None
     if args.project_standard == 'spds' and (args.type not in ('kp', 'dp') or args.project_frame != 'standard'):
         parser.error('--project-standard spds требует --type kp/dp и --project-frame standard')
@@ -767,7 +799,8 @@ def main():
             inline_figures=args.inline_figures,
             project_frame=args.project_frame,
             project_standard=args.project_standard,
-            bib_reorder=args.bib_reorder
+            bib_reorder=args.bib_reorder,
+            title_info=title_info
         )
         return
 
@@ -797,7 +830,8 @@ def main():
         inline_figures=args.inline_figures,
         project_frame=args.project_frame,
         project_standard=args.project_standard,
-        bib_reorder=args.bib_reorder
+        bib_reorder=args.bib_reorder,
+        title_info=title_info
     )
 
     if res['success']:

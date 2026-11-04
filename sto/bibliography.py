@@ -842,6 +842,7 @@ def create_bibliography_docx(
 
     # Геометрия по п. 7.1.4 СТО
     section = doc.sections[0]
+    section.page_width, section.page_height = Mm(210), Mm(297)
     section.left_margin = Mm(MARGIN_LEFT_MM)
     section.right_margin = Mm(MARGIN_RIGHT_MM)
     section.top_margin = Mm(MARGIN_TOP_MM)

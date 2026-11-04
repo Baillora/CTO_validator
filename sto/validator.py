@@ -825,6 +825,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 if p_item._p in body_oxml:
                     first_body_idx = body_oxml.index(p_item._p)
                     break
+        if first_body_idx is None:
+            from .title_layout import framed_title_end_index
+            first_body_idx = framed_title_end_index(doc)
 
         body_tables_count = 0
         seen_cells = set()
@@ -833,6 +836,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 if body_oxml.index(table._element) < first_body_idx:
                     continue
             body_tables_count += 1
+            from .xml_helpers import detect_header_row_count
+            header_rows_count = detect_header_row_count(table)
             # Проверка шапки и нумерованных формул внутри таблиц
             for r_idx, row in enumerate(table.rows):
                 for cell in row.cells:
@@ -847,7 +852,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         if has_unit_spacing_issue(c_txt):
                             report.propose_fix('units', 'Ячейка таблицы: исправлено отделение числа от знака процента/единицы температуры (ГОСТ 8.417)')
                         # СТО п. 7.6.8: в конце заголовков и подзаголовков таблиц точки не ставят
-                        if r_idx == 0 and c_txt.endswith('.') and not re.search(r'\b(?:т\.д|т\.п|руб|г|с)\.$', c_txt):
+                        if r_idx < header_rows_count and c_txt.endswith('.') and not re.search(r'\b(?:т\.д|т\.п|руб|г|с)\.$', c_txt):
                             report.add_warning(
                                 f"В заголовке/подзаголовке графы таблицы («{c_txt}») стоит точка в конце "
                                 f"(СТО п. 7.6.8: в конце заголовков и подзаголовков таблиц точки не ставят)"

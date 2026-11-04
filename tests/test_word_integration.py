@@ -22,6 +22,38 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_json_title_values_fit_before_body_and_survive_word_update(self):
+        from sto.title_info import load_title_info
+        from sto.title_data import RE_CITY_YEAR
+
+        sample = load_title_info(Path(__file__).resolve().parents[1] / 'title_info.json.example')
+        with self.document_folder() as folder:
+            for kind in ('lab', 'control', 'bachelor', 'practice', 'nir'):
+                with self.subTest(work_type=kind):
+                    source = Path(folder) / f'{kind}-json-source.docx'
+                    output = Path(folder) / f'{kind}-json-result.docx'
+                    doc = Document()
+                    for text in ('МИНИСТЕРСТВО', 'УНИВЕРСИТЕТ', 'Красноярск 2020',
+                                 'ВВЕДЕНИЕ', 'Основная часть работы.'):
+                        doc.add_paragraph(text)
+                    doc.save(source)
+                    report = process_docx_document(str(source), str(output), work_type=kind,
+                                                   replace_title=kind, title_info=sample, update_word=True)
+                    self.assertTrue(report.stats['layout_checked'], report.warnings)
+                    with self.open_in_word(output) as opened:
+                        opened.Repaginate()
+                        self.assertEqual(int(opened.ComputeStatistics(2)), 2)
+                        full_text = opened.Content.Text
+                        self.assertIn(sample['unit'], full_text)
+                        self.assertIn(sample['department'], full_text)
+                        self.assertIn('Иванов', full_text)
+                        cities = [p.Range for p in opened.Paragraphs
+                                  if RE_CITY_YEAR.fullmatch(p.Range.Text.strip())]
+                        self.assertEqual(len(cities), 1)
+                        self.assertEqual(int(cities[0].Information(3)), 1)
+                        intro = next(p for p in opened.Paragraphs if p.Range.Text.strip() == 'ВВЕДЕНИЕ')
+                        self.assertEqual(int(intro.Range.Information(3)), 2)
+
     def test_generated_title_templates_fit_one_page_and_keep_bottom_city(self):
         from sto.templates_generator import TITLE_DEFINITIONS, build_title_page_doc
         from sto.title_data import RE_CITY_YEAR

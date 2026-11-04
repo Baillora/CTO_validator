@@ -1265,7 +1265,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ЗОНА 1: ТИТУЛЬНЫЙ ЛИСТ И ЗАДАНИЕ
             if zone == DocumentZone.TITLE_ASSIGNMENT:
                 p.paragraph_format.first_line_indent = Mm(0)
-                # Город и год завершают титульный лист и всегда по центру (п. 7.1.3), в т.ч. без Word COM
+                # Город и год завершают титульный лист и всегда по центру (п. 6.2.2, формы приложений Б–М), в т.ч. без Word COM
                 if RE_CITY_YEAR.fullmatch(p.text.strip()):
                     from .page_layout import section_for_block
                     from .title_layout import pin_title_city_year, ensure_title_anchor
@@ -1717,11 +1717,11 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         num_str = m_num.group(1)
                         body_text = p.text[:m_num.start()].rstrip()
                         if next_is_formula and not body_text.endswith(','):
-                            body_text = body_text.rstrip(';') + ','
+                            body_text = body_text.rstrip(';.') + ','
                         replace_text(p, f"{body_text}\t{num_str}")
                     else:
                         if next_is_formula and not p.text.rstrip().endswith(','):
-                            replace_text(p, p.text.rstrip().rstrip(';') + ',')
+                            replace_text(p, p.text.rstrip().rstrip(';.') + ',')
                 elif p.runs:
                     # Если формула набрана в OMML, а в последнем run указан её номер через пробелы
                     last_run = p.runs[-1]
@@ -1942,7 +1942,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             print(f"[!] Предупреждение: абзац {idx} пропущен из-за ошибки: {err}")
 
 
-def replace_title_page(doc: Document, template_type: str, report=None):
+def replace_title_page(doc: Document, template_type: str, report=None, title_info=None):
     """
     Заменяет титульный лист в doc на эталонный из папки templates/ по типу работы.
     """
@@ -1972,10 +1972,12 @@ def replace_title_page(doc: Document, template_type: str, report=None):
         return
 
     # Ищем границу титульного листа:
-    # 1. Сначала ищем строку года в нижней части титульного листа (СТО п. 7.1.3: город и год завершают титул)
+    # 1. Сначала ищем строку года в нижней части титульного листа (СТО п. 6.2.2 и формы приложений Б–М: город и год завершают титул)
     # 2. Если год найден, титул заканчивается на строке года, а первый сохраняемый абзац — следующий непустой.
     # 3. Если года нет, ищем границу по разрывам секции/страницы и маркерам структуры.
     first_kept_p = None
+    first_kept_elm = None
+    body_elm = doc._body._element
     try:
         from .classifier import structural_title
     except ImportError:
@@ -1983,10 +1985,11 @@ def replace_title_page(doc: Document, template_type: str, report=None):
         from sto.classifier import structural_title
 
     year_idx = -1
-    for i, p in enumerate(doc.paragraphs[:35]):
+    for i, p in enumerate(doc.paragraphs):
         t = p.text.strip()
         t_upper = t.upper()
-        if re.search(r'\bЗАДАНИЕ\b', t_upper) or structural_title(p) is not None:
+        if (re.match(r'^(?:(?:ИНДИВИДУАЛЬНОЕ|ТЕХНИЧЕСКОЕ)\s+)?ЗАДАНИЕ(?:\s|$)', t_upper)
+                or structural_title(p) is not None):
             break
         # Город и год внизу титульного листа (например "Красноярск 2024", "г. Красноярск, 2026 г.", "Красноярск – 20__")
         if RE_CITY_YEAR.fullmatch(t) and i >= 2:
@@ -1994,10 +1997,21 @@ def replace_title_page(doc: Document, template_type: str, report=None):
             break
 
     if year_idx != -1:
-        for j in range(year_idx + 1, len(doc.paragraphs)):
-            cand = doc.paragraphs[j]
-            if cand.text.strip() or safe_xpath(cand, './/w:drawing | .//w:tbl'):
+        city_node = doc.paragraphs[year_idx]._p
+        for node in list(body_elm)[body_elm.index(city_node) + 1:]:
+            if node.tag == qn('w:sectPr'):
+                continue
+            if node.tag == qn('w:p'):
+                cand = Paragraph(node, doc._body)
+                # Примечание бланка ВКР закреплено ниже города и относится к титулу.
+                if (node.xpath('./w:pPr/w:framePr')
+                        and cand.text.startswith('* Указываются')):
+                    continue
+                if not cand.text.strip() and not node.xpath('.//w:drawing | .//w:pict | .//w:object'):
+                    continue
                 first_kept_p = cand
+            first_kept_elm = node
+            if first_kept_elm is not None:
                 break
     else:
         for i, p in enumerate(doc.paragraphs):
@@ -2036,16 +2050,44 @@ def replace_title_page(doc: Document, template_type: str, report=None):
                 first_kept_p = p
                 break
 
-    if first_kept_p is None:
+    if first_kept_p is not None:
+        first_kept_elm = first_kept_p._p
+    if first_kept_elm is None and year_idx == -1:
+        if title_info is not None:
+            raise ValueError('Не удалось определить границу титула для заполнения из JSON')
         return
 
-    first_kept_elm = first_kept_p._element if first_kept_p is not None else None
-    body_elm = doc._body._element
     if template_type in ('lab', 'prac'):
         from .title_data import transfer_lab_title_details
         filled = transfer_lab_title_details(doc, tpl_doc, first_kept_elm)
         if filled and report is not None:
             report.add_auto_fixed('При замене титула перенесены исходные реквизиты: ' + ', '.join(filled))
+
+    if title_info is not None:
+        from .title_info import fill_title_info
+        filled = fill_title_info(tpl_doc, title_info, template_type)
+        if filled and report is not None:
+            report.add_auto_fixed('Титул заполнен из JSON: ' + ', '.join(filled))
+        if report is not None:
+            supplied = {f'{key}.{name}' if isinstance(value, dict) else key
+                        for key, value in title_info.items()
+                        for name in (value if isinstance(value, dict) else ('',))}
+            unused = sorted(supplied - set(filled))
+            if unused:
+                report.add_warning('Поля JSON не использованы в выбранном титуле: ' + ', '.join(unused))
+
+    # Таблица может быть первым блоком основной части: сохраняем её целиком
+    # и даём ей отдельную страницу без добавления видимого заголовка.
+    if first_kept_elm is not None and first_kept_p is None:
+        node = OxmlElement('w:p')
+        first_kept_elm.addprevious(node)
+        first_kept_p = Paragraph(node, doc._body)
+        pf = first_kept_p.paragraph_format
+        pf.space_before = pf.space_after = Pt(0)
+        pf.line_spacing = Pt(1)
+        pf.keep_with_next = True
+        set_run_fonts(first_kept_p.add_run(), cfg.PRIMARY_FONT, 1)
+        first_kept_elm = node
 
     # Удаляем параграфы (<w:p>) и таблицы (<w:tbl>) ТОЛЬКО титульного листа (до границы)
     if first_kept_elm is not None and first_kept_elm in body_elm:
@@ -2060,6 +2102,20 @@ def replace_title_page(doc: Document, template_type: str, report=None):
                 continue
             body_elm.remove(child)
 
+    # Закладки нового бланка не должны повторять ID закладок основной части.
+    used_ids = [int(node.get(qn('w:id'))) for node in body_elm.xpath('.//w:bookmarkStart')
+                if (node.get(qn('w:id')) or '').isdigit()]
+    next_id = max(used_ids, default=-1) + 1
+    bookmark_ids = {}
+    for node in tpl_doc._element.xpath('.//w:bookmarkStart'):
+        old_id = node.get(qn('w:id'))
+        bookmark_ids[old_id] = str(next_id)
+        node.set(qn('w:id'), str(next_id))
+        next_id += 1
+    for node in tpl_doc._element.xpath('.//w:bookmarkEnd'):
+        if node.get(qn('w:id')) in bookmark_ids:
+            node.set(qn('w:id'), bookmark_ids[node.get(qn('w:id'))])
+
     # Вставляем элементы шаблона перед первым сохраненным элементом
     for tpl_child in tpl_doc._body._element:
         if tpl_child.tag.endswith('sectPr'):
@@ -2067,6 +2123,8 @@ def replace_title_page(doc: Document, template_type: str, report=None):
         new_child = copy.deepcopy(tpl_child)
         if first_kept_elm is not None and first_kept_elm in body_elm:
             first_kept_elm.addprevious(new_child)
+        elif body_elm.sectPr is not None:
+            body_elm.sectPr.addprevious(new_child)
         else:
             body_elm.append(new_child)
 
@@ -2074,6 +2132,7 @@ def replace_title_page(doc: Document, template_type: str, report=None):
     if first_kept_p is not None:
         first_kept_p.paragraph_format.page_break_before = True
         doc.part._title_page_boundary = first_kept_p._p
+    doc.part._standalone_title = first_kept_elm is None
 
 
 def update_document_via_word_com(docx_path: str, report=None) -> bool:
@@ -2196,7 +2255,8 @@ def process_docx_document(
     inline_figures: bool = False,
     project_frame: str = 'standard',
     project_standard: str = 'eskd',
-    bib_reorder: str = None
+    bib_reorder: str = None,
+    title_info: dict = None
 ) -> object:
     """
     Основная точка входа: выполняет валидацию ДО мутаций и форматирует документ.
@@ -2209,7 +2269,13 @@ def process_docx_document(
     - project_frame: standard или uploaded (обезличенный встроенный образец, A4)
     - project_standard: eskd (формы 1/3) или spds (формы 2/4)
     - bib_reorder: явная согласованная перестановка источников и текстовых отсылок
+    - title_info: реквизиты титульного листа; применяется с replace_title
     """
+    if title_info is not None:
+        if not replace_title:
+            raise ValueError('title_info применяется только с replace_title')
+        from .title_info import validate_title_info
+        title_info = validate_title_info(title_info)
     if project_frame not in ('standard', 'uploaded'):
         raise ValueError('project_frame: ожидается standard или uploaded')
     if project_standard not in ('eskd', 'spds'):
@@ -2236,7 +2302,7 @@ def process_docx_document(
 
     # 1. Замена титульного листа на эталонный (при запросе)
     if replace_title:
-        replace_title_page(doc, replace_title, report=report)
+        replace_title_page(doc, replace_title, report=report, title_info=title_info)
 
     # 2. Настройка геометрии полей и нижнего колонтитула (12 pt)
     setup_page_geometry_and_footers(doc)
@@ -2287,7 +2353,7 @@ def process_docx_document(
     normalize_reference_lists(doc, classified_items, report)
     normalize_floating_figures(classified_items, inline_figures, report)
     project_first = None
-    if work_type in PROJECT_TYPES:
+    if work_type in PROJECT_TYPES and not getattr(doc.part, '_standalone_title', False):
         project_first = apply_project_layout(doc, classified_items, project_info, frame=project_frame, standard=project_standard)
 
     # Исходное состояние уже проверено до любых преобразований.
@@ -2332,7 +2398,7 @@ def process_docx_document(
     for warning in format_footnotes_xml(doc):
         report.add_warning(warning)
 
-    if work_type in PROJECT_TYPES:
+    if project_first is not None:
         project_first.paragraph_format.page_break_before = False
         if project_frame == 'uploaded':
             report.add_warning('КП/ДП: использован обезличенный пользовательский образец рамки; проверьте первый и последующие листы в Word перед печатью')

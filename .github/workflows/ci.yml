@@ -141,4 +141,4 @@ jobs:
 
       - name: Титульные бланки (геометрия, вставка, шапка, город и год)
         shell: pwsh
-        run: python -m unittest tests.test_templates_layout tests.test_title_layout -v
+        run: python -m unittest tests.test_templates_layout tests.test_title_layout tests.test_title_info tests.test_title_info_integration tests.test_sto_recheck_160 tests.test_formula_bib_recheck_160 -v

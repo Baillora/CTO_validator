@@ -18,6 +18,8 @@ def symbol_text(paragraph):
     def read(node):
         if node is None:
             return ''
+        if node.tag in (qn('w:pPr'), qn('w:rPr')):
+            return ''
         if node.tag in (qn('m:sSub'), qn('m:sSubSup')):
             base, sub = node.find(qn('m:e')), node.find(qn('m:sub'))
             result = read(base) + '_' + read(sub)
