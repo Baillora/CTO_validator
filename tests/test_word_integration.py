@@ -22,6 +22,36 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_authored_page_break_and_code_roles_survive_word_and_repeated_formatting(self):
+        with self.document_folder() as folder:
+            source, first, second = (Path(folder) / (name + '.docx') for name in ('source', 'alpha', 'chrono'))
+            doc = Document()
+            doc.add_paragraph('ХОД РАБОТЫ')
+            doc.add_paragraph('Текст до авторского разрыва.')
+            doc.add_page_break()
+            doc.add_paragraph('Текст после авторского разрыва. См. источник [1].')
+            doc.add_paragraph().add_run('body_values [1]').font.name = 'Consolas'
+            table = doc.add_table(rows=2, cols=1)
+            table.cell(0, 0).text = 'Код'
+            table.cell(1, 0).paragraphs[0].add_run('cell_values [1]').font.name = 'Consolas'
+            doc.add_paragraph('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ')
+            doc.add_paragraph('1. Яковлев, Я. Я. Эксперимент. Москва : Наука, 2020. 120 с.')
+            doc.add_paragraph('2. Абрамов, А. А. Методика. Москва : Наука, 2021. 120 с.')
+            doc.save(source)
+            for incoming, outgoing, mode in ((source, first, 'alpha'), (first, second, 'chrono')):
+                report = process_docx_document(str(incoming), str(outgoing), work_type='lab',
+                                               update_word=True, bib_reorder=mode)
+                self.assertTrue(report.stats['layout_checked'], report.warnings)
+                result = Document(outgoing)
+                self.assertEqual(result.tables[0].cell(1, 0).text, 'cell_values [1]')
+                self.assertEqual(result.tables[0].cell(1, 0).paragraphs[0].style.name, 'STO Code')
+                self.assertTrue(any(p.text == 'body_values [1]' and p.style.name == 'STO Code' for p in result.paragraphs))
+                self.assertEqual(len(result._element.xpath('.//w:br[@w:type="page"]')), 1)
+                with self.open_in_word(outgoing) as opened:
+                    before = next(p for p in opened.Paragraphs if p.Range.Text.startswith('Текст до авторского'))
+                    after = next(p for p in opened.Paragraphs if p.Range.Text.startswith('Текст после авторского'))
+                    self.assertEqual(int(after.Range.Information(3)), int(before.Range.Information(3)) + 1)
+
     def test_audit_tall_picture_and_caption_fit_same_physical_page(self):
         from io import BytesIO
         from tests.test_audit_recheck import picture_bytes

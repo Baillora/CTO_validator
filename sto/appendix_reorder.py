@@ -5,9 +5,11 @@ from difflib import SequenceMatcher
 
 from docx.oxml import parse_xml
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 from lxml.etree import tostring
 
-from .classifier import analyze_document_zones, LATIN_TO_CYRILLIC_LOOKALIKES
+from .classifier import (analyze_document_zones, classify_paragraph, DocumentZone,
+                         ParagraphType, LATIN_TO_CYRILLIC_LOOKALIKES)
 from .config import VALID_APPENDIX_LETTERS
 
 
@@ -224,7 +226,8 @@ def renumber_appendices(doc, report):
         for root in roots:
             metadata = _field_metadata(root, bookmarks)
             for paragraph in root.iter(qn('w:p')):
-                if paragraph in blocked:
+                if (paragraph in blocked or classify_paragraph(
+                        Paragraph(paragraph, doc._body), DocumentZone.BODY)[0] == ParagraphType.CODE_BLOCK):
                     continue
                 # Номера внутри OMML неотличимы от математических обозначений:
                 # не оставляем связанные отсылки с частично изменённым номером.

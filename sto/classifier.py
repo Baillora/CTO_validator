@@ -33,7 +33,7 @@ try:
         CODE_FONTS,
         LAB_HEADINGS_NAMES
     )
-    from .xml_helpers import has_drawing, has_omath, safe_xpath, get_heading_outline_level
+    from .xml_helpers import has_drawing, has_omath, has_significant_content, safe_xpath, get_heading_outline_level
 except ImportError:
     debug_exception()
     from sto.config import (
@@ -55,7 +55,7 @@ except ImportError:
         CODE_FONTS,
         LAB_HEADINGS_NAMES
     )
-    from sto.xml_helpers import has_drawing, has_omath, safe_xpath, get_heading_outline_level
+    from sto.xml_helpers import has_drawing, has_omath, has_significant_content, safe_xpath, get_heading_outline_level
 
 LATIN_TO_CYRILLIC_LOOKALIKES = {
     'A': 'А', 'B': 'В', 'C': 'С', 'E': 'Е', 'H': 'Н', 'K': 'К',
@@ -294,9 +294,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     from .typography import sentence_case_title
 
     if not text and not has_drawing(p) and not has_omath(p):
-        # Защита: абзацы, содержащие разрывы секций (w:sectPr) или поля Word (w:fldSimple, w:fldChar, w:instrText),
-        # НЕ должны классифицироваться как EMPTY, чтобы не быть удаленными из документа!
-        if safe_xpath(p, './/w:sectPr | .//w:fldSimple | .//w:fldChar | .//w:instrText | .//w:footnoteReference | .//w:endnoteReference | .//w:bookmarkStart | .//w:bookmarkEnd | .//w:commentReference | .//w:ins | .//w:del'):
+        if has_significant_content(p):
             return ParagraphType.NORMAL_TEXT, meta
         return ParagraphType.EMPTY, meta
 

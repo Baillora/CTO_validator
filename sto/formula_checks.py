@@ -50,8 +50,9 @@ def is_inline_math(paragraph):
     # В пояснении текст после тире относится к математическому символу.
     if re.match(r'^\s*[-–—]', external):
         return False
-    words = re.findall(r'[А-Яа-яЁё]{3,}|[A-Za-z]{3,}', external)
-    return bool(any(re.search(r'[А-Яа-яЁё]', word) for word in words) or len(words) > 1)
+    from .table_text import unit_heading
+    words = re.findall(r'[А-Яа-яЁё]{2,}|[A-Za-z]{2,}', external)
+    return any(word.casefold() not in KNOWN and not unit_heading(word) for word in words)
 
 
 def check_formula_definitions(items, report):

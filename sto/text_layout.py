@@ -1,13 +1,16 @@
 """Явные параметры текста: без скрытых интервалов Word и старого шрифта полей."""
-from docx.oxml import OxmlElement
+from docx.enum.style import WD_STYLE_TYPE
+from docx.opc.constants import CONTENT_TYPE as CT
+from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
+from lxml.etree import tostring
 from . import config as cfg
 
 SPACING_OVERRIDES = ('beforeLines', 'afterLines', 'beforeAutospacing', 'afterAutospacing')
 THEME_FONTS = ('asciiTheme', 'hAnsiTheme', 'eastAsiaTheme', 'cstheme', 'csTheme')
-PROTECTED = {qn('w:' + name) for name in ('ins', 'del', 'moveFrom', 'moveTo', 'sdt', 'drawing', 'pict')}
+PROTECTED = {qn('w:' + name) for name in ('ins', 'del', 'moveFrom', 'moveTo', 'sdt', 'drawing', 'pict', 'object')}
 PROTECTED |= {qn('m:oMath'), qn('m:oMathPara')}
 
 
@@ -17,6 +20,61 @@ def _style_chain(style):
         seen.add(style.style_id)
         yield style
         style = style.base_style
+
+
+def preserve_code_roles(doc, items):
+    """Запоминает роль кода до смены шрифтов, включая ячейки и сноски.
+
+    Стиль хранится в DOCX и защищает индексы и строковые литералы при следующем
+    запуске. Сам кегль и гарнитуру по-прежнему назначает оформление СТО.
+    """
+    from .classifier import classify_paragraph, DocumentZone, ParagraphType
+    from .title_layout import iter_zoned_blocks
+    code_style = None
+
+    def mark(node, kind=None):
+        nonlocal code_style
+        if any(a.tag in PROTECTED for a in node.iterancestors()):
+            return False
+        paragraph = Paragraph(node, doc._body)
+        if kind is None:
+            kind = classify_paragraph(paragraph, DocumentZone.BODY)[0].value
+        if kind != ParagraphType.CODE_BLOCK.value:
+            return False
+        if any(name in paragraph.style.name.casefold() for name in ('code', 'listing', 'source', 'программ')):
+            return False
+        if code_style is None:
+            name, index = 'STO Code', 1
+            while name in doc.styles and doc.styles[name].type != WD_STYLE_TYPE.PARAGRAPH:
+                index += 1
+                name = f'STO Code {index}'
+            if name in doc.styles:
+                code_style = doc.styles[name]
+            else:
+                code_style = doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+                code_style.base_style = doc.styles['Normal']
+        paragraph.style = code_style
+        return True
+
+    for block, zone, kind in iter_zoned_blocks(doc, items):
+        if zone not in ('BODY', 'APPENDIX'):
+            continue
+        for node in block.iter(qn('w:p')):
+            mark(node, kind if node is block else None)
+    for part in doc.part.package.parts:
+        if part.content_type not in (CT.WML_FOOTNOTES, CT.WML_ENDNOTES, CT.WML_HEADER, CT.WML_FOOTER):
+            continue
+        root = getattr(part, 'element', None)
+        if root is None:
+            root = getattr(part, '_element', None)
+        generic = root is None
+        if generic:
+            root = parse_xml(part.blob)
+        changed = False
+        for node in root.iter(qn('w:p')):
+            changed |= mark(node)
+        if generic and changed:
+            part._blob = tostring(root, encoding='UTF-8', xml_declaration=True, standalone=True)
 
 
 def preserve_frontmatter_spacing(doc, items):

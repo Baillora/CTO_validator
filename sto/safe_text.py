@@ -21,6 +21,7 @@ def _tokens(root):
                 fields.pop()
             return
         protected = protected or node.tag in protected_tags
+        protected = protected or (node.tag == qn('w:br') and node.get(qn('w:type')) in ('page', 'column'))
         value = (node.text or '') if node.tag in {qn('w:t'), qn('w:delText')} else (
             '\t' if node.tag == qn('w:tab') else '\n' if node.tag in {qn('w:br'), qn('w:cr')} else None)
         if value is not None:
@@ -33,7 +34,7 @@ def _tokens(root):
 
 
 def replace_text(owner, new_text):
-    """Возвращает False, если изменение затрагивает поле/правку/контрол Word.
+    """Возвращает False, если затронуты поле, правка, контрол или жёсткий разрыв.
 
     Равные участки остаются в исходных контейнерах; изменение разносится по
     существующим текстовым узлам. Метаданные и нетекстовые элементы не удаляются.
@@ -49,7 +50,7 @@ def replace_text(owner, new_text):
     for kind, a, b, c, d in changes:
         if kind != 'equal' and any(tokens[slots[i]][2] for i in range(a, b)):
             warnings = getattr(owner.part, '_text_change_warnings', [])
-            warnings.append('Текст сохранен без изменения: поле, исправление или элемент управления Word; проверьте оформление вручную')
+            warnings.append('Текст сохранен без изменения: поле, исправление, разрыв страницы/колонки или элемент управления Word; проверьте оформление вручную')
             owner.part._text_change_warnings = warnings
             return False
     if not tokens:

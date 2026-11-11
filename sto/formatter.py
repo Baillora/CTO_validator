@@ -2382,6 +2382,9 @@ def process_docx_document(
     if replace_title:
         replace_title_page(doc, replace_title, report=report, title_info=title_info)
 
+    from .text_layout import preserve_code_roles
+    preserve_code_roles(doc, analyze_document_zones(doc, work_type=work_type))
+
     if renumber_appendices:
         from .appendix_reorder import renumber_appendices as reorder_appendices
         reorder_appendices(doc, report)

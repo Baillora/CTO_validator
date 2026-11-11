@@ -723,22 +723,30 @@ def set_table_width(table, width_mm: float = cfg.CONTENT_WIDTH_MM):
             offset += count
 
 
+def has_significant_content(paragraph):
+    """Нетекстовые данные и авторские разрывы, которые нельзя считать пустотой."""
+    return bool(safe_xpath(paragraph,
+        './/w:sectPr | .//w:object | .//w:sdt | .//w:drawing | .//w:pict | '
+        './/m:oMath | .//m:oMathPara | .//w:fldSimple | .//w:fldChar | .//w:instrText | '
+        './/w:footnoteReference | .//w:endnoteReference | .//w:footnoteRef | .//w:endnoteRef | '
+        './/w:bookmarkStart | .//w:bookmarkEnd | .//w:commentReference | '
+        './/w:commentRangeStart | .//w:commentRangeEnd | .//w:permStart | .//w:permEnd | '
+        './/w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sym | .//w:altChunk | '
+        './/w:br[@w:type="page" or @w:type="column"] | '
+        './w:pPr/w:pageBreakBefore[not(@w:val="0" or @w:val="false" or @w:val="off")]'))
+
+
 def remove_paragraph(paragraph):
     """
     Безопасно удаляет абзац из документа Word.
-    НИ В КОЕМ СЛУЧАЕ не удаляет абзац, если в нем содержится w:sectPr (разрыв секции)
-    или элементы полей Word (w:fldSimple, w:fldChar, w:instrText).
+    Не удаляет абзац с объектами, полями, диапазонами Word или разрывами.
     """
     if paragraph is None:
         return
     p = getattr(paragraph, '_element', None)
     if p is None or p.getparent() is None:
         return
-    # Защита разрыва секции: удаление абзаца уничтожит секцию и альбомную/A3 ориентацию
-    if safe_xpath(p, './/w:sectPr'):
-        return
-    # Защита полей Word (TOC, автооглавление, PAGE и т.д.)
-    if safe_xpath(p, './/w:fldSimple | .//w:fldChar | .//w:instrText | .//w:footnoteReference | .//w:endnoteReference | .//w:bookmarkStart | .//w:bookmarkEnd | .//w:commentReference | .//w:ins | .//w:del'):
+    if has_significant_content(p):
         return
     p.getparent().remove(p)
     paragraph._p = paragraph._element = None

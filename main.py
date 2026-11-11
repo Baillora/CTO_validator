@@ -93,17 +93,27 @@ def print_update_notice(info):
 
 
 
-def discover_docx_files(dir_path: str) -> List[str]:
+def _path_key(path):
+    """Сравнение назначений с учётом симлинков и регистра файлов на Windows."""
+    return os.path.realpath(os.path.abspath(path)).casefold()
+
+
+def discover_docx_files(dir_path: str, excluded_dirs=None) -> List[str]:
     """
     Находит все .docx файлы в директории, исключая временные файлы Word (~$)
     и ранее обработанные файлы (_СТО.docx, _new.docx).
     """
     found = []
-    for root, _, files in os.walk(dir_path):
+    excluded = {_path_key(path) for path in (excluded_dirs or [])}
+    for root, dirs, files in os.walk(dir_path):
+        if _path_key(root) in excluded:
+            dirs[:] = []
+            continue
+        dirs[:] = sorted(name for name in dirs if _path_key(os.path.join(root, name)) not in excluded)
         for f in sorted(files):
             if f.lower().endswith('.docx') and not f.startswith('~$'):
                 # Пропускаем уже готовые файлы результатов
-                if f.endswith('_СТО.docx') or f.endswith('_new.docx'):
+                if f.casefold().endswith(('_сто.docx', '_new.docx')):
                     continue
                 found.append(os.path.join(root, f))
     return found
@@ -235,15 +245,40 @@ def process_batch(
     fit_title: bool = False,
     renumber_appendices: bool = False,
     figure_layout: dict = None
-):
+) -> bool:
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
     и формирует сводный отчет (batch_summary_СТО_report.txt).
+    Возвращает False при сбое чтения/записи хотя бы одного файла; замечания
+    нормоконтроля в успешно созданном документе не считаются сбоем обработки.
     """
-    docx_files = discover_docx_files(folder_path)
+    if not os.path.isdir(folder_path):
+        print(f"\n[!] Каталог '{folder_path}' не найден или не является папкой.")
+        return False
+    excluded = [output_dir] if output_dir and _path_key(output_dir) != _path_key(folder_path) else []
+    docx_files = discover_docx_files(folder_path, excluded_dirs=excluded)
     if not docx_files:
         print(f"\n[!] В папке '{folder_path}' не найдено файлов .docx для обработки.")
-        return
+        return False
+
+    # Проверяем назначения до первой записи; одноимённые документы сохраняем
+    # в тех же относительных подпапках внутри выходного каталога.
+    summary_path = os.path.join(output_dir if output_dir else folder_path, 'batch_summary_СТО_report.txt')
+    jobs, destinations = [], {_path_key(summary_path)}
+    inputs = {_path_key(path) for path in docx_files}
+    if destinations & inputs:
+        print('\n[!] Путь сводного отчета совпадает с исходным файлом. Обработка отменена.')
+        return False
+    for file_path in docx_files:
+        relative = os.path.relpath(file_path, folder_path)
+        base, ext = os.path.splitext(os.path.join(output_dir, relative) if output_dir else file_path)
+        out_file, rep_file = f'{base}_СТО{ext}', f'{base}_СТО_report.txt'
+        keys = {_path_key(out_file), _path_key(rep_file)}
+        if len(keys) != 2 or keys & (destinations | inputs):
+            print(f"\n[!] Совпадают пути исходных файлов или результатов: {relative}. Обработка отменена.")
+            return False
+        destinations.update(keys)
+        jobs.append((file_path, relative, out_file, rep_file))
 
     print(f"\n[>] СТО 7.5.04–2019 Нормоконтроль и оформление v{__version__} (СибГУ)")
     print(f"[>] Запуск пакетной обработки DOCX")
@@ -257,19 +292,8 @@ def process_batch(
 
     batch_results = []
 
-    for i, file_path in enumerate(docx_files, start=1):
-        rel_name = os.path.basename(file_path)
+    for i, (file_path, rel_name, out_file, rep_file) in enumerate(jobs, start=1):
         print(f"[{i}/{len(docx_files)}] Обработка: {rel_name} ...", end=" ", flush=True)
-
-        if output_dir:
-            os.makedirs(output_dir, exist_ok=True)
-            base_name = os.path.splitext(rel_name)[0]
-            out_file = os.path.join(output_dir, f"{base_name}_СТО.docx")
-            rep_file = os.path.join(output_dir, f"{base_name}_СТО_report.txt")
-        else:
-            base, ext = os.path.splitext(file_path)
-            out_file = f"{base}_СТО{ext}"
-            rep_file = f"{base}_СТО_report.txt"
 
         res = process_single_file(
             file_path,
@@ -302,11 +326,6 @@ def process_batch(
             print(f"{red('[ОШИБКА]')} {res['exception']}")
 
     # Формирование сводного отчета
-    summary_path = os.path.join(
-        output_dir if output_dir else folder_path,
-        "batch_summary_СТО_report.txt"
-    )
-
     lines = []
     lines.append("=" * 75)
     lines.append("СВОДНЫЙ ОТЧЕТ ПАКЕТНОЙ ОБРАБОТКИ ДОКУМЕНТОВ (СТО 7.5.04–2019 / СибГУ)")
@@ -322,9 +341,7 @@ def process_batch(
     lines.append("-" * 75)
 
     for i, r in enumerate(batch_results, start=1):
-        f_name = os.path.basename(r['input_path'])
-        if len(f_name) > 35:
-            f_name = f_name[:32] + "..."
+        f_name = os.path.relpath(r['input_path'], folder_path)
         if r['success']:
             if r['errors_count'] > 0:
                 status = "Критические несоответствия"
@@ -342,11 +359,18 @@ def process_batch(
     lines.append("=" * 75)
 
     summary_text = "\n".join(lines)
-    with open(summary_path, 'w', encoding='utf-8') as f:
-        f.write(summary_text + "\n")
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(summary_path)), exist_ok=True)
+        with open(summary_path, 'w', encoding='utf-8') as f:
+            f.write(summary_text + "\n")
+    except OSError as exc:
+        debug_exception()
+        print(f"\n[!] Не удалось сохранить сводный пакетный отчет: {exc}")
+        return False
 
     print("\n" + colorize_report_text(summary_text))
     print(f"\n{green('✓')} Сводный пакетный отчет сохранен в: {summary_path}\n")
+    return success_count == len(docx_files)
 
 
 def interactive_main_menu():
@@ -854,7 +878,7 @@ def main():
 
     # Режим пакетной обработки директории
     if os.path.isdir(target_input) or args.batch:
-        process_batch(
+        success = process_batch(
             target_input,
             output_dir=args.output_path,
             work_type=args.type,
@@ -873,6 +897,8 @@ def main():
             renumber_appendices=args.renumber_appendices,
             figure_layout=figure_layout
         )
+        if not success:
+            sys.exit(1)
         return
 
     # Режим одиночного файла

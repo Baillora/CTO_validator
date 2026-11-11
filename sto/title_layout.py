@@ -1,4 +1,6 @@
 """Положение нижних строк титула без пустых абзацев и колонтитулов."""
+import re
+
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -10,13 +12,31 @@ from .title_data import RE_CITY_YEAR
 from .xml_helpers import set_run_fonts, sort_ppr_elements
 
 
+def _title_indicator(text):
+    """Строка реквизита титула, а не упоминание в произвольном предложении."""
+    patterns = (
+        r'министерство(?:\s+(?:науки|образования|просвещения|российской)\b[^.!?]*)?',
+        r'[«"]?(?:(?:сибирский|государственный|федеральный|национальный|'
+        r'исследовательский|технологический|технический)\s+)*университет\b[^.!?]*',
+        r'(?:исходный\s+)?титул(?:ьный\s+лист)?',
+        r'(?:лист|бланк)\s+задания',
+        r'(?:ВКР|ВУЗ)',
+        r'(?:(?:индивидуальное|техническое)\s+)?задание(?:\s+на\s+[^.!?]+)?',
+        r'(?:отч[её]т\s+(?:по|о)\s+)?(?:лабораторн|практическ|курсов|дипломн|'
+        r'контрольн|(?:выпускн\w*\s+)?квалификационн|бакалаврск)\w*\s+'
+        r'(?:работ\w*|проект)(?:\s*№\s*[\w.\-]+)?',
+        r'магистерская\s+диссертация',
+    )
+    return any(re.fullmatch(pattern, line.strip(), re.I)
+               for line in text.splitlines() for pattern in patterns)
+
+
 def frontmatter_end_index(doc):
     """Граница законченного титула по блокам, включая таблицы основной части.
 
     None означает, что титул/задание ещё не завершены однозначно. Документ
     без признаков титула начинается с основной части (индекс 0).
     """
-    import re
     from .classifier import structural_title
     blocks = list(doc._body._element)
     has_title = False
@@ -25,14 +45,13 @@ def frontmatter_end_index(doc):
         if node.tag == qn('w:sectPr'):
             continue
         paragraph = Paragraph(node, doc._body) if node.tag == qn('w:p') else None
-        text = paragraph.text.strip() if paragraph is not None else ' '.join(
-            part.text or '' for part in node.iter(qn('w:t'))).strip()
+        # В таблице/SDT реквизиты остаются отдельными строками: объединение
+        # всей шапки с ФИО в одну строку мешает строгой проверке её границ.
+        text = paragraph.text.strip() if paragraph is not None else '\n'.join(
+            Paragraph(part, doc._body).text for part in node.iter(qn('w:p'))).strip()
         if paragraph is not None and structural_title(paragraph) is not None:
             break
-        has_title |= bool(re.search(
-            r'министерств|университет|титул|(?:лист|бланк)\s+задания|\b(?:ВКР|ВУЗ)\b|'
-            r'(?:лабораторн|практическ|курсов|дипломн|контрольн|квалификационн)\w*\s+работ|'
-            r'(?:курсов|дипломн)\w*\s+проект', text, re.I))
+        has_title |= _title_indicator(text)
         has_title |= any((part.get(qn('w:name')) or '').startswith('sto_title_')
                          for part in node.iter(qn('w:bookmarkStart')))
         has_title |= bool(re.match(r'^(?:Студент|Обучающийся|Автор|Выполнил)\s*:', text, re.I)
