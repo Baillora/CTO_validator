@@ -229,6 +229,8 @@ class DebugUpdaterTests(unittest.TestCase):
         num.get_or_add_numId().val = 7
         num.get_or_add_ilvl().val = 0
         for value in ('Первое', 'Второе'):
+            if value == 'Второе':
+                doc.add_paragraph('Продолжение таблицы 1')
             table = doc.add_table(rows=2, cols=1)
             table.cell(0, 0).text = 'Параметр'
             table.cell(1, 0).text = value

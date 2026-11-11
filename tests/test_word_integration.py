@@ -22,6 +22,63 @@ from sto.formatter import process_docx_document
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_audit_tall_picture_and_caption_fit_same_physical_page(self):
+        from io import BytesIO
+        from tests.test_audit_recheck import picture_bytes
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'tall-source.docx', Path(folder) / 'tall-fitted.docx'
+            doc = Document()
+            doc.add_paragraph('ХОД РАБОТЫ')
+            doc.add_paragraph('Результат представлен на рисунке 1.')
+            picture = doc.add_paragraph().add_run().add_picture(BytesIO(picture_bytes()), width=Mm(40))
+            picture.height = Mm(300)
+            doc.add_paragraph('Рисунок 1 – Длинный снимок экрана')
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='lab', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            with self.open_in_word(output) as opened:
+                image = opened.InlineShapes(1)
+                caption = next(p for p in opened.Paragraphs if p.Range.Text.strip().startswith('Рисунок 1'))
+                self.assertEqual(int(image.Range.Information(3)), int(caption.Range.Information(3)))
+                self.assertLess(float(image.Height), 240 * 72 / 25.4)
+                self.assertAlmostEqual(float(image.Width) / float(image.Height), 40 / 300, places=4)
+                self.assertLessEqual(int(opened.ComputeStatistics(2)), 2)
+
+    def test_audit_body_symbols_pictures_and_heading_numbers_survive_word(self):
+        from io import BytesIO
+        from tests.test_audit_recheck import picture_bytes, equation, heading_numbering, auto_heading
+        from sto.templates_generator import build_title_page_doc, TITLE_DEFINITIONS
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'audit-source.docx', Path(folder) / 'audit-output.docx'
+            doc = build_title_page_doc('lab', TITLE_DEFINITIONS['lab'])
+            body = doc.add_paragraph('Описание проведенного эксперимента.')
+            body.runs[0].font.size = Pt(22)
+            doc.add_paragraph('1 Теория', style='Heading 1')
+            heading_numbering(doc, override=2)
+            auto_heading(doc, 'Практика')
+            prose = doc.add_paragraph('Изменение переменной ')
+            equation(prose)
+            prose.add_run(' приводит к увеличению результата.')
+            for index in range(2):
+                if index:
+                    doc.add_paragraph().add_run().add_picture(BytesIO(picture_bytes()), width=Mm(20))
+                table = doc.add_table(rows=2, cols=1)
+                table.cell(0, 0).text = 'Показатель'
+                table.cell(1, 0).text = 'Измерение ' + str(index + 1)
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='lab', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            result = Document(output)
+            self.assertEqual(len(result.tables), len(doc.tables))
+            self.assertEqual(len(result.inline_shapes), 1)
+            self.assertIn('2 Практика', [p.text for p in result.paragraphs])
+            p = next(p for p in result.paragraphs if p.text.startswith('Описание проведенного'))
+            self.assertTrue(all(r.font.size.pt == 14 for r in p.runs if r.text))
+            self.assertTrue(p.paragraph_format.page_break_before)
+            prose = next(p for p in result.paragraphs if p._p.xpath('.//m:oMath'))
+            self.assertNotIn('(1)', prose.text)
+            self.assertEqual(prose._p.xpath('.//m:t/text()'), ['x'])
+
     def test_complex_tables_keep_nested_rows_and_repeat_headers_in_word(self):
         with self.document_folder() as folder:
             source, output = Path(folder) / 'nested-source.docx', Path(folder) / 'nested-paginated.docx'

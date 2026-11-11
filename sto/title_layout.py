@@ -10,6 +10,68 @@ from .title_data import RE_CITY_YEAR
 from .xml_helpers import set_run_fonts, sort_ppr_elements
 
 
+def frontmatter_end_index(doc):
+    """Граница законченного титула по блокам, включая таблицы основной части.
+
+    None означает, что титул/задание ещё не завершены однозначно. Документ
+    без признаков титула начинается с основной части (индекс 0).
+    """
+    import re
+    from .classifier import structural_title
+    blocks = list(doc._body._element)
+    has_title = False
+    city_index = None
+    for index, node in enumerate(blocks):
+        if node.tag == qn('w:sectPr'):
+            continue
+        paragraph = Paragraph(node, doc._body) if node.tag == qn('w:p') else None
+        text = paragraph.text.strip() if paragraph is not None else ' '.join(
+            part.text or '' for part in node.iter(qn('w:t'))).strip()
+        if paragraph is not None and structural_title(paragraph) is not None:
+            break
+        has_title |= bool(re.search(
+            r'министерств|университет|титул|(?:лист|бланк)\s+задания|\b(?:ВКР|ВУЗ)\b|'
+            r'(?:лабораторн|практическ|курсов|дипломн|контрольн|квалификационн)\w*\s+работ|'
+            r'(?:курсов|дипломн)\w*\s+проект', text, re.I))
+        has_title |= any((part.get(qn('w:name')) or '').startswith('sto_title_')
+                         for part in node.iter(qn('w:bookmarkStart')))
+        has_title |= bool(re.match(r'^(?:Студент|Обучающийся|Автор|Выполнил)\s*:', text, re.I)
+                          and any(RE_CITY_YEAR.fullmatch(line.strip()) for line in text.splitlines()))
+        if paragraph is not None and RE_CITY_YEAR.fullmatch(text) and (has_title or index >= 2):
+            city_index = index
+            break
+    if city_index is None:
+        return None if has_title else 0
+    for index in range(city_index + 1, len(blocks)):
+        node = blocks[index]
+        if node.tag == qn('w:sectPr'):
+            continue
+        text = ' '.join(part.text or '' for part in node.iter(qn('w:t'))).strip()
+        if re.match(r'^(?:(?:ИНДИВИДУАЛЬНОЕ|ТЕХНИЧЕСКОЕ)\s+)?ЗАДАНИЕ(?:\s|$)|^(?:УТВЕРЖДАЮ|СОГЛАСОВАНО)\b', text, re.I):
+            return None
+        if node.tag == qn('w:p'):
+            paragraph = Paragraph(node, doc._body)
+            text = paragraph.text.strip()
+            if text.startswith('* Указываются') and node.xpath('./w:pPr/w:framePr'):
+                continue
+            if not text and not node.xpath('.//w:drawing | .//w:pict | .//w:object | .//m:oMath | .//w:sdt'):
+                continue
+        return index
+    return len(blocks)  # Самостоятельный титульный бланк.
+
+
+def iter_zoned_blocks(doc, items):
+    """Зоны блоков, включая таблицу до первого абзаца основной части."""
+    metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
+    boundary = frontmatter_end_index(doc)
+    zone = 'BODY' if boundary == 0 else 'TITLE_ASSIGNMENT'
+    for index, block in enumerate(doc._body._element):
+        if zone == 'TITLE_ASSIGNMENT' and boundary is not None and index >= boundary:
+            zone = 'BODY'
+        zone, kind = metadata.get(block, (zone, 'NORMAL_TEXT'))
+        yield block, zone, kind
+
+
 def framed_title_end_index(doc):
     """Находит конец отдельного бланка по закреплённой строке города и года."""
     for paragraph in doc.paragraphs:

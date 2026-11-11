@@ -97,7 +97,7 @@ flowchart TD
 | [validator.py](validator.py) | `validate_document()` и `NormocontrolReport`: проверки, замечания, предложения и подтверждение исправлений. |
 | [validation_helpers.py](validation_helpers.py) | Видимый текст для проверок, обход отсылок, извлечение ссылок на приложения и формулы, вспомогательные проверки. |
 | [document_stats.py](document_stats.py) | `collect_output_stats()`: итоговые счётчики абзацев, таблиц, рисунков, приложений и источников. |
-| [toc_checks.py](toc_checks.py) | Логические названия разделов и сверка ручного содержания с заголовками документа. |
+| [toc_checks.py](toc_checks.py) | Оформление ручных записей содержания, логические названия разделов и сверка с заголовками документа. |
 | [appendix_reorder.py](appendix_reorder.py) | `renumber_appendices()`: предварительная проверка и согласованная перенумерация приложений и отсылок. |
 
 ### Текст, стили и XML
@@ -138,7 +138,7 @@ flowchart TD
 | [templates_generator.py](templates_generator.py) | `TITLE_DEFINITIONS`, построение бланка `build_title_page_doc()` и запись всех шаблонов `generate_all_title_templates()`. |
 | [title_info.py](title_info.py) | Проверка и загрузка JSON, разметка полей закладками `sto_title_*`, заполнение соответствующих реквизитов. |
 | [title_data.py](title_data.py) | Распознавание города и года, перенос явно подписанных исходных реквизитов лабораторного / практического титула. |
-| [title_layout.py](title_layout.py) | Закрепление города и примечания относительно страницы, служебный абзац-якорь и определение границы бланка. |
+| [title_layout.py](title_layout.py) | Закрепление города и примечания, служебный абзац-якорь, граница титула и обход блоков с зонами (`frontmatter_end_index()`, `iter_zoned_blocks()`). |
 | [title_fit.py](title_fit.py) | `fit_title_via_word()`: подбор интервалов по измерениям Word без изменения текста и размеров шрифта. |
 | [page_layout.py](page_layout.py) | Секция конкретного блока, её рабочая ширина и допустимость большого формата страницы. |
 | [project_layout.py](project_layout.py) | Разделение титула и основной части, формы ЕСКД 1/3 или СПДС 2/4, реквизиты и резерв места под основные надписи. |
@@ -456,6 +456,7 @@ DOCX, записанный до этого прохода, остаётся до
 | --- | --- |
 | Классификация, структура и содержание | `test_structure_recheck`, `test_coursework_regressions`, `test_sto_reaudit`. |
 | XML, текст и сохранность объектов | `test_v140`, `test_v141`, `test_page_typography_recheck`, `test_layout_fixes`. |
+| Двенадцать случаев повторного аудита и повторное оформление | `test_audit_recheck`. |
 | Таблицы и Word | `test_word_com_regressions`, `test_complex_table_splitting`, `test_objects_recheck`. |
 | Титулы и JSON | `test_templates_layout`, `test_title_layout`, `test_title_info`, `test_title_info_integration`, `test_title_fit`. |
 | Формулы и приложения | `test_formulas_appendix_recheck`, `test_formula_bib_recheck_160`, `test_appendix_reorder`. |

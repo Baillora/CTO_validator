@@ -21,10 +21,8 @@ def _style_chain(style):
 
 def preserve_frontmatter_spacing(doc, items):
     """Материализует относительные интервалы защищённых блоков до изменения стилей."""
-    metadata = {p._p: z.value for p, z, _, _ in items}
-    zone = 'TITLE_ASSIGNMENT'
-    for block in doc._body._element:
-        zone = metadata.get(block, zone)
+    from .title_layout import iter_zoned_blocks
+    for block, zone, _ in iter_zoned_blocks(doc, items):
         for node in block.iter(qn('w:p')):
             if zone != 'TITLE_ASSIGNMENT' and not any(a.tag in PROTECTED for a in node.iterancestors()):
                 continue
@@ -73,15 +71,13 @@ def normalize_configured_styles(doc):
 
 def normalize_text_overrides(doc, items, shrink_tables=False, keep_table_header_bold=False):
     from .xml_helpers import set_run_fonts, sort_ppr_elements, detect_header_row_count
-    metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
-    zone = 'TITLE_ASSIGNMENT'
     header_cells = set()
     from .tables import document_tables
     for table in document_tables(doc):
         for row in table.rows[:detect_header_row_count(table)]:
             header_cells.update(cell._tc for cell in row.cells)
-    for block in doc._body._element:
-        zone, kind = metadata.get(block, (zone, 'NORMAL_TEXT'))
+    from .title_layout import iter_zoned_blocks
+    for block, zone, kind in iter_zoned_blocks(doc, items):
         if zone == 'TITLE_ASSIGNMENT':
             continue
         table = block.tag == qn('w:tbl')

@@ -12,6 +12,10 @@ def collect_output_stats(doc, work_type=None):
     first = framed_title_end_index(doc)
     if first is None:
         first = next((body.index(p._p) for p, z, _, _ in items if z.value != 'TITLE_ASSIGNMENT'), 0)
+    from .title_layout import frontmatter_end_index
+    boundary = frontmatter_end_index(doc)
+    if boundary is not None:
+        first = min(first, boundary)
     tables_count = 0
     figures_count, sheet_numbers = 0, set()
     from .embedded_captions import figure_records

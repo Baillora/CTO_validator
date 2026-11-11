@@ -7,6 +7,32 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
 
+def figure_height_limit(doc, paragraph):
+    """Высота отдельного рисунка с резервом для подписи и свободных строк."""
+    import math
+    from . import config as cfg
+    from .page_layout import section_for_block, content_width_mm
+    from .captions import figure_caption_text
+    section = section_for_block(doc, paragraph)
+    height = (section.page_height - section.top_margin - section.bottom_margin) / 36000
+    width_pt = content_width_mm(doc, paragraph) * 72 / 25.4
+    chain = figure_caption_chain(paragraph, doc)
+    if figure_caption_text(paragraph).strip():
+        chain = [paragraph] + chain
+    reserve = 2 * cfg.LINE_SPACING_PT + 8
+    for item in chain:
+        text = figure_caption_text(item)
+        lines = sum(max(1, math.ceil(len(line) * cfg.FONT_SIZE_FIGURE_TITLE * .55 / width_pt))
+                    for line in text.splitlines()) or 1
+        reserve += lines * cfg.FONT_SIZE_FIGURE_TITLE * 1.25
+    available = height - reserve * 25.4 / 72
+    if available <= 0:
+        doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
+            'Подпись и пояснения рисунка занимают всю доступную высоту страницы; проверьте размещение вручную']
+        return None
+    return available
+
+
 def figure_caption_chain(paragraph, doc=None):
     """Ищет подпись через пустые строки и явную экспликацию рисунка.
 

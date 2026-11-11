@@ -1345,9 +1345,9 @@ def test_v131_fixes():
     t2.rows[1].cells[2].text = "м/с2"
 
     merge_split_tables(doc_tbl)
-    assert len(doc_tbl.tables) == 1, f"Таблицы с повторяющейся шапкой не склеились (найдено {len(doc_tbl.tables)})!"
-    assert len(doc_tbl.tables[0].rows) == 3, f"Ожидалось 3 строки (1 шапка + 2 данных), получено {len(doc_tbl.tables[0].rows)}!"
-    print("  ✓ merge_split_tables: автосклейка по одинаковой шапке и столбцам подтверждена")
+    assert len(doc_tbl.tables) == 2, "Самостоятельные таблицы без метки продолжения ошибочно объединены!"
+    assert all(len(t.rows) == 2 for t in doc_tbl.tables), "Потеряны строки самостоятельных таблиц!"
+    print("  ✓ merge_split_tables: одинаковая шапка без метки продолжения не объединяет таблицы")
 
     # 3. Проверка detect_work_type_from_title
     doc_diploma = Document()

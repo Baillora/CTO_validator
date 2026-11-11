@@ -236,9 +236,12 @@ class V141Tests(unittest.TestCase):
         self.assert_widths(out, (170, 257, 380))
         self.assertEqual(len(out.inline_shapes), 3)
         for shape, width in zip(out.inline_shapes, (170, 257, 300)):
-            self.assertAlmostEqual(shape.width.mm, width, delta=.1)
+            self.assertLessEqual(shape.width.mm, width + .1)
+            self.assertAlmostEqual(shape.width / shape.height, 1, places=5)
+        dimensions = [(s.width, s.height) for s in out.inline_shapes]
         again, _ = self.format(out, 'again')
         self.assert_widths(again, (170, 257, 380))
+        self.assertEqual([(s.width, s.height) for s in again.inline_shapes], dimensions)
 
     def test_project_widths_use_final_margins_before_formatting(self):
         out, _ = self.format(self.mixed_doc(), work_type='kp')

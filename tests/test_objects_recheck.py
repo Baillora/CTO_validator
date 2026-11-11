@@ -134,7 +134,8 @@ class ObjectRecheckTests(unittest.TestCase):
         prose = doc.add_paragraph('1. Выполнить обработку результатов.')
         doc.add_paragraph('Рисунок 1 – Другая схема')
         _, figures = ensure_captions_for_tables_and_figures(doc, work_type='kr')
-        self.assertEqual(figures, ['2'])
+        self.assertEqual(figures, [])
+        self.assertTrue(any('далее уже есть' in w for w in doc.part._layout_warnings))
         self.assertEqual(prose.text, '1. Выполнить обработку результатов.')
 
     def test_three_explicit_header_rows_are_preserved(self):

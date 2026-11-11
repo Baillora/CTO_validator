@@ -11,9 +11,8 @@ PROTECTED = {qn('w:' + name) for name in ('ins', 'del', 'moveFrom', 'moveTo', 's
 
 def content_paragraphs(doc, items):
     metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
-    zone = 'TITLE_ASSIGNMENT'
-    for block in doc._body._element:
-        zone, kind = metadata.get(block, (zone, 'NORMAL_TEXT'))
+    from .title_layout import iter_zoned_blocks
+    for block, zone, kind in iter_zoned_blocks(doc, items):
         if zone not in ('BODY', 'APPENDIX'):
             continue
         for node in block.iter(qn('w:p')):

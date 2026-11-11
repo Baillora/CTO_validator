@@ -542,9 +542,10 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                             )
                             break
 
-        # Проверка на скрытый/невидимый текст в runs (попытки обхода антиплагиата)
+        # Параметры, способные скрывать текст при отображении или печати.
         for r in p.runs:
-            is_hidden = bool(safe_xpath(r, './/w:vanish'))
+            from .validation_helpers import effective_run_flag
+            is_hidden = effective_run_flag(r, 'vanish')
             is_white = False
             colors = safe_xpath(r, './/w:color')
             for c in colors:
@@ -557,7 +558,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             if (is_hidden or is_white or is_microscopic) and r.text and r.text.strip():
                 report.add_error(
                     f"Абзац {idx}: обнаружен скрытый/невидимый текст «{r.text.strip()[:30]}» "
-                    f"(признак недобросовестной накрутки оригинальности / объема)"
+                    f"(проверьте отображение и печать этого фрагмента)"
                 )
 
         if not text:
@@ -828,6 +829,10 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         if first_body_idx is None:
             from .title_layout import framed_title_end_index
             first_body_idx = framed_title_end_index(doc)
+        from .title_layout import frontmatter_end_index
+        boundary = frontmatter_end_index(doc)
+        if boundary is not None:
+            first_body_idx = min(first_body_idx, boundary) if first_body_idx is not None else boundary
 
         body_tables_count = 0
         seen_cells = set()
@@ -1135,6 +1140,11 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     found_elements.add('НОРМАТИВНЫЕ ССЫЛКИ')
                 if 'СПИСОК' in t and ('ИСТОЧНИК' in t or 'ЛИТЕРАТУР' in t or 'БИБЛИОГРАФИЧЕСК' in t):
                     found_elements.add('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ')
+                if z.value == 'BODY' and work_type in ('lab', 'prac') and t in cfg.LAB_HEADINGS_NAMES:
+                    found_elements.add('ОСНОВНАЯ ЧАСТЬ')
+            elif (work_type in ('lab', 'prac') and z.value == 'BODY'
+                  and p_t.value != 'EMPTY'):
+                found_elements.add('ОСНОВНАЯ ЧАСТЬ')
             elif p_t.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4") and z.value == "BODY":
                 found_elements.add('ОСНОВНАЯ ЧАСТЬ')
             elif p_t.value == "APPENDIX_HEADING" or z.value == "APPENDIX":

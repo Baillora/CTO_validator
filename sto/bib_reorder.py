@@ -106,6 +106,9 @@ def reorder_bibliography(doc, items, mode, report):
                 root = parse_xml(part.blob)
             for node in root.iter(qn('w:p')):
                 paragraph = Paragraph(node, doc._body)
+                from .classifier import is_code_block
+                if is_code_block(paragraph):
+                    continue
                 text = visible_text(paragraph)
                 updated = remap_citations(text, mapping)
                 if updated != text:

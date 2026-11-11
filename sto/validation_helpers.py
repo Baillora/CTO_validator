@@ -55,7 +55,6 @@ def has_structured_toc(doc):
 def reference_paragraphs(doc, items, include_appendix=True, include_captions=False, include_formulas=False):
     """Основной текст и ячейки, включая вложенные таблицы, но не оглавление."""
     metadata = {p._p: (zone.value, kind.value) for p, zone, kind, _ in items}
-    zone = 'TITLE_ASSIGNMENT'
     allowed = {'BODY', 'APPENDIX'} if include_appendix else {'BODY'}
     excluded = {'TABLE_CAPTION', 'FIGURE_CAPTION', 'DRAWING_WITH_CAPTION',
                 'FORMULA', 'CODE_BLOCK', 'APPENDIX_HEADING', 'STRUCTURAL_HEADING'}
@@ -63,16 +62,19 @@ def reference_paragraphs(doc, items, include_appendix=True, include_captions=Fal
         excluded -= {'TABLE_CAPTION', 'FIGURE_CAPTION', 'DRAWING_WITH_CAPTION'}
     if include_formulas:
         excluded.discard('FORMULA')
-    for block in doc._body._element:
+    from .title_layout import iter_zoned_blocks
+    for block, zone, kind in iter_zoned_blocks(doc, items):
         if block in metadata:
-            zone, kind = metadata[block]
             if zone in allowed and kind not in excluded:
                 yield Paragraph(block, doc._body)
         elif zone in allowed:
             for node in block.iter(qn('w:p')):
                 if any(a.tag in {qn('w:del'), qn('w:moveFrom')} for a in node.iterancestors()):
                     continue
-                yield Paragraph(node, doc._body)
+                paragraph = Paragraph(node, doc._body)
+                from .classifier import is_code_block
+                if not is_code_block(paragraph):
+                    yield paragraph
 
 
 def citation_paragraphs(doc, items):
@@ -88,7 +90,35 @@ def citation_paragraphs(doc, items):
         if root is None:
             root = parse_xml(part.blob)
         for node in root.iter(qn('w:p')):
-            yield Paragraph(node, doc._body)
+            paragraph = Paragraph(node, doc._body)
+            from .classifier import is_code_block
+            if not is_code_block(paragraph):
+                yield paragraph
+
+
+def effective_run_flag(run, name):
+    """Toggle-флаг run с учётом прямого оформления и наследования стилей."""
+    def value(props):
+        node = props.find(qn('w:' + name)) if props is not None else None
+        if node is not None:
+            return node.get(qn('w:val'), '1').lower() not in ('0', 'false', 'off')
+        return None
+    explicit = value(run._r.rPr)
+    if explicit is not None:
+        return explicit
+    defaults = run.part.document.styles.element.find('./' + qn('w:docDefaults') + '/' + qn('w:rPrDefault') + '/' + qn('w:rPr'))
+    result = bool(value(defaults))
+    for style in (run._parent.style, run.style):
+        seen = set()
+        chain = []
+        while style is not None and style.style_id not in seen:
+            seen.add(style.style_id)
+            chain.append(style)
+            style = style.base_style
+        for style in reversed(chain):
+            if value(style.element.find(qn('w:rPr'))):
+                result = not result
+    return result
 
 
 def normalize_title(text):

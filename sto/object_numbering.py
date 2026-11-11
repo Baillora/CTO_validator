@@ -28,16 +28,19 @@ class ObjectNumbering:
                 self.global_seen = True
                 self.global_max = max(self.global_max, int(number))
 
-    def next(self, section=None, appendix=None):
+    def next(self, section=None, appendix=None, *, following=()):
+        if not appendix and self.sections and self.global_seen:
+            raise ValueError('уже смешаны сквозная и пораздельная схемы нумерации')
+        prefix = appendix or (section or (next(iter(self.sections)) if len(self.sections) == 1 else None)
+                             if self.sections else '')
+        if prefix is None:
+            raise ValueError('не удалось определить раздел для пораздельной нумерации')
+        if any(normalize_number(number).rpartition('.')[0] == prefix for number in following):
+            raise ValueError('далее уже есть пронумерованные объекты; согласуйте номера и отсылки, чтобы сохранить порядок')
         if appendix:
             self.appendices[appendix] += 1
             return f'{appendix}.{self.appendices[appendix]}'
-        if self.sections and self.global_seen:
-            raise ValueError('уже смешаны сквозная и пораздельная схемы нумерации')
         if self.sections:
-            prefix = section or (next(iter(self.sections)) if len(self.sections) == 1 else None)
-            if prefix is None:
-                raise ValueError('не удалось определить раздел для пораздельной нумерации')
             self.sections[prefix] += 1
             return f'{prefix}.{self.sections[prefix]}'
         self.global_max += 1

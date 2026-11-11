@@ -422,6 +422,15 @@ def merge_split_tables(doc: Document):
             while j < len(children):
                 cand = children[j]
                 if cand.tag.endswith('p'):
+                    # «Нет w:t» не означает пустой абзац: здесь могут быть
+                    # рисунок, поле, закладка, сноска или граница секции.
+                    if cand.xpath('.//w:drawing | .//w:pict | .//w:object | .//m:oMath | '
+                                  './/w:fldSimple | .//w:fldChar | .//w:instrText | '
+                                  './/w:bookmarkStart | .//w:bookmarkEnd | .//w:sectPr | '
+                                  './/w:footnoteReference | .//w:endnoteReference | '
+                                  './/w:commentReference | .//w:sdt | .//w:hyperlink | '
+                                  './/w:ins | .//w:del | .//w:moveFrom | .//w:moveTo'):
+                        break
                     p_txt = "".join(cand.xpath('.//w:t/text()')).strip()
                     if not p_txt:
                         intermediate_p_elms.append(cand)
@@ -442,8 +451,8 @@ def merge_split_tables(doc: Document):
                 from docx.table import Table
                 t1 = Table(tbl1_elm, doc)
                 t2 = Table(tbl2_elm, doc)
-                # Без метки сшиваем только явный перенос: то же число столбцов и повтор строки шапки.
-                # Между таблицами уже нет непустого абзаца (подписи «Таблица N»), иначе цикл выше прервался бы.
+                # Совпадение шапки бывает у самостоятельных таблиц. Только
+                # явная метка продолжения разрешает их объединение.
                 grid1 = tbl1_elm.find(qn('w:tblGrid'))
                 grid2 = tbl2_elm.find(qn('w:tblGrid'))
                 cols1 = len(grid1.findall(qn('w:gridCol'))) if grid1 is not None else len(t1.columns)
@@ -454,24 +463,47 @@ def merge_split_tables(doc: Document):
                         'Части таблицы с разным числом столбцов не сшиты автоматически; проверьте продолжение вручную']
                     i += 1
                     continue
-                hdr_repeated = bool(t1.rows and t2.rows and
-                                    [c.text.strip() for c in t1.rows[0].cells] == [c.text.strip() for c in t2.rows[0].cells] and
-                                    any(c.text.strip() for c in t1.rows[0].cells))
-                if not (has_continuation_label or (same_cols and hdr_repeated)):
+                if not has_continuation_label:
                     i += 1
                     continue
+
+                from .table_text import table_caption_context
+                original_caption, _ = table_caption_context(tbl1_elm, doc)
+                if original_caption is not None:
+                    old_caption = cfg.RE_TABLE_CAPTION.match(visible_text(original_caption).strip())
+                    old_number = old_caption.group(2) if old_caption else None
+                    label_numbers = [re.search(r'(\d+(?:\.\d+)?|[А-ЯA-Z](?:\.\d+)?)\s*$',
+                                               ''.join(p.xpath('.//w:t/text()')).strip())
+                                     for p in intermediate_p_elms]
+                    if old_number and any(m and m.group(1) != old_number for m in label_numbers):
+                        doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
+                            'Номер продолжения не совпадает с номером таблицы; части сохранены раздельно']
+                        i += 1
+                        continue
 
                 header_rows_to_skip = 0
                 if len(t1.rows) > 0 and len(t2.rows) > 0:
                     r1_0 = [c.text.strip() for c in t1.rows[0].cells]
                     r2_0 = [c.text.strip() for c in t2.rows[0].cells]
-                    if r1_0 == r2_0 or t2.rows[0]._tr.find(qn('w:tblHeader')) is not None:
+                    if r1_0 == r2_0:
                         header_rows_to_skip = 1
                         if detect_header_row_count(t1) > 1 and detect_header_row_count(t2) > 1:
                             r1_1 = [c.text.strip() for c in t1.rows[1].cells]
                             r2_1 = [c.text.strip() for c in t2.rows[1].cells]
                             if r1_1 == r2_1:
                                 header_rows_to_skip = 2
+
+                # Повторная шапка с одинаковым текстом может содержать другие
+                # изображения, поля или метки диапазонов. Не удаляем её вслепую.
+                if any(row._tr.xpath('.//w:drawing | .//w:pict | .//w:object | .//m:oMath | '
+                                     './/w:fldSimple | .//w:fldChar | .//w:bookmarkStart | '
+                                     './/w:bookmarkEnd | .//w:hyperlink | .//w:sdt | '
+                                     './/w:ins | .//w:del | .//w:footnoteReference | .//w:commentReference')
+                       for row in t2.rows[:header_rows_to_skip]):
+                    doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
+                        'Повторная шапка содержит объекты/поля/закладки; части таблицы сохранены раздельно']
+                    i += 1
+                    continue
 
                 t2_tr_elms = tbl2_elm.findall(qn('w:tr'))
                 for tr_elm in t2_tr_elms[header_rows_to_skip:]:
@@ -521,6 +553,11 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
     first_body_idx = None
     if first_body_elm is not None and first_body_elm in body_elm:
         first_body_idx = body_elm.index(first_body_elm)
+
+    from .title_layout import frontmatter_end_index
+    inferred_start = frontmatter_end_index(doc)
+    if inferred_start is not None:
+        first_body_idx = min(first_body_idx, inferred_start) if first_body_idx is not None else inferred_start
 
     # 1. Защита и оформление шапки титульного листа и бланка задания (п. 7.1.2 СТО)
     for p in doc.paragraphs:
@@ -682,6 +719,10 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
     else:
         from .title_layout import framed_title_end_index
         first_body_idx = framed_title_end_index(doc) or 0
+    from .title_layout import frontmatter_end_index
+    inferred_start = frontmatter_end_index(doc)
+    if inferred_start is not None:
+        first_body_idx = min(first_body_idx, inferred_start) if first_body_elm is not None else inferred_start
 
     from .figures import unlabelled_figure_caption, figure_caption_chain
     # Восстанавливаем подпись из уже имеющегося названия, не добавляя пустой дубль.
@@ -719,9 +760,26 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
     metadata = {p._p: (kind, meta) for p, _, kind, meta in classified}
     current_section = None
 
-    def next_number(numbering, kind):
+    elements = list(body_elm)
+    positions = {node: index for index, node in enumerate(elements)}
+    existing_captions = {'Таблица': [], 'Рисунок': []}
+    for node in elements:
+        if node.tag != qn('w:p'):
+            continue
+        value = figure_caption_text(Paragraph(node, doc))
+        for name, pattern in (('Таблица', cfg.RE_TABLE_CAPTION), ('Рисунок', cfg.RE_FIGURE_CAPTION)):
+            match = pattern.match(value)
+            if match:
+                existing_captions[name].append((positions[node], match.group(2)))
+        from .embedded_captions import embedded_captions
+        existing_captions['Рисунок'].extend((positions[node], match.group(2))
+                                           for _, match in embedded_captions(Paragraph(node, doc)))
+
+    def next_number(numbering, kind, node):
         try:
-            return numbering.next(current_section, current_appendix_letter if current_zone_is_appendix else None)
+            following = [number for position, number in existing_captions[kind] if position > positions[node]]
+            return numbering.next(current_section, current_appendix_letter if current_zone_is_appendix else None,
+                                  following=following)
         except ValueError as error:
             debug_exception()
             doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
@@ -764,7 +822,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                             next_sib = next_sib.getnext()
 
                     if not has_caption:
-                        fig_num_str = next_number(figure_numbering, 'Рисунок')
+                        fig_num_str = next_number(figure_numbering, 'Рисунок', elem)
                         if fig_num_str is None:
                             continue
 
@@ -800,7 +858,7 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
                 has_tbl_caption = prev_p is not None
 
                 if not has_tbl_caption:
-                    tbl_num_str = next_number(table_numbering, 'Таблица')
+                    tbl_num_str = next_number(table_numbering, 'Таблица', elem)
                     if tbl_num_str is None:
                         continue
 
@@ -859,6 +917,10 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
     if first_body_idx is None:
         from .title_layout import framed_title_end_index
         first_body_idx = framed_title_end_index(doc)
+    from .title_layout import frontmatter_end_index
+    inferred_start = frontmatter_end_index(doc)
+    if inferred_start is not None:
+        first_body_idx = min(first_body_idx, inferred_start) if first_body_idx is not None else inferred_start
 
     tables_to_remove = []
     from .tables import document_tables, body_block, available_table_width, fit_numeric_cell_padding
@@ -993,13 +1055,13 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
     удаляя паразитные пустые строки с защитой нумерации списков в Word,
     обеспечивая изоляцию рисунков и таблиц ровно одним пустым абзацем (Enter) по п. 7.6, 7.7 СТО.
     """
-    from .figures import figure_caption_chain
+    from .figures import figure_caption_chain, figure_height_limit
     from .table_text import table_caption_context
     title_boundary = getattr(doc.part, '_title_page_boundary', None)
     if title_boundary is None:
         first_content = next((p for p, zone, kind, _ in classified_items
                               if zone != DocumentZone.TITLE_ASSIGNMENT and kind != ParagraphType.EMPTY), None)
-        if first_content is not None and first_content.paragraph_format.page_break_before and any(
+        if first_content is not None and any(
                 zone == DocumentZone.TITLE_ASSIGNMENT and RE_CITY_YEAR.fullmatch(p.text.strip())
                 for p, zone, _, _ in classified_items):
             title_boundary = first_content._p
@@ -1299,7 +1361,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # Рисунок с подписью в одном абзаце (Shift+Enter)
             if p_type == ParagraphType.DRAWING_WITH_CAPTION:
-                clamp_drawing_width(p, current_width)
+                clamp_drawing_width(p, current_width, max_height_mm=figure_height_limit(doc, p))
 
                 write_figure_caption(p, meta.get('number', '1'), meta.get('title', ''), meta.get('sheet'))
                 p.style = get_or_create_style(doc, 'Normal')
@@ -1321,7 +1383,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # Рисунки (абзацы только с изображением)
             if has_drawing(p):
-                clamp_drawing_width(p, current_width)
+                clamp_drawing_width(p, current_width, max_height_mm=figure_height_limit(doc, p))
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
@@ -1405,7 +1467,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     h_num = m_h1_text.group(1)
                     h_body = m_h1_text.group(2).strip()
                     if h_body.isupper():
-                        h_body = h_body.capitalize()
+                        from .typography import sentence_case_title
+                        h_body = sentence_case_title(h_body)
                     stored_title = f"{h_num} {h_body}"
                 else:
                     stored_title = raw_h1_title.capitalize() if raw_h1_title.isupper() else raw_h1_title
@@ -1810,6 +1873,9 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                                  'toc' in (getattr(p.style, 'name', '') or '').lower() or \
                                  bool(safe_xpath(p, './/w:fldSimple[contains(@w:instr, "TOC")] | .//w:instrText[contains(., "TOC")]'))
                 if is_toc_section:
+                    from .toc_checks import normalize_manual_toc_entry
+                    if normalize_manual_toc_entry(p, doc, current_width):
+                        continue
                     add_right_tab_stop(p, current_width, leader='dot')
                     p.paragraph_format.line_spacing = 1.0
                     p.paragraph_format.space_before = Pt(0)
@@ -1940,6 +2006,9 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
         except Exception as err:
             debug_exception()
             print(f"[!] Предупреждение: абзац {idx} пропущен из-за ошибки: {err}")
+
+    if title_boundary is not None and title_boundary.getparent() is not None:
+        Paragraph(title_boundary, doc._body).paragraph_format.page_break_before = True
 
 
 def replace_title_page(doc: Document, template_type: str, report=None, title_info=None):

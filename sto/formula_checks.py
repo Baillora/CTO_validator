@@ -38,6 +38,22 @@ def symbol_text(paragraph):
     return read(paragraph._p)
 
 
+def is_inline_math(paragraph):
+    """Математический объект среди слов предложения, а не отдельная формула."""
+    if not paragraph._p.xpath('.//m:oMath'):
+        return False
+    from .validation_helpers import read_visible_text
+    external = re.sub(r'\(\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\)\s*$', '', read_visible_text(paragraph))
+    # Краткая библиографическая отсылка возле отдельного выражения не
+    # превращает его в предложение с математической вставкой.
+    external = re.sub(r'(?:\bпо\s+(?:источнику|данным)\s*)?\[[^\[\]]+\][.;]?\s*$', '', external, flags=re.I)
+    # В пояснении текст после тире относится к математическому символу.
+    if re.match(r'^\s*[-–—]', external):
+        return False
+    words = re.findall(r'[А-Яа-яЁё]{3,}|[A-Za-z]{3,}', external)
+    return bool(any(re.search(r'[А-Яа-яЁё]', word) for word in words) or len(words) > 1)
+
+
 def check_formula_definitions(items, report):
     defined, reviewed, skipped = set(), 0, 0
     items = list(items)

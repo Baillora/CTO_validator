@@ -265,7 +265,10 @@ def structural_title(p, work_type: str = None, in_title_assignment: bool = False
     # 1. Стандартные структурные элементы (общие для всех типов работ)
     m_std = RE_STANDARD_STRUCTURAL_HEADINGS.match(clean_text)
     if m_std:
-        return m_std.group(1).upper()
+        title = m_std.group(1).upper()
+        if 'СПИСОК' in title and any(word in title for word in ('ИСТОЧНИК', 'ЛИТЕРАТУР', 'БИБЛИОГРАФИЧЕСК')):
+            return 'СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ'
+        return title
 
     # 2. Заголовки разделов лабораторных и практических работ (Приложение Л)
     # Разрешены ТОЛЬКО для типов 'lab' и 'prac'
@@ -288,6 +291,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     """
     text = figure_caption_text(p)
     meta = {}
+    from .typography import sentence_case_title
 
     if not text and not has_drawing(p) and not has_omath(p):
         # Защита: абзацы, содержащие разрывы секций (w:sectPr) или поля Word (w:fldSimple, w:fldChar, w:instrText),
@@ -308,8 +312,14 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         return (ParagraphType.DRAWING_WITH_CAPTION if has_drawing(p) else ParagraphType.FIGURE_CAPTION), meta
 
     from .formulas import formula_text, DEFINITION
-    if re.match(r'^где\b', text, re.IGNORECASE):
+    where_body = re.sub(r'^где\s*:?\s*', '', formula_text(p), flags=re.IGNORECASE)
+    if (re.match(r'^где\b', text, re.IGNORECASE)
+            and (DEFINITION.match(where_body) or (not where_body and prev_type in (
+                ParagraphType.FORMULA, ParagraphType.FORMULA_EXPLANATION)))):
         return ParagraphType.FORMULA_EXPLANATION, meta
+    from .formula_checks import is_inline_math
+    if is_inline_math(p):
+        return ParagraphType.NORMAL_TEXT, meta
     # «a-b» внутри OMML — выражение, а не строка «a — описание».
     # В математическом пояснении знак тире и расшифровка находятся снаружи OMML.
     if has_omath(p) and not re.match(r'^\s*[-–—]\s*\S', text):
@@ -359,9 +369,6 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             return ParagraphType.FORMULA, meta
 
     # 4. Пояснение к формуле (СТО п. 7.5.5: со слова 'где', а также последующие строки вида "n – плотность;")
-    if re.match(r'^где\b', text, re.IGNORECASE):
-        return ParagraphType.FORMULA_EXPLANATION, meta
-
     if prev_type in (ParagraphType.FORMULA, ParagraphType.FORMULA_EXPLANATION):
         # Если предыдущий абзац был пояснением к формуле, и текущая строка имеет вид "символ – описание;"
         if re.match(r'^[a-zA-Zа-яёА-ЯЁ0-9_]{1,10}\s*[-—–]\s*.+', text):
@@ -416,7 +423,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         if m_app_h2:
             raw_title = m_app_h2.group(3).strip().rstrip('.')
             if raw_title.isupper():
-                raw_title = raw_title.capitalize()
+                raw_title = sentence_case_title(raw_title)
             app_let = LATIN_TO_CYRILLIC_LOOKALIKES.get(m_app_h2.group(1).upper(), m_app_h2.group(1).upper())
             meta['number'] = f"{app_let}.{m_app_h2.group(2)}"
             meta['clean_title'] = f"{meta['number']} {raw_title}"
@@ -426,7 +433,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         if m_app_h3:
             raw_title = m_app_h3.group(4).strip().rstrip('.')
             if raw_title.isupper():
-                raw_title = raw_title.capitalize()
+                raw_title = sentence_case_title(raw_title)
             app_let = LATIN_TO_CYRILLIC_LOOKALIKES.get(m_app_h3.group(1).upper(), m_app_h3.group(1).upper())
             meta['number'] = f"{app_let}.{m_app_h3.group(2)}.{m_app_h3.group(3)}"
             meta['clean_title'] = f"{meta['number']} {raw_title}"
@@ -436,7 +443,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         if m_app_h4:
             raw_title = m_app_h4.group(5).strip().rstrip('.')
             if raw_title.isupper():
-                raw_title = raw_title.capitalize()
+                raw_title = sentence_case_title(raw_title)
             app_let = LATIN_TO_CYRILLIC_LOOKALIKES.get(m_app_h4.group(1).upper(), m_app_h4.group(1).upper())
             meta['number'] = '.'.join((app_let, *m_app_h4.groups()[1:4]))
             meta['clean_title'] = f"{meta['number']} {raw_title}"
@@ -479,7 +486,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
                 if has_explicit_prefix or is_heading_style or not has_multiple_sentences:
                     raw_title = title_body.rstrip('.')
                     meta['number'] = str(num)
-                    meta['clean_title'] = f"{num} {raw_title}".upper()
+                    meta['clean_title'] = f"{num} {raw_title}"
                     return ParagraphType.HEADING_1, meta
 
             m_h2 = RE_HEADING_2.match(text)
@@ -489,7 +496,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
                 raw_title = m_h2.group(3).strip().rstrip('.')
                 # СТО п. 6.1: для подразделов - строчные, начиная с прописной
                 if raw_title.isupper():
-                    raw_title = raw_title.capitalize()
+                    raw_title = sentence_case_title(raw_title)
                 meta['number'] = f"{m_h2.group(1)}.{m_h2.group(2)}"
                 meta['clean_title'] = f"{meta['number']} {raw_title}"
                 return ParagraphType.HEADING_2, meta
@@ -500,7 +507,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
                     return ParagraphType.NORMAL_TEXT, meta
                 raw_title = m_h3.group(4).strip().rstrip('.')
                 if raw_title.isupper():
-                    raw_title = raw_title.capitalize()
+                    raw_title = sentence_case_title(raw_title)
                 meta['number'] = f"{m_h3.group(1)}.{m_h3.group(2)}.{m_h3.group(3)}"
                 meta['clean_title'] = f"{meta['number']} {raw_title}"
                 return ParagraphType.HEADING_3, meta
@@ -511,7 +518,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
                     return ParagraphType.NORMAL_TEXT, meta
                 raw_title = m_h4.group(5).strip().rstrip('.')
                 if raw_title.isupper():
-                    raw_title = raw_title.capitalize()
+                    raw_title = sentence_case_title(raw_title)
                 meta['number'] = f"{m_h4.group(1)}.{m_h4.group(2)}.{m_h4.group(3)}.{m_h4.group(4)}"
                 meta['clean_title'] = f"{meta['number']} {raw_title}"
                 return ParagraphType.HEADING_4, meta
@@ -550,7 +557,10 @@ def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, Doc
         from sto.xml_helpers import expand_word_auto_numbered_headings
     expand_word_auto_numbered_headings(doc)
     classified_paragraphs = []
-    current_zone = DocumentZone.TITLE_ASSIGNMENT
+    from .title_layout import frontmatter_end_index
+    body_start = frontmatter_end_index(doc)
+    block_indices = {node: index for index, node in enumerate(doc._body._element)}
+    current_zone = DocumentZone.BODY if body_start == 0 else DocumentZone.TITLE_ASSIGNMENT
     current_appendix_letter = None
     prev_type = None
     expect_appendix_status = False
@@ -558,6 +568,9 @@ def analyze_document_zones(doc, work_type: str = None) -> List[Tuple[object, Doc
 
     for p in doc.paragraphs:
         text = p.text.strip()
+        if (current_zone == DocumentZone.TITLE_ASSIGNMENT and body_start is not None
+                and block_indices[p._p] >= body_start):
+            current_zone = DocumentZone.BODY
 
         # Логика перехода между зонами
         in_title_assignment = (current_zone == DocumentZone.TITLE_ASSIGNMENT)

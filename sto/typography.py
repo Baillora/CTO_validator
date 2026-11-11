@@ -31,6 +31,17 @@ except ImportError:
     from sto.xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath, sort_rpr_elements
     from sto import config as cfg
 
+def sentence_case_title(text):
+    """Регистр названия без потери авторского смешанного регистра и аббревиатур."""
+    if text.isupper():
+        abbreviations = {'ВКР', 'НИР', 'НКР', 'КП', 'КР', 'ДП', 'ДР', 'БР', 'МД',
+                         'СТО', 'ГОСТ', 'РФ', 'СИ', 'ЭВМ', 'СУБД', 'ООП', 'СПО',
+                         'ЕСКД', 'СПДС', 'НИИ', 'США', 'СССР'}
+        text = re.sub(r'[A-Za-zА-ЯЁ]+', lambda m: m.group() if (
+            m.group() in abbreviations or re.fullmatch(r'[A-Z]{2,}', m.group())) else m.group().lower(), text)
+    return re.sub(r'[A-Za-zА-Яа-яЁё]', lambda m: m.group().upper(), text, count=1)
+
+
 def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = None, is_references: bool = False) -> str:
     """
     Нормализует текст одного run'а:

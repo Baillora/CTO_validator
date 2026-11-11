@@ -114,6 +114,14 @@ def normalize_formula_breaks(items, report):
 def check_formula_layout(items, report):
     explicit = uncertain = total = missing = numbered_explanations = inline_text = 0
     for index, (paragraph, zone, kind, _) in enumerate(items):
+        if zone.value in ('BODY', 'APPENDIX') and kind.value == 'NORMAL_TEXT':
+            from .formula_checks import is_inline_math
+            if is_inline_math(paragraph):
+                math_text = ''.join(paragraph._p.xpath('.//m:t/text()'))
+                complex_math = paragraph._p.xpath('.//m:f | .//m:rad | .//m:eqArr | .//m:nary')
+                if complex_math or re.search(r'[=+−*/≈≠≤≥×]', math_text):
+                    inline_text += 1
+                    report.add_warning('Математический объект находится в абзаце с обычным текстом: выделите формулу в отдельную строку (СТО п. 7.5.1); границы переноса текста требуют проверки автора')
         if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX'):
             continue
         total += 1

@@ -875,7 +875,7 @@ def format_footnotes_xml(doc):
     return format_notes(doc)
 
 
-def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
+def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM, *, max_height_mm=None):
     """
     Масштабирует изображения, выходящие за пределы рабочей полосы (170 мм = 6120000 EMU),
     пропорционально уменьшая их ширину и высоту (п. 7.7.1 СТО).
@@ -889,6 +889,7 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
         return
 
     max_emu = int(max_width_mm * 36000)
+    max_height_emu = int(max_height_mm * 36000) if max_height_mm is not None else None
     composite = sum(1 for _ in p_elm.iter(qn('pic:pic'))) > 1
     try:
         # DrawingML элементы (wp:inline, wp:anchor) через local-name()
@@ -898,18 +899,18 @@ def clamp_drawing_width(paragraph, max_width_mm: float = cfg.CONTENT_WIDTH_MM):
             if cx_str and cy_str:
                 cx = int(cx_str)
                 cy = int(cy_str)
-                if cx > max_emu and cx > 0:
+                if cx > 0 and cy > 0 and (cx > max_emu or (max_height_emu is not None and cy > max_height_emu)):
                     from .figures import _single_picture
                     drawing_parent = extent.getparent()
                     if composite or drawing_parent is None or not _single_picture(drawing_parent):
                         part = getattr(paragraph, 'part', None)
                         if part is not None:
                             warnings = getattr(part, '_layout_warnings', [])
-                            warnings.append('Составной рисунок/диаграмма шире рабочей полосы; внутренние размеры объектов сохранены, уменьшите блок в Word')
+                            warnings.append('Составной рисунок/диаграмма выходит за рабочую область страницы; внутренние размеры объектов сохранены, уменьшите блок в Word')
                             part._layout_warnings = warnings
                         continue
-                    scale = max_emu / cx
-                    new_cx = max_emu
+                    scale = min(1.0, max_emu / cx, max_height_emu / cy if max_height_emu is not None else 1.0)
+                    new_cx = int(cx * scale)
                     new_cy = int(cy * scale)
                     extent.set('cx', str(new_cx))
                     extent.set('cy', str(new_cy))
@@ -988,7 +989,9 @@ def parse_numbering_definitions(doc):
                 except ValueError:
                     debug_exception()
                     ilvl_int = 0
-                levels[ilvl_int] = {'fmt': fmt_val, 'lvlText': txt_val, 'start': start_val}
+                restart = lvl.find(qn('w:lvlRestart'))
+                levels[ilvl_int] = {'fmt': fmt_val, 'lvlText': txt_val, 'start': start_val,
+                                   'restart': int(restart.get(qn('w:val'))) if restart is not None else ilvl_int}
             abstract_nums[abs_id] = levels
 
         for num in num_elm.findall('.//' + qn('w:num')):
@@ -1139,6 +1142,10 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
 
     in_title_zone = True
 
+    def remember_explicit(num_id, level):
+        if num_id is not None:
+            counters_by_num[num_id] = global_heading_counters[:level + 1] + [None] * (5 - level)
+
     for p in doc.paragraphs:
         text = p.text.strip()
         if not text:
@@ -1178,6 +1185,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
             global_heading_counters[0] = int(m_h1.group(1))
             for k in range(1, 6):
                 global_heading_counters[k] = 0
+            remember_explicit(num_id, 0)
             strip_paragraph_numpr(p)
             continue
         elif m_h2:
@@ -1186,6 +1194,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
             global_heading_counters[1] = int(m_h2.group(2))
             for k in range(2, 6):
                 global_heading_counters[k] = 0
+            remember_explicit(num_id, 1)
             strip_paragraph_numpr(p)
             continue
         elif m_h3:
@@ -1195,6 +1204,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
             global_heading_counters[2] = int(m_h3.group(3))
             for k in range(3, 6):
                 global_heading_counters[k] = 0
+            remember_explicit(num_id, 2)
             strip_paragraph_numpr(p)
             continue
         elif m_h4:
@@ -1205,6 +1215,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
             global_heading_counters[3] = int(m_h4.group(4))
             for k in range(4, 6):
                 global_heading_counters[k] = 0
+            remember_explicit(num_id, 3)
             strip_paragraph_numpr(p)
             continue
 
@@ -1247,13 +1258,16 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
         in_title_zone = False
 
         if num_id not in counters_by_num:
-            counters_by_num[num_id] = [0] * 6
+            counters_by_num[num_id] = [None] * 6
 
-        counters_by_num[num_id][level] += 1
+        counter = counters_by_num[num_id][level]
+        counters_by_num[num_id][level] = num_def.get('start', 1) if counter is None else counter + 1
         for k in range(level + 1, 6):
-            counters_by_num[num_id][k] = 0
+            restart = num_definitions.get(num_id, {}).get(k, {}).get('restart', k)
+            if restart and level < restart:
+                counters_by_num[num_id][k] = None
 
-        global_heading_counters[level] += 1
+        global_heading_counters[level] = counters_by_num[num_id][level]
         for k in range(level + 1, 6):
             global_heading_counters[k] = 0
 
@@ -1261,7 +1275,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
         # Сохраняем использованное значение: следующий родитель продолжает
         # последовательность, а не начинает её повторно с единицы.
         for ancestor in range(level):
-            if counters_by_num[num_id][ancestor] == 0:
+            if counters_by_num[num_id][ancestor] is None:
                 counters_by_num[num_id][ancestor] = max(global_heading_counters[ancestor], 1)
 
         lvl_text_tmpl = num_def.get('lvlText')
@@ -1269,7 +1283,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
             formatted = lvl_text_tmpl
             for idx_c in range(1, 5):
                 c_val = counters_by_num[num_id][idx_c - 1]
-                if c_val == 0:
+                if c_val is None:
                     c_val = max(global_heading_counters[idx_c - 1], 1)
                 formatted = formatted.replace(f'%{idx_c}', str(c_val))
             formatted_num = formatted.rstrip('.\t ')
@@ -1277,7 +1291,7 @@ def expand_word_auto_numbered_headings(doc) -> List[Tuple[Any, str]]:
             parts = []
             for idx_c in range(level + 1):
                 val = counters_by_num[num_id][idx_c]
-                if val == 0:
+                if val is None:
                     val = max(global_heading_counters[idx_c], 1)
                 parts.append(str(val))
             formatted_num = ".".join(parts)

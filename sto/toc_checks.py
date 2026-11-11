@@ -5,6 +5,52 @@ from .config import VALID_APPENDIX_LETTERS
 from .validation_helpers import normalize_title, read_visible_text
 
 
+def manual_toc_entry(paragraph):
+    return re.match(r'^(.*?)(?:\t|\.{2,}|…|\.\s\.\s\.)\s*(\d+(?:\s*[-–—]\s*\d+)?)\s*$',
+                    read_visible_text(paragraph).strip())
+
+
+def manual_toc_layout(title):
+    """Отступ уровня и выступ номера для продолжений многострочной записи."""
+    numbered = re.match(r'^(\d+(?:\.\d+){0,2})\.?\s+', title)
+    level = numbered.group(1).count('.') + 1 if numbered else 1
+    prefix = numbered.group() if numbered else ''
+    if not numbered:
+        appendix = re.match(r'^Приложени[ея]\s+', title, re.I)
+        prefix = appendix.group() if appendix else ''
+    width_pt = sum(3.5 if ch in '. \t' else 7 for ch in prefix)
+    return level, (level - 1) * 5.0, width_pt * 25.4 / 72
+
+
+def normalize_manual_toc_entry(paragraph, doc, width_mm):
+    from docx.shared import Mm, Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
+    from .safe_text import replace_text
+    from .typography import sentence_case_title
+    from .xml_helpers import set_run_fonts
+    entry = manual_toc_entry(paragraph)
+    if entry is None or paragraph._p.xpath('.//w:fldChar | .//w:fldSimple | .//w:ins | .//w:del | .//w:sdt'):
+        return False
+    title, pages = entry.groups()
+    level, base, hanging = manual_toc_layout(title)
+    if not replace_text(paragraph, sentence_case_title(title.strip()) + '\t' + pages):
+        return False
+    paragraph.style = doc.styles['TOC ' + str(level)]
+    paragraph._p.get_or_add_pPr().get_or_add_numPr().get_or_add_numId().val = 0
+    pf = paragraph.paragraph_format
+    pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    pf.left_indent, pf.first_line_indent = Mm(base + hanging), Mm(-hanging)
+    pf.right_indent = Mm(0)
+    pf.space_before = pf.space_after = Pt(0)
+    pf.line_spacing = 1.0
+    pf.page_break_before = pf.keep_with_next = False
+    pf.tab_stops.clear_all()
+    pf.tab_stops.add_tab_stop(Mm(width_mm), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+    for run in paragraph.runs:
+        set_run_fonts(run, size_pt=14, bold=False, all_caps=False)
+    return True
+
+
 def title_key(text):
     value = normalize_title(text)
     return re.sub(r'^(приложение\s+[а-яёa-z])\s*[–—-]\s*', r'\1 ', value)

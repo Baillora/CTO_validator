@@ -14,11 +14,8 @@ STAR = re.compile(r'(?<=[\w)])(\*{1,3})(?=[\s,.;)]|$)')
 
 
 def tables_in_content(doc, items):
-    metadata = {p._p: zone.value for p, zone, _, _ in items}
-    zones, zone = {}, 'TITLE_ASSIGNMENT'
-    for block in doc._body._element:
-        zone = metadata.get(block, zone)
-        zones[block] = zone
+    from .title_layout import iter_zoned_blocks
+    zones = {block: zone for block, zone, _ in iter_zoned_blocks(doc, items)}
     for table in document_tables(doc):
         if zones.get(body_block(table._tbl)) in ('BODY', 'APPENDIX', 'TOC_ABBR'):
             yield table
