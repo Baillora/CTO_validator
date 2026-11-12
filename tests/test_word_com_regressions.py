@@ -210,11 +210,17 @@ class WordAdapterRegressionTests(unittest.TestCase):
         document = MagicMock()
         document.Tables.Count = document.Sections.Count = document.Paragraphs.Count = 0
         application = SimpleNamespace(Documents=SimpleNamespace(Open=Mock(return_value=document)),
-                                      Version='16.0', Quit=Mock())
+                                      AutomationSecurity=1, Version='16.0', Quit=Mock())
         client = SimpleNamespace(DispatchEx=Mock(return_value=application))
         pythoncom = SimpleNamespace(CoInitialize=Mock(), CoUninitialize=Mock())
         modules = {'win32com': SimpleNamespace(client=client), 'win32com.client': client,
                    'pythoncom': pythoncom}
+        def open_without_macros(*args, **kwargs):
+            self.assertEqual(application.AutomationSecurity, 3)
+            self.assertFalse(application.Visible)
+            self.assertFalse(application.DisplayAlerts)
+            return document
+        application.Documents.Open.side_effect = open_without_macros
         def check_view():
             self.assertEqual(document.ActiveWindow.View.Type, 3)
         document.Repaginate.side_effect = check_view
@@ -226,6 +232,33 @@ class WordAdapterRegressionTests(unittest.TestCase):
         document.Close.assert_called_once_with(SaveChanges=0)
         application.Quit.assert_called_once()
         pythoncom.CoUninitialize.assert_called_once()
+
+    def test_macro_security_failure_aborts_before_opening_document(self):
+        class Application:
+            Version = '16.0'
+            Documents = SimpleNamespace(Open=Mock())
+            Quit = Mock()
+
+            @property
+            def AutomationSecurity(self):
+                return 1
+
+            @AutomationSecurity.setter
+            def AutomationSecurity(self, value):
+                raise RuntimeError('Macro security unavailable')
+
+        application = Application()
+        client = SimpleNamespace(DispatchEx=Mock(return_value=application))
+        pythoncom = SimpleNamespace(CoInitialize=Mock(), CoUninitialize=Mock())
+        modules = {'win32com': SimpleNamespace(client=client), 'win32com.client': client,
+                   'pythoncom': pythoncom}
+        report = NormocontrolReport()
+        with patch('platform.system', return_value='Windows'), patch.dict(sys.modules, modules):
+            self.assertFalse(update_document_via_word_com('test.docx', report))
+        application.Documents.Open.assert_not_called()
+        application.Quit.assert_called_once()
+        pythoncom.CoUninitialize.assert_called_once()
+        self.assertFalse(report.stats['layout_checked'])
 
     def table_document(self, pages=None, **kwargs):
         from tests.word_layout_fixture import FakeTableDocument

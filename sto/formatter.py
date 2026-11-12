@@ -2223,8 +2223,8 @@ def update_document_via_word_com(docx_path: str, report=None, *, complex_tables=
         pythoncom.CoInitialize()
         initialized = True
         word = win32.DispatchEx('Word.Application')
-        word.Visible = False
-        word.DisplayAlerts = False
+        from .word_layout import configure_word_automation
+        configure_word_automation(word)
         abs_path = os.path.abspath(docx_path)
         doc_com = word.Documents.Open(abs_path)
         # В Web/Draft скрытое окно Word может отдавать одну страницу в Range.Information.

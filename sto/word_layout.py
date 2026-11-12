@@ -14,6 +14,18 @@ from .colors import debug, debug_exception
 from . import config as cfg
 
 
+def configure_word_automation(application):
+    """Настраивает отдельный Word до открытия документов и импорта XML.
+
+    DisplayAlerts не управляет предупреждениями безопасности. Режим
+    msoAutomationSecurityForceDisable (3) запрещает VBA для документов,
+    открываемых автоматизацией; он действует до закрытия этого экземпляра Word.
+    """
+    application.AutomationSecurity = 3
+    application.Visible = False
+    application.DisplayAlerts = False
+
+
 class TableSplitSkipped(ValueError):
     """Штатный отказ от небезопасного разрезания без изменения таблицы."""
 

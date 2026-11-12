@@ -17,6 +17,7 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
 
 from sto.formatter import process_docx_document
+from sto.word_layout import configure_word_automation
 
 
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
@@ -422,8 +423,8 @@ class WordIntegrationTests(unittest.TestCase):
         word, opened = None, None
         try:
             word = win32com.client.DispatchEx('Word.Application')
-            word.Visible = False
-            word.DisplayAlerts = False
+            configure_word_automation(word)
+            self.assertEqual(int(word.AutomationSecurity), 3)
             opened = word.Documents.Open(str(path), ReadOnly=read_only)
             opened.ActiveWindow.View.Type = 3
             yield opened
@@ -732,8 +733,8 @@ class WordIntegrationTests(unittest.TestCase):
             word, opened = None, None
             try:
                 word = win32com.client.DispatchEx('Word.Application')
-                word.Visible = False
-                word.DisplayAlerts = False
+                configure_word_automation(word)
+                self.assertEqual(int(word.AutomationSecurity), 3)
                 opened = word.Documents.Open(str(output), ReadOnly=True)
                 opened.ActiveWindow.View.Type = 3  # wdPrintView: реальные физические страницы
                 opened.Repaginate()
