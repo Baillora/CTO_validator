@@ -18,6 +18,7 @@ from sto.formatter import update_document_via_word_com
 from sto.validator import NormocontrolReport
 from sto.word_checks import check_word_layout
 from sto.word_layout import TableSplitSkipped, paginate_tables, update_page_statistics
+from tests.word_test_helpers import find_word_paragraph, word_paragraph_text_range
 
 
 def simple_field(parent, code, value):
@@ -129,6 +130,64 @@ class TotalPageCacheTests(unittest.TestCase):
                 sync_total_page_caches(path, 0)
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(list(Path(folder).iterdir()), [path])
+
+
+class WordTestAssertionRegressionTests(unittest.TestCase):
+    def test_lookup_handles_nonbreaking_spaces_created_by_formatter(self):
+        from sto.typography import clean_run_text
+        value = clean_run_text('Текст до авторского разрыва.')
+        self.assertIn('\u00a0', value)
+        for text in (value, value.replace('\u00a0', '\u202f'), value.replace(' ', '\t')):
+            with self.subTest(text=text):
+                paragraph = SimpleNamespace(Range=SimpleNamespace(Text=text + '\r'))
+                document = SimpleNamespace(Paragraphs=[paragraph])
+                self.assertIs(find_word_paragraph(document, 'Текст до авторского'), paragraph)
+
+    def test_lookup_reports_missing_or_ambiguous_paragraphs(self):
+        paragraph = SimpleNamespace(Range=SimpleNamespace(Text='Текст до\u00a0авторского разрыва.\r'))
+        for paragraphs, count in (([], 0), ([paragraph, paragraph], 2)):
+            with self.subTest(count=count):
+                with self.assertRaisesRegex(AssertionError, f'найдено {count}'):
+                    find_word_paragraph(SimpleNamespace(Paragraphs=paragraphs), 'Текст до авторского')
+
+    def test_font_measurement_excludes_markers_and_keeps_inherited_or_wrong_size(self):
+        import copy
+        from docx.shared import Pt
+
+        class WordRange:
+            Start = 20
+
+            def __init__(self, text, font_size):
+                self.value, self.size = text, font_size
+                self.End = self.Start + len(text)
+
+            @property
+            def Text(self):
+                return self.value[:self.End - self.Start]
+
+            @property
+            def Duplicate(self):
+                return copy.copy(self)
+
+            @property
+            def Font(self):
+                # Другой кегль маркера даёт смешанный размер полного Range.
+                size = 9999999 if self.Text.endswith(('\r', '\x07')) else self.size
+                return SimpleNamespace(Size=size)
+
+        doc = Document()
+        p = doc.add_paragraph('Текст с кеглем из стиля.')
+        doc.styles['Normal'].font.size = Pt(14)
+        self.assertIsNone(p.runs[0].font.size)
+        for suffix in ('\r', '\r\x07'):
+            for size in (14, 22):
+                with self.subTest(suffix=suffix, size=size):
+                    original = WordRange(p.text + suffix, size)
+                    paragraph = SimpleNamespace(Range=original)
+                    measured = word_paragraph_text_range(paragraph)
+                    self.assertEqual(measured.Text, p.text)
+                    self.assertEqual(float(measured.Font.Size), size)
+                    self.assertEqual(original.Text, p.text + suffix)
 
 
 class AnnotationRangeRegressionTests(unittest.TestCase):

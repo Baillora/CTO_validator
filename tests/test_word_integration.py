@@ -18,6 +18,7 @@ from docx.shared import Mm, Pt
 
 from sto.formatter import process_docx_document
 from sto.word_layout import configure_word_automation
+from tests.word_test_helpers import find_word_paragraph, word_paragraph_text_range
 
 
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
@@ -49,8 +50,8 @@ class WordIntegrationTests(unittest.TestCase):
                 self.assertTrue(any(p.text == 'body_values [1]' and p.style.name == 'STO Code' for p in result.paragraphs))
                 self.assertEqual(len(result._element.xpath('.//w:br[@w:type="page"]')), 1)
                 with self.open_in_word(outgoing) as opened:
-                    before = next(p for p in opened.Paragraphs if p.Range.Text.startswith('Текст до авторского'))
-                    after = next(p for p in opened.Paragraphs if p.Range.Text.startswith('Текст после авторского'))
+                    before = find_word_paragraph(opened, 'Текст до авторского')
+                    after = find_word_paragraph(opened, 'Текст после авторского')
                     self.assertEqual(int(after.Range.Information(3)), int(before.Range.Information(3)) + 1)
 
     def test_audit_tall_picture_and_caption_fit_same_physical_page(self):
@@ -103,12 +104,16 @@ class WordIntegrationTests(unittest.TestCase):
             self.assertEqual(len(result.tables), len(doc.tables))
             self.assertEqual(len(result.inline_shapes), 1)
             self.assertIn('2 Практика', [p.text for p in result.paragraphs])
-            p = next(p for p in result.paragraphs if p.text.startswith('Описание проведенного'))
-            self.assertTrue(all(r.font.size.pt == 14 for r in p.runs if r.text))
-            self.assertTrue(p.paragraph_format.page_break_before)
             prose = next(p for p in result.paragraphs if p._p.xpath('.//m:oMath'))
             self.assertNotIn('(1)', prose.text)
             self.assertEqual(prose._p.xpath('.//m:t/text()'), ['x'])
+            with self.open_in_word(output) as opened:
+                body = find_word_paragraph(opened, 'Описание проведенного')
+                # После сохранения Word прямой r.font.size может быть None:
+                # COM возвращает фактический кегль с учётом наследования стиля.
+                content = word_paragraph_text_range(body)
+                self.assertEqual(float(content.Font.Size), 14)
+                self.assertEqual(int(body.Range.Information(3)), 2)
 
     def test_complex_tables_keep_nested_rows_and_repeat_headers_in_word(self):
         with self.document_folder() as folder:
