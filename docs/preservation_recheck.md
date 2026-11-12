@@ -83,3 +83,8 @@ python scripts\run_word_tests.py --test test_authored_page_break_and_code_roles_
 ```console
 python scripts\run_word_tests.py --test test_audit_body_symbols_pictures_and_heading_numbers_survive_word --test test_authored_page_break_and_code_roles_survive_word_and_repeated_formatting
 ```
+
+Повторный пользовательский прогон обоих исправленных сценариев завершился
+успешно: 2 теста, 36,012 с, `OK`. Последующие исправления наследования шрифтов,
+полей титула и смешанных формул, автоматические режимы Word и краткий список
+остаточных замечаний описаны в [руководстве готового документа](ready_document.md).

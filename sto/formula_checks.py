@@ -4,6 +4,8 @@ from docx.oxml.ns import qn
 
 SYMBOL = r'[A-Za-zΑ-Ωα-ω](?:_[A-Za-z0-9]+|[₀-₉]+)?'
 KNOWN = {'sin', 'cos', 'tan', 'tg', 'ctg', 'ln', 'log', 'exp', 'lim', 'max', 'min', 'sqrt', 'pi'}
+PROSE_WORDS = {'let', 'if', 'for', 'be', 'is', 'are', 'was', 'the', 'and', 'or', 'not',
+               'in', 'on', 'at', 'by', 'to', 'of', 'as', 'we', 'an', 'it', 'so', 'say'}
 SUB = str.maketrans('₀₁₂₃₄₅₆₇₈₉', '0123456789')
 
 
@@ -51,8 +53,18 @@ def is_inline_math(paragraph):
     if re.match(r'^\s*[-–—]', external):
         return False
     from .table_text import unit_heading
-    words = re.findall(r'[А-Яа-яЁё]{2,}|[A-Za-z]{2,}', external)
-    return any(word.casefold() not in KNOWN and not unit_heading(word) for word in words)
+    # Индексы — часть обозначения, а не самостоятельные слова предложения.
+    symbolic = re.sub(r'(?<=[A-Za-zΑ-Ωα-ω])(?:_[\w]+|[₀-₉]+)', '', external)
+    for match in re.finditer(r'[А-Яа-яЁё]{2,}|[A-Za-z]{2,}', symbolic):
+        word = match.group()
+        if word.casefold() in KNOWN or unit_heading(word):
+            continue
+        if word.casefold() not in PROSE_WORDS and re.fullmatch(r'[A-Za-z]{2,3}', word):
+            before, after = symbolic[:match.start()].rstrip(), symbolic[match.end():].lstrip()
+            if (before and before[-1] in '=≈≠≤≥<>+−*/×') or (after and after[0] in '=≈≠≤≥<>+−*/×'):
+                continue
+        return True
+    return False
 
 
 def check_formula_definitions(items, report):

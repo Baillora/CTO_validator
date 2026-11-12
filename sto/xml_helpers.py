@@ -26,6 +26,62 @@ except ImportError:
     from sto import config as cfg
 
 
+def effective_run_fonts(run):
+    """Действующие семейства шрифтов: прямое оформление, стили и тема Word."""
+    part = run.part.package.main_document_part
+    def properties():
+        yield run._r.rPr
+        for style in (run.style, run._parent.style):
+            seen = set()
+            while style is not None and style.style_id not in seen:
+                seen.add(style.style_id)
+                yield style.element.find(qn('w:rPr'))
+                style = style.base_style
+        yield part.styles.element.find('./' + qn('w:docDefaults') + '/' +
+                                       qn('w:rPrDefault') + '/' + qn('w:rPr'))
+    theme_fonts = None
+
+    def themed(value, script):
+        nonlocal theme_fonts
+        if theme_fonts is None:
+            theme_part = next((rel.target_part for rel in part.rels.values()
+                               if not rel.is_external and rel.reltype.endswith('/theme')), None)
+            blob = theme_part.blob if theme_part is not None else b''
+            cached = getattr(part, '_sto_theme_fonts', None)
+            if cached is not None and cached[0] == blob:
+                theme_fonts = cached[1]
+            else:
+                theme_fonts = {}
+                if blob:
+                    root = parse_xml(blob)
+                    for family in ('major', 'minor'):
+                        for slot in ('latin', 'ea', 'cs'):
+                            node = root.find('.//' + qn('a:' + family + 'Font') + '/' + qn('a:' + slot))
+                            theme_fonts[family, slot] = node.get('typeface') if node is not None else None
+                part._sto_theme_fonts = (blob, theme_fonts)
+        family = 'major' if value.startswith('major') else 'minor'
+        return theme_fonts.get((family, 'latin' if script in ('ascii', 'hAnsi') else 'cs'))
+
+    result = {}
+    for props in properties():
+        fonts = props.find(qn('w:rFonts')) if props is not None else None
+        if fonts is None:
+            continue
+        for script, theme in (('ascii', 'asciiTheme'), ('hAnsi', 'hAnsiTheme'), ('cs', 'cstheme')):
+            if script in result:
+                continue
+            theme_value = fonts.get(qn('w:' + theme))
+            if script == 'cs':
+                theme_value = theme_value or fonts.get(qn('w:csTheme'))
+            if theme_value:
+                result[script] = themed(theme_value, script)
+            elif fonts.get(qn('w:' + script)):
+                result[script] = fonts.get(qn('w:' + script))
+        if len(result) == 3:
+            break
+    return result
+
+
 def safe_xpath(element, query: str):
     """
     Безопасный вызов xpath: возвращает [], если element is None или при исключении.

@@ -203,19 +203,11 @@ def is_code_block(paragraph) -> bool:
     if any(k in style_name for k in ['code', 'listing', 'source', 'программ']):
         return True
 
+    from .xml_helpers import effective_run_fonts
     for run in getattr(paragraph, 'runs', []):
-        if run is None:
-            continue
-        font = getattr(run, 'font', None)
-        font_name = (getattr(font, 'name', '') or "").lower()
-        if font_name in CODE_FONTS:
+        if run is not None and run.text and any(
+                (name or '').strip().casefold() in CODE_FONTS for name in effective_run_fonts(run).values()):
             return True
-        rFonts = safe_xpath(run, './/w:rFonts')
-        for rf in rFonts:
-            for attr in ['ascii', 'hAnsi', 'cs']:
-                val = (rf.get(f'{{http://schemas.openxmlformats.org/wordprocessingml/2006/main}}{attr}') or "").lower()
-                if val in CODE_FONTS:
-                    return True
 
     text = getattr(paragraph, 'text', '') or ''
     text_clean = text.strip()
@@ -309,6 +301,16 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         meta['title'], meta['sheet'] = split_figure_sheet(m_fig.group(3) or '')
         return (ParagraphType.DRAWING_WITH_CAPTION if has_drawing(p) else ParagraphType.FIGURE_CAPTION), meta
 
+    # Явная подпись таблицы также важнее унаследованного моноширинного шрифта.
+    m_tab = RE_TABLE_CAPTION.match(text)
+    if m_tab:
+        raw_prefix = m_tab.group(1)
+        for lat, cyr in LATIN_TO_CYRILLIC_LOOKALIKES.items():
+            raw_prefix = re.sub(rf'\bТаблица\s+{lat}\.', f'Таблица {cyr}.', raw_prefix, flags=re.IGNORECASE)
+        meta['prefix'] = raw_prefix
+        meta['title'] = m_tab.group(3) or ""
+        return ParagraphType.TABLE_CAPTION, meta
+
     from .formulas import formula_text, DEFINITION
     where_body = re.sub(r'^где\s*:?\s*', '', formula_text(p), flags=re.IGNORECASE)
     if (re.match(r'^где\b', text, re.IGNORECASE)
@@ -373,16 +375,6 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             if prev_type == ParagraphType.FORMULA:
                 meta['missing_where'] = True
             return ParagraphType.FORMULA_EXPLANATION, meta
-
-    # 5. Подпись таблицы ("Таблица 1 – ...")
-    m_tab = RE_TABLE_CAPTION.match(text)
-    if m_tab:
-        raw_prefix = m_tab.group(1)
-        for lat, cyr in LATIN_TO_CYRILLIC_LOOKALIKES.items():
-            raw_prefix = re.sub(rf'\bТаблица\s+{lat}\.', f'Таблица {cyr}.', raw_prefix, flags=re.IGNORECASE)
-        meta['prefix'] = raw_prefix
-        meta['title'] = m_tab.group(3) or ""
-        return ParagraphType.TABLE_CAPTION, meta
 
     # 6b. Лист-разделитель «ПРИЛОЖЕНИЯ» (п. 7.10.8 СТО)
     if current_zone in (DocumentZone.BODY, DocumentZone.REFERENCES, DocumentZone.APPENDIX):

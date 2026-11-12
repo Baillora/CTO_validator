@@ -24,6 +24,46 @@ from tests.word_test_helpers import find_word_paragraph, word_paragraph_text_ran
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_field_title_inherited_code_and_mixed_formula_in_word(self):
+        from docx.enum.style import WD_STYLE_TYPE
+        from tests.test_audit_recheck import equation
+        from tests.test_ready_document_recheck import content_control
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'fields-source.docx', Path(folder) / 'fields-output.docx'
+            doc = Document()
+            doc.add_paragraph('МИНИСТЕРСТВО НАУКИ')
+            doc.add_paragraph('ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ')
+            content_control(doc.add_paragraph(), 'Красноярск 2026')
+            body = doc.add_paragraph('Описание проведенного опыта. См. источник [1].')
+            body.runs[0].font.size, body.paragraph_format.line_spacing = Pt(22), 2
+            equation(doc.add_paragraph('Re = '), 'v·d/ν')
+            doc.add_paragraph('Таблица 1 – Листинг')
+            table = doc.add_table(rows=2, cols=1)
+            table.cell(0, 0).text = 'Код'
+            style = doc.styles.add_style('Imported Console', WD_STYLE_TYPE.PARAGRAPH)
+            style.font.name = 'Consolas'
+            code = table.cell(1, 0).paragraphs[0]
+            code.text, code.style = 'values [1]', style
+            doc.add_paragraph('СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ')
+            doc.add_paragraph('1. Яковлев, Я. Я. Эксперимент. Москва : Наука, 2020. 120 с.')
+            doc.add_paragraph('2. Абрамов, А. А. Методика. Москва : Наука, 2021. 120 с.')
+            doc.save(source)
+            report = process_docx_document(str(source), str(output), work_type='lab',
+                                           update_word=True, bib_reorder='alpha')
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            result = Document(output)
+            self.assertEqual(result.tables[0].cell(1, 0).text, 'values [1]')
+            formula = next(p for p in result.paragraphs if p._p.xpath('.//m:oMath'))
+            self.assertTrue(formula.text.rstrip().endswith('(1)'))
+            self.assertTrue(result._element.xpath('.//w:sdtPr/w:tag[@w:val="city-year"]'))
+            with self.open_in_word(output) as opened:
+                body = find_word_paragraph(opened, 'Описание проведенного опыта')
+                self.assertEqual(float(word_paragraph_text_range(body).Font.Size), 14)
+                self.assertEqual(int(body.Range.Information(3)), 2)
+                city = find_word_paragraph(opened, 'Красноярск')
+                self.assertEqual(int(city.Range.Information(3)), 1)
+                self.assertEqual(int(city.Alignment), 1)
+
     def test_authored_page_break_and_code_roles_survive_word_and_repeated_formatting(self):
         with self.document_folder() as folder:
             source, first, second = (Path(folder) / (name + '.docx') for name in ('source', 'alpha', 'chrono'))
@@ -137,8 +177,7 @@ class WordIntegrationTests(unittest.TestCase):
                     cell.cells[0].text = token
                     expected.append(token)
             doc.save(source)
-            report = process_docx_document(str(source), str(output), work_type='kr',
-                                           complex_tables=True, update_word=True)
+            report = process_docx_document(str(source), str(output), work_type='kr', update_word=True)
             self.assertTrue(report.stats['layout_checked'], report.warnings)
             result = Document(output)
             self.assertGreater(len(result.tables), 1, report.warnings)
@@ -181,8 +220,7 @@ class WordIntegrationTests(unittest.TestCase):
 
             # Без --replace-title: искусственно большие интервалы должны
             # сохраниться до настоящей подгонки, а не исчезнуть с заменой бланка.
-            report = process_docx_document(str(source), str(output), work_type='lab',
-                                           fit_title=True, update_word=True)
+            report = process_docx_document(str(source), str(output), work_type='lab', update_word=True)
             self.assertTrue(report.stats['layout_checked'], report.warnings)
             with self.open_in_word(output) as opened:
                 opened.Repaginate()

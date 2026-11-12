@@ -53,7 +53,8 @@ class FormattingAutomationTests(unittest.TestCase):
         with patch.object(cli, 'process_docx_document', side_effect=[PermissionError(), report]) as process:
             result = cli.process_single_file('source.docx', str(self.folder / 'out.docx'),
                                              str(self.folder / 'report.txt'), complex_tables=True,
-                                             fit_title=True, renumber_appendices=True, figure_layout=plan)
+                                             fit_title=True, renumber_appendices=True, figure_layout=plan,
+                                             auto_layout=False)
         self.assertTrue(result['success'], result)
         self.assertTrue(result['output_path'].endswith('_new.docx'))
         self.assertEqual(len(process.call_args_list), 2)
@@ -62,6 +63,7 @@ class FormattingAutomationTests(unittest.TestCase):
             self.assertTrue(call.kwargs['fit_title'])
             self.assertTrue(call.kwargs['renumber_appendices'])
             self.assertIs(call.kwargs['figure_layout'], plan)
+            self.assertFalse(call.kwargs['auto_layout'])
 
     def test_batch_forwards_requested_word_and_appendix_formatting_to_every_document(self):
         import main as cli
@@ -75,12 +77,13 @@ class FormattingAutomationTests(unittest.TestCase):
 
         with patch.object(cli, 'process_single_file', side_effect=complete) as process, redirect_stdout(StringIO()):
             cli.process_batch(str(incoming), complex_tables=True, fit_title=True,
-                              renumber_appendices=True)
+                              renumber_appendices=True, auto_layout=False)
         self.assertEqual({Path(call.args[0]) for call in process.call_args_list}, set(sources))
         for call in process.call_args_list:
             self.assertTrue(call.kwargs['complex_tables'])
             self.assertTrue(call.kwargs['fit_title'])
             self.assertTrue(call.kwargs['renumber_appendices'])
+            self.assertFalse(call.kwargs['auto_layout'])
         self.assertIn('Успешно обработано: 2 из 2',
                       (incoming / 'batch_summary_СТО_report.txt').read_text(encoding='utf-8'))
 

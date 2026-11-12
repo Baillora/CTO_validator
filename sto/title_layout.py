@@ -6,10 +6,12 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt, Twips
 from docx.text.paragraph import Paragraph
+from docx.text.run import Run
 
 from . import config as cfg
 from .title_data import RE_CITY_YEAR
 from .xml_helpers import set_run_fonts, sort_ppr_elements
+from .validation_helpers import read_visible_text
 
 
 def _title_indicator(text):
@@ -47,8 +49,8 @@ def frontmatter_end_index(doc):
         paragraph = Paragraph(node, doc._body) if node.tag == qn('w:p') else None
         # В таблице/SDT реквизиты остаются отдельными строками: объединение
         # всей шапки с ФИО в одну строку мешает строгой проверке её границ.
-        text = paragraph.text.strip() if paragraph is not None else '\n'.join(
-            Paragraph(part, doc._body).text for part in node.iter(qn('w:p'))).strip()
+        text = read_visible_text(paragraph).strip() if paragraph is not None else '\n'.join(
+            read_visible_text(Paragraph(part, doc._body)) for part in node.iter(qn('w:p'))).strip()
         if paragraph is not None and structural_title(paragraph) is not None:
             break
         has_title |= _title_indicator(text)
@@ -56,7 +58,8 @@ def frontmatter_end_index(doc):
                          for part in node.iter(qn('w:bookmarkStart')))
         has_title |= bool(re.match(r'^(?:Студент|Обучающийся|Автор|Выполнил)\s*:', text, re.I)
                           and any(RE_CITY_YEAR.fullmatch(line.strip()) for line in text.splitlines()))
-        if paragraph is not None and RE_CITY_YEAR.fullmatch(text) and (has_title or index >= 2):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines and RE_CITY_YEAR.fullmatch(lines[-1]) and (has_title or index >= 2):
             city_index = index
             break
     if city_index is None:
@@ -70,7 +73,7 @@ def frontmatter_end_index(doc):
             return None
         if node.tag == qn('w:p'):
             paragraph = Paragraph(node, doc._body)
-            text = paragraph.text.strip()
+            text = read_visible_text(paragraph).strip()
             if text.startswith('* Указываются') and node.xpath('./w:pPr/w:framePr'):
                 continue
             if not text and not node.xpath('.//w:drawing | .//w:pict | .//w:object | .//m:oMath | .//w:sdt'):
@@ -94,7 +97,7 @@ def iter_zoned_blocks(doc, items):
 def framed_title_end_index(doc):
     """Находит конец отдельного бланка по закреплённой строке города и года."""
     for paragraph in doc.paragraphs:
-        if (RE_CITY_YEAR.fullmatch(paragraph.text.strip())
+        if (RE_CITY_YEAR.fullmatch(read_visible_text(paragraph).strip())
                 and paragraph._p.xpath('./w:pPr/w:framePr')):
             return doc._body._element.index(paragraph._p) + 1
     return None
@@ -152,8 +155,10 @@ def pin_title_city_year(paragraph, section, reserve_pt=None):
         frame = paragraph._p.find('./' + qn('w:pPr') + '/' + qn('w:framePr'))
         frame.set(qn('w:h'), height[0])
         frame.set(qn('w:hRule'), height[1])
-    for run in paragraph.runs:
-        set_run_fonts(run, cfg.PRIMARY_FONT, 14, bold=False, italic=False)
+    for node in paragraph._p.iter(qn('w:r')):
+        if not any(a.tag in {qn('w:ins'), qn('w:del'), qn('w:moveFrom'), qn('w:moveTo')}
+                   for a in node.iterancestors()):
+            set_run_fonts(Run(node, paragraph), cfg.PRIMARY_FONT, 14, bold=False, italic=False)
 
 
 def ensure_title_anchor(paragraph):

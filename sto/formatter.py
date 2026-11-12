@@ -1059,11 +1059,10 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
     from .table_text import table_caption_context
     title_boundary = getattr(doc.part, '_title_page_boundary', None)
     if title_boundary is None:
+        from .title_layout import frontmatter_end_index
         first_content = next((p for p, zone, kind, _ in classified_items
                               if zone != DocumentZone.TITLE_ASSIGNMENT and kind != ParagraphType.EMPTY), None)
-        if first_content is not None and any(
-                zone == DocumentZone.TITLE_ASSIGNMENT and RE_CITY_YEAR.fullmatch(p.text.strip())
-                for p, zone, _, _ in classified_items):
+        if first_content is not None and frontmatter_end_index(doc) not in (None, 0):
             title_boundary = first_content._p
     paragraph_indices = {p._p: index for index, (p, _, _, _) in enumerate(classified_items)}
     table_unit_nodes = {unit._p for table in doc.tables
@@ -1328,7 +1327,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             if zone == DocumentZone.TITLE_ASSIGNMENT:
                 p.paragraph_format.first_line_indent = Mm(0)
                 # Город и год завершают титульный лист и всегда по центру (п. 6.2.2, формы приложений Б–М), в т.ч. без Word COM
-                if RE_CITY_YEAR.fullmatch(p.text.strip()):
+                from .validation_helpers import read_visible_text
+                if RE_CITY_YEAR.fullmatch(read_visible_text(p).strip()):
                     from .page_layout import section_for_block
                     from .title_layout import pin_title_city_year, ensure_title_anchor
                     pin_title_city_year(p, section_for_block(doc, p))
@@ -2055,7 +2055,8 @@ def replace_title_page(doc: Document, template_type: str, report=None, title_inf
 
     year_idx = -1
     for i, p in enumerate(doc.paragraphs):
-        t = p.text.strip()
+        from .validation_helpers import read_visible_text
+        t = read_visible_text(p).strip()
         t_upper = t.upper()
         if (re.match(r'^(?:(?:ИНДИВИДУАЛЬНОЕ|ТЕХНИЧЕСКОЕ)\s+)?ЗАДАНИЕ(?:\s|$)', t_upper)
                 or structural_title(p) is not None):
@@ -2334,12 +2335,14 @@ def process_docx_document(
     complex_tables: bool = False,
     fit_title: bool = False,
     renumber_appendices: bool = False,
-    figure_layout: dict = None
+    figure_layout: dict = None,
+    auto_layout: bool = True
 ) -> object:
     """
     Основная точка входа: выполняет валидацию ДО мутаций и форматирует документ.
     - work_type: тип работы по Таблице 5.1 СТО (bachelor, master, kp, kr, report, referat, esse)
     - update_word: автоматическое обновление полей и TOC через Word COM
+    - auto_layout: автоматически включать подгонку размеченного титула и перенос вложенных таблиц
     - shrink_tables: сжатие шрифта таблиц до 10 пт
     - keep_table_header_bold: сохранение полужирного начертания шапки таблицы
     - replace_title: замена титульного листа на эталонный шаблон
@@ -2517,7 +2520,10 @@ def process_docx_document(
     # 9. Автоматическое обновление оглавления и полей через MS Word COM (на Windows)
     updated = False
     if update_word:
-        com_options = {}
+        from .word_layout import automatic_word_options
+        com_options = automatic_word_options(doc, classified_items) if auto_layout else {}
+        complex_tables = bool(complex_tables or com_options.get('complex_tables'))
+        fit_title = bool(fit_title or com_options.get('fit_title'))
         if complex_tables:
             com_options['complex_tables'] = True
         if fit_title:
@@ -2546,7 +2552,8 @@ def process_docx_document(
     result = Document(output_path)
     scope_map = dict(zip(doc._element.iter(qn('w:p')), result._element.iter(qn('w:p'))))
     scope_map.update(zip((s._sectPr for s in doc.sections), (s._sectPr for s in result.sections)))
-    checked = validate_document(result, analyze_document_zones(result, work_type=work_type), work_type=work_type,
+    result_items = analyze_document_zones(result, work_type=work_type)
+    checked = validate_document(result, result_items, work_type=work_type,
                                 pages_count=report.stats.get('pages_count'))
     report.reconcile_fixes(checked, scope_map, conservative=updated)
     runtime_warnings = report.warnings[initial_warning_count:]
@@ -2558,4 +2565,5 @@ def process_docx_document(
         report.set_check('Оформление выделений', 'fixed', f'Исходных элементов: {decorations_before}, дополнительно очищено: {cleared}; допустимые полужирный и курсив сохранены.')
     if not updated:
         report.add_warning('Не проверено без Microsoft Word: фактическое число строк около заголовков, страницы ссылок и объектов, объём разделов в страницах')
+    report.prepare_review_context(result, result_items)
     return report

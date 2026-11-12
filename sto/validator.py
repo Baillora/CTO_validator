@@ -60,6 +60,7 @@ class NormocontrolReport:
         self.errors: List[str] = []
         self._proposals = []
         self._scope = None
+        self._review_context = {}
         self.checks = {}
         self.stats: Dict[str, Any] = {
             'paragraphs_count': 0,
@@ -115,6 +116,45 @@ class NormocontrolReport:
     def add_error(self, msg: str):
         self.errors.append(msg)
 
+    def prepare_review_context(self, doc, items):
+        """Привязывает остаточные замечания к тексту сохранённого результата."""
+        paragraphs, objects = {}, {}
+        for index, (paragraph, _, kind, _) in enumerate(items, 1):
+            text = re.sub(r'[\r\n\t]+', ' ', read_visible_text(paragraph)).strip()
+            paragraphs[index] = text
+            label = re.match(r'^(Таблица|Рисунок)\s+([А-ЯA-Z]\.\d+|\d+(?:\.\d+)*)\b', text, re.I)
+            if label:
+                objects[label.group(1).casefold(), label.group(2)] = text
+            if kind.value == 'FORMULA':
+                label = re.search(r'\(([^()]+)\)\s*$', text)
+                if label:
+                    from .formula_checks import symbol_text
+                    objects['формула', label.group(1)] = symbol_text(paragraph).strip()
+        self._review_context = {}
+        for message in self.errors + self.pending_fixes + self.warnings:
+            excerpt = ''
+            location = re.search(r'\b(?:Строка|Абзац)\s+(\d+)\b', message, re.I)
+            if location:
+                excerpt = paragraphs.get(int(location.group(1)), '')
+            else:
+                location = re.search(r'\b(Таблица|Рисунок|Формула)\s*\(?([А-ЯA-Z]\.\d+|\d+(?:\.\d+)*)', message, re.I)
+                if location:
+                    excerpt = objects.get((location.group(1).casefold(), location.group(2)), '')
+            if excerpt:
+                self._review_context[message] = excerpt[:160] + ('…' if len(excerpt) > 160 else '')
+
+    @property
+    def review_items(self):
+        """Уникальные замечания результата в порядке важности, без автоправок."""
+        result, seen = [], set()
+        for level, messages in (('error', self.errors), ('pending', self.pending_fixes), ('warning', self.warnings)):
+            for message in messages:
+                if message not in seen:
+                    seen.add(message)
+                    result.append({'level': level, 'message': message,
+                                   'excerpt': self._review_context.get(message, '')})
+        return result
+
     def generate_report_text(self) -> str:
         lines = []
         lines.append("=" * 70)
@@ -123,6 +163,22 @@ class NormocontrolReport:
         if self.work_type and self.work_type in REQUIRED_STRUCTURE_BY_WORK_TYPE:
             w_name = REQUIRED_STRUCTURE_BY_WORK_TYPE[self.work_type]['name']
             lines.append(f"Тип работы: {w_name} (--type {self.work_type})")
+        review = self.review_items
+        partial = sum(check['status'] in ('needs_review', 'not_checked') for check in self.checks.values())
+        lines.append('Что проверить в готовом документе:')
+        if review:
+            lines.append(f'  Осталось замечаний: {len(review)}. Откройте документ и проверьте указанные места.')
+            for index, item in enumerate(review[:8], 1):
+                lines.append(f'  {index}. {item["message"]}')
+                if item['excerpt']:
+                    lines.append(f'     Найти в Word: «{item["excerpt"]}»')
+            if len(review) > 8:
+                lines.append(f'  Ещё {len(review) - 8} замечаний перечислены ниже в полном отчёте.')
+        elif partial:
+            lines.append(f'  Явных замечаний нет; частичных или невыполненных проверок: {partial}. Подробности ниже.')
+        else:
+            lines.append('  Явных замечаний по выполненным проверкам нет. Просмотрите итоговую вёрстку перед сдачей.')
+        lines.append('-' * 70)
         lines.append("Статистика документа:")
         lines.append(f"  * Абзацев обработано: {self.stats['paragraphs_count']}")
         lines.append(f"  * Таблиц в документе: {self.stats['tables_count']}")

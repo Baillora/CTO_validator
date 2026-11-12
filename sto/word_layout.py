@@ -30,6 +30,26 @@ class TableSplitSkipped(ValueError):
     """Штатный отказ от небезопасного разрезания без изменения таблицы."""
 
 
+def automatic_word_options(doc, items):
+    """Выбирает поддерживаемые режимы по явной структуре документа."""
+    from .title_layout import iter_zoned_blocks
+    names = {node.get(qn('w:name')) for node in doc._element.iter(qn('w:bookmarkStart'))}
+    options = {}
+    if {'sto_title_city_year', 'sto_title_work_title'} <= names:
+        options['fit_title'] = True
+    protected = {qn('w:drawing'), qn('w:pict'), qn('w:object')}
+    for block, zone, _ in iter_zoned_blocks(doc, items):
+        if zone not in ('BODY', 'APPENDIX'):
+            continue
+        for table in block.iter(qn('w:tbl')):
+            ancestors = list(table.iterancestors())
+            if not any(node.tag in protected for node in ancestors) and any(
+                    node.tag == qn('w:tbl') for node in ancestors):
+                options['complex_tables'] = True
+                return options
+    return options
+
+
 def table_xml(package, allow_nested=False):
     root = parse_xml(package.encode('utf-8') if isinstance(package, str) else package)
     body = next(root.iter(qn('w:body')), None)

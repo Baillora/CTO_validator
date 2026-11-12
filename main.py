@@ -137,7 +137,8 @@ def process_single_file(
     complex_tables: bool = False,
     fit_title: bool = False,
     renumber_appendices: bool = False,
-    figure_layout: dict = None
+    figure_layout: dict = None,
+    auto_layout: bool = True
 ) -> Dict[str, Any]:
     """
     Обрабатывает один документ DOCX с перехватом PermissionError и экспортом отчета.
@@ -172,7 +173,8 @@ def process_single_file(
             complex_tables=complex_tables,
             fit_title=fit_title,
             renumber_appendices=renumber_appendices,
-            figure_layout=figure_layout
+            figure_layout=figure_layout,
+            auto_layout=auto_layout
         )
         report.save_to_file(report_path)
         result['success'] = True
@@ -206,7 +208,8 @@ def process_single_file(
                 complex_tables=complex_tables,
                 fit_title=fit_title,
                 renumber_appendices=renumber_appendices,
-                figure_layout=figure_layout
+                figure_layout=figure_layout,
+                auto_layout=auto_layout
             )
             report.save_to_file(alt_report)
             result['output_path'] = alt_output
@@ -244,7 +247,8 @@ def process_batch(
     complex_tables: bool = False,
     fit_title: bool = False,
     renumber_appendices: bool = False,
-    figure_layout: dict = None
+    figure_layout: dict = None,
+    auto_layout: bool = True
 ) -> bool:
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -313,7 +317,8 @@ def process_batch(
             complex_tables=complex_tables,
             fit_title=fit_title,
             renumber_appendices=renumber_appendices,
-            figure_layout=figure_layout
+            figure_layout=figure_layout,
+            auto_layout=auto_layout
         )
         batch_results.append(res)
 
@@ -688,6 +693,8 @@ def main():
         action="store_true",
         help="Отключить автоматическое фоновое обновление полей/TOC через MS Word COM"
     )
+    parser.add_argument('--no-auto-layout', dest='auto_layout', action='store_false',
+                        help='Отключить автоматический выбор подгонки титула и переноса вложенных таблиц')
     parser.add_argument(
         "--report", "-r",
         dest="report_file",
@@ -895,7 +902,8 @@ def main():
             complex_tables=args.complex_tables,
             fit_title=args.fit_title,
             renumber_appendices=args.renumber_appendices,
-            figure_layout=figure_layout
+            figure_layout=figure_layout,
+            auto_layout=args.auto_layout
         )
         if not success:
             sys.exit(1)
@@ -932,7 +940,8 @@ def main():
         complex_tables=args.complex_tables,
         fit_title=args.fit_title,
         renumber_appendices=args.renumber_appendices,
-        figure_layout=figure_layout
+        figure_layout=figure_layout,
+        auto_layout=args.auto_layout
     )
 
     if res['success']:
