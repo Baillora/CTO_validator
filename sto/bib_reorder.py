@@ -8,15 +8,17 @@ from docx.text.paragraph import Paragraph
 from lxml.etree import tostring
 from .bibliography import bibliography_group_key, clean_spaces, sort_bibliography
 from .reference_lists import resolve_reference_labels
-from .safe_text import replace_text, visible_text
+from .safe_text import replace_text, text_with_code_ranges
 from .validation_helpers import reference_paragraphs
 from .colors import debug_exception
 
 
-def remap_citations(text, mapping):
+def remap_citations(text, mapping, *, code_ranges=()):
     literal_ranges = [match.span() for match in re.finditer(r'(?:https?://|www\.)\S+|`[^`\n]+`', text)]
     def replace(match):
         if any(start <= match.start() < end for start, end in literal_ranges):
+            return match.group()
+        if any(start <= match.start() and match.end() <= end for start, end in code_ranges):
             return match.group()
         inside = match.group(1)
         if not re.match(r'^\s*\d', inside):
@@ -39,6 +41,8 @@ def remap_citations(text, mapping):
                     result.append(str(mapping[number]))
             chunks.append(', '.join(result) + tail)
         updated = '[' + '; '.join(chunks) + ']'
+        if updated != match.group() and any(start < match.end() and match.start() < end for start, end in code_ranges):
+            raise ValueError('отсылка пересекает фрагмент кода: ' + match.group())
         if updated != match.group() and match.start() and re.match(r'\w', text[match.start() - 1]):
             raise ValueError('числовой индекс или отсылка без разделяющего пробела: ' + match.group())
         return updated
@@ -64,6 +68,9 @@ def reorder_bibliography(doc, items, mode, report):
         mapping = {old: new for new, (_, _, old, _, _) in enumerate(ordered, 1)}
         changes, notes = [], []
         def stage(paragraph, value, source=False):
+            protected = {qn('w:sdt'), qn('w:ins'), qn('w:moveTo')}
+            if any(parent.tag in protected for parent in paragraph._p.iterancestors()):
+                raise ValueError('изменяемая отсылка находится внутри элемента управления или исправления Word')
             clone = copy.deepcopy(paragraph._p)
             trial = Paragraph(clone, paragraph._parent)
             if not replace_text(trial, value):
@@ -83,8 +90,8 @@ def reorder_bibliography(doc, items, mode, report):
             if remap_citations(text, mapping) != text:
                 raise ValueError('изменяемая отсылка находится в текстовом поле')
         for paragraph in reference_paragraphs(doc, items, include_captions=True, include_formulas=True):
-            text = visible_text(paragraph)
-            updated = remap_citations(text, mapping)
+            text, code_ranges = text_with_code_ranges(paragraph)
+            updated = remap_citations(text, mapping, code_ranges=code_ranges)
             if updated != text:
                 stage(paragraph, updated)
         for part in doc.part.package.parts:
@@ -94,8 +101,8 @@ def reorder_bibliography(doc, items, mode, report):
                     root = getattr(part, '_element', None)
                 if root is not None:
                     for node in root.iter(qn('w:p')):
-                        text = visible_text(Paragraph(node, doc._body))
-                        if remap_citations(text, mapping) != text:
+                        text, code_ranges = text_with_code_ranges(Paragraph(node, doc._body))
+                        if remap_citations(text, mapping, code_ranges=code_ranges) != text:
                             raise ValueError('изменяемая отсылка находится в колонтитуле')
             if str(part.partname) not in ('/word/footnotes.xml', '/word/endnotes.xml'):
                 continue
@@ -109,8 +116,8 @@ def reorder_bibliography(doc, items, mode, report):
                 from .classifier import is_code_block
                 if is_code_block(paragraph):
                     continue
-                text = visible_text(paragraph)
-                updated = remap_citations(text, mapping)
+                text, code_ranges = text_with_code_ranges(paragraph)
+                updated = remap_citations(text, mapping, code_ranges=code_ranges)
                 if updated != text:
                     stage(paragraph, updated)
             notes.append((part, root))

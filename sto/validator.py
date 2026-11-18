@@ -15,7 +15,7 @@ from sto.colors import debug_exception
 from sto.captions import figure_caption_text, figure_caption_label
 from .validation_helpers import (read_visible_text, reference_paragraphs,
                                  extract_appendix_references, extract_formula_references,
-                                 bibliography_issues, has_unit_spacing_issue, has_structured_toc)
+                                 bibliography_issues, has_unit_spacing_issue, has_structured_toc, effective_run_flag)
 import os
 import re
 from typing import List, Dict, Any, Optional, Tuple
@@ -557,8 +557,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                                 f"В шапке титульного листа («{text}»): кегль наименования министерства должен быть 11 пт (СТО п. 7.1.2)"
                             )
                             break
-                        b_elm = safe_xpath(r, './/w:b')
-                        if not b_elm and r.bold is False:
+                        if r.text.strip() and not effective_run_flag(r, 'b'):
                             report.add_warning(
                                 f"В шапке титульного листа («{text}»): наименование министерства должно быть полужирным (СТО п. 7.1.2)"
                             )
@@ -573,7 +572,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                                 f"В шапке титульного листа («{text}»): кегль организационной формы должен быть 12 пт (СТО п. 7.1.2)"
                             )
                             break
-                        if r.bold is True or safe_xpath(r, './/w:b'):
+                        if r.text.strip() and effective_run_flag(r, 'b'):
                             report.add_warning(
                                 f"В шапке титульного листа («{text}»): организационная форма должна быть набрана обычным шрифтом (не полужирным) (СТО п. 7.1.2)"
                             )
@@ -592,7 +591,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                                 f"В шапке титульного листа («{text}»): кегль наименования университета должен быть 14 пт (СТО п. 7.1.2)"
                             )
                             break
-                        if r.bold is False or (not r.bold and not safe_xpath(r, './/w:b')):
+                        if r.text.strip() and not effective_run_flag(r, 'b'):
                             report.add_warning(
                                 f"В шапке титульного листа («{text}»): наименование университета должно быть полужирным (СТО п. 7.1.2)"
                             )
@@ -600,7 +599,6 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         # Параметры, способные скрывать текст при отображении или печати.
         for r in p.runs:
-            from .validation_helpers import effective_run_flag
             is_hidden = effective_run_flag(r, 'vanish')
             is_white = False
             colors = safe_xpath(r, './/w:color')
@@ -678,7 +676,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     f"Абзац {idx}: обнаружено устаревшее обозначение единицы площади/объема «{m_sq.group(0)}» "
                     f"(п. 7.3.5 СТО, ГОСТ 8.417: следует использовать «м²» / «м³»)"
                 )
-            if has_unit_spacing_issue(text):
+            if has_unit_spacing_issue(text) and has_unit_spacing_issue(read_visible_text(p, omit_inline_code=True)):
                 report.propose_fix('units',
                     f"Абзац {idx}: исправлено отделение числа от знака процента/единицы температуры "
                     "(СТО п. 7.3.5, ГОСТ 8.417: «70 %», «20 °C»; угловые градусы пишутся без пробела)"
@@ -891,6 +889,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
             first_body_idx = min(first_body_idx, boundary) if first_body_idx is not None else boundary
 
         body_tables_count = 0
+        from .classifier import is_code_block
         seen_cells = set()
         for table in doc.tables:
             if first_body_idx is not None and table._element in body_oxml:
@@ -907,8 +906,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     seen_cells.add(cell._tc)
                     for p_cell in cell.paragraphs:
                         report._scope = p_cell._p
-                        c_txt = read_visible_text(p_cell).strip()
-                        if not c_txt:
+                        c_txt = read_visible_text(p_cell, omit_inline_code=True).strip()
+                        if not c_txt or is_code_block(p_cell):
                             continue
                         if has_unit_spacing_issue(c_txt):
                             report.propose_fix('units', 'Ячейка таблицы: исправлено отделение числа от знака процента/единицы температуры (ГОСТ 8.417)')
@@ -943,7 +942,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     text_corpus_for_refs = [read_visible_text(p) for p in reference_paragraphs(doc, classified_items)]
     ref_search_text = " ".join(text_corpus_for_refs)
     from .validation_helpers import citation_paragraphs
-    cited_sources = set().union(*(extract_citation_sources(read_visible_text(p)) for p in citation_paragraphs(doc, classified_items)))
+    cited_sources = set().union(*(extract_citation_sources(read_visible_text(p, omit_inline_code=True))
+                                  for p in citation_paragraphs(doc, classified_items)))
 
     for t_num in table_numbers:
         status, match_text = check_reference_in_text('tab', t_num, ref_search_text)
@@ -1237,6 +1237,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     from .table_checks import check_table_footnotes, check_table_fonts
     check_table_footnotes(doc, classified_items, report)
     check_table_fonts(doc, classified_items, report)
+    from .content_controls import check_control_text
+    check_control_text(doc, classified_items, report)
     check_formula_definitions(classified_items, report)
     from .formula_layout import check_formula_layout
     check_formula_layout(classified_items, report)

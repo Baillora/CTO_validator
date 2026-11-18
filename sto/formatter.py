@@ -20,7 +20,7 @@ import re
 import copy
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.table import WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.section import WD_ORIENT
 from docx.shared import Mm, Pt, RGBColor
@@ -56,8 +56,8 @@ try:
         split_paragraph_by_soft_breaks,
         expand_word_auto_numbered_headings
     )
-    from .classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line, is_sql_script
-    from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing, correct_homoglyphs
+    from .classifier import analyze_document_zones, DocumentZone, ParagraphType, is_code_block, looks_like_code_line, is_sql_script
+    from .typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_paragraph_units, correct_homoglyphs
     from .validator import validate_document
 except ImportError:
     debug_exception()
@@ -88,8 +88,8 @@ except ImportError:
         split_paragraph_by_soft_breaks,
         expand_word_auto_numbered_headings
     )
-    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType, looks_like_code_line, is_sql_script
-    from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_unit_spacing, correct_homoglyphs
+    from sto.classifier import analyze_document_zones, DocumentZone, ParagraphType, is_code_block, looks_like_code_line, is_sql_script
+    from sto.typography import process_paragraph_typography, apply_latin_italics, clean_run_text, normalize_paragraph_units, correct_homoglyphs
     from sto.validator import validate_document
 
 
@@ -949,11 +949,12 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
             header_rows_count = detect_header_row_count(table)
             set_table_borders_and_styling(table, header_rows_count=header_rows_count)
 
-            num_cols = len(table.columns) if table.columns else (len(table.rows[0].cells) if table.rows else 0)
             cell_size = cfg.FONT_SIZE_TABLE_MIN if shrink_tables else cfg.FONT_SIZE_TABLE_CONTENT
 
             seen_tcs = set()
             for row_idx, row in enumerate(table.rows):
+                if row.height_rule == WD_ROW_HEIGHT_RULE.EXACTLY:
+                    row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
                 is_header = (row_idx < header_rows_count)
                 for cell in row.cells:
                     if cell._tc in seen_tcs:
@@ -962,8 +963,9 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                     fit_numeric_cell_padding(cell, cell_size)
                     for p in cell.paragraphs:
                         clear_paragraph_borders(p)
-                        if not looks_like_code_line(p.text):
-                            replace_text(p, normalize_unit_spacing(visible_text(p)))
+                        code = is_code_block(p)
+                        if not code:
+                            normalize_paragraph_units(p)
                         p.paragraph_format.line_spacing = 1.0
                         p.paragraph_format.space_before = Pt(0)
                         p.paragraph_format.space_after = Pt(0)
@@ -971,13 +973,9 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
 
                         if is_header:
                             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                            # Очистка точки в конце заголовков/подзаголовков граф (п. 7.6.8 СТО)
-                            # Меняем только текстовые узлы: p.text стирает формулы,
-                            # рисунки, поля и гиперссылки вместе с форматированием.
-                            from .table_text import column_heading_text
-                            c_text = column_heading_text(p, row_idx)
-                            # Сохраняем расположение объектов и границы runs.
-                            replace_text(p, c_text)
+                            if not code:
+                                from .table_text import column_heading_text
+                                replace_text(p, column_heading_text(p, row_idx))
 
                         cell_bold = True if (is_header and keep_table_header_bold) else False
                         for run in p.runs:
@@ -989,10 +987,10 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                                 color_hex='000000'
                             )
                         # Курсив для латинских обозначений внутри ячеек таблиц (п. 7.6.11 СТО)
-                        if not looks_like_code_line(p.text):
+                        if not code:
                             correct_homoglyphs(p)
-                        apply_latin_italics(p)
-                        if is_header:
+                        apply_latin_italics(p, units_upright=not code)
+                        if is_header and not code:
                             from .table_text import italicize_parameter_symbol
                             italicize_parameter_symbol(p)
         except Exception as t_err:
@@ -1055,7 +1053,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
     удаляя паразитные пустые строки с защитой нумерации списков в Word,
     обеспечивая изоляцию рисунков и таблиц ровно одним пустым абзацем (Enter) по п. 7.6, 7.7 СТО.
     """
-    from .figures import figure_caption_chain, figure_height_limit
+    from .figures import figure_caption_chain, figure_height_limit, is_single_inline_picture
     from .table_text import table_caption_context
     title_boundary = getattr(doc.part, '_title_page_boundary', None)
     if title_boundary is None:
@@ -1372,6 +1370,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
+                if is_single_inline_picture(p):
+                    p.paragraph_format.left_indent = p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.line_spacing = 1.0
@@ -1387,6 +1387,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
+                if is_single_inline_picture(p) and not visible_text(p).strip():
+                    p.paragraph_format.left_indent = p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.paragraph_format.line_spacing = 1.0
@@ -1477,6 +1479,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 1')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
@@ -1505,6 +1508,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 2')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
@@ -1532,6 +1536,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 3')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
@@ -1559,6 +1564,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.style = get_or_create_style(doc, 'Heading 4')
                 suppress_hyphens(p)
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
@@ -1751,6 +1757,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.keep_together = True
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p.paragraph_format.first_line_indent = Mm(0)
+                p.paragraph_format.left_indent = p.paragraph_format.right_indent = Mm(0)
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
@@ -1915,22 +1922,15 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # СТО п. 7.4.12: нормализация перечислений (– ...)
             # Заменяем ^[-–—•*][	\s]+ на '– ', сбрасываем <w:numPr>,
             # выставляем first_line_indent = 1.25 см и left_indent = 0
-            m_dash_list = re.match(r'^\s*[-–—•*][\t\s\u00A0]+(.*)$', p.text, re.DOTALL)
+            list_text = visible_text(p)
+            m_dash_list = re.match(r'^[ \t]*[-–—•*][ \t\u00a0]+', list_text)
             if m_dash_list:
-                rest_text = m_dash_list.group(1).lstrip('\t ')
                 pPr = getattr(p._p, 'pPr', None)
                 if pPr is not None:
                     numPr = pPr.find(qn('w:numPr'))
                     if numPr is not None:
                         pPr.remove(numPr)
-                for ch in list(p._p):
-                    if ch.tag.endswith('tab'):
-                        p._p.remove(ch)
-                for r in p.runs:
-                    for ch in list(r._r):
-                        if ch.tag.endswith('tab'):
-                            r._r.remove(ch)
-                set_paragraph_text_preserve_bookmarks(p, f"–\u00A0{rest_text}")
+                replace_text(p, '–\u00a0' + list_text[m_dash_list.end():])
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.left_indent = Mm(0)
                 p.paragraph_format.right_indent = Mm(0)
@@ -1941,27 +1941,11 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 continue
 
             # СТО п. 7.4.12: набранные перечисления а) и вложенные 1)
-            m_alpha_list = re.match(r'^\s*([а-яё]\))\s*(.*)$', p.text, re.DOTALL)
-            m_num_list = re.match(r'^\s*(\d+[\.\)])[\s\t\u00A0]+(.*)$', p.text, re.DOTALL)
+            m_alpha_list = re.match(r'^[ \t]*([а-яё]\))[ \t\u00a0]*', list_text)
+            m_num_list = re.match(r'^[ \t]*(\d+[.)])[ \t\u00a0]+', list_text)
             if m_alpha_list or m_num_list:
-                # Удаляем паразитные внутренние теги <w:tab/> после скобки (СТО п. 7.4.12)
-                for tab_elm in p._p.xpath('.//w:r/w:tab'):
-                    try:
-                        tab_elm.getparent().remove(tab_elm)
-                    except Exception:
-                        debug_exception()
-                        pass
-
-                marker = m_alpha_list.group(1) if m_alpha_list else m_num_list.group(1)
-                # Заменяем пробельные символы / табы между а) / 1) и текстом на один неразрывный пробел \u00A0
-                marker_found = False
-                for r in p.runs:
-                    if not marker_found and marker in r.text:
-                        replace_text(r, re.sub(rf'^\s*{re.escape(marker)}[\s\t\u00A0]*', f'{marker}\u00A0', r.text))
-                        marker_found = True
-                    elif marker_found:
-                        replace_text(r, r.text.lstrip(' \t\u00A0'))
-                        break
+                marker = m_alpha_list or m_num_list
+                replace_text(p, marker.group(1) + '\u00a0' + list_text[marker.end():])
 
                 if m_alpha_list or (m_num_list and m_num_list.group(1).endswith('.')):
                     p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
@@ -1984,15 +1968,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     continue
 
 
-            # Для списков Word (прямых numPr и стилевых) удаляем паразитные <w:tab/> и сохраняем висячий отступ
-            if is_list_p:
-                for tab_elm in p._p.xpath('.//w:r/w:tab'):
-                    try:
-                        tab_elm.getparent().remove(tab_elm)
-                    except Exception:
-                        debug_exception()
-                        pass
-            else:
+            if not is_list_p:
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.left_indent = p.paragraph_format.right_indent = Mm(0)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -2482,6 +2458,8 @@ def process_docx_document(
     normalize_table_footnotes(doc, classified_items, report)
     from .text_layout import normalize_text_overrides
     normalize_text_overrides(doc, classified_items, shrink_tables, keep_table_header_bold)
+    from .content_controls import format_control_text
+    format_control_text(doc, classified_items, work_type)
     from .decorations import clear_decorations
     cleared = clear_decorations(doc)
     if cleared or decorations_before:

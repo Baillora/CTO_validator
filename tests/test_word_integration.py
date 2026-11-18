@@ -755,6 +755,26 @@ class WordIntegrationTests(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         return nullcontext(tempfile.mkdtemp(prefix=self._testMethodName + '-', dir=folder))
 
+    def test_short_table_row_expands_after_font_change_in_word(self):
+        from tests.test_report_formatting_recheck import report_document, add_short_table
+
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'table-source.docx', Path(folder) / 'table-out.docx'
+            doc = report_document()
+            text = add_short_table(doc)
+            doc.save(source)
+            report = process_docx_document(source, output, work_type='lab', update_word=True)
+            self.assertTrue(report.stats['layout_checked'], report.warnings)
+            with self.open_in_word(output) as opened:
+                opened.Repaginate()
+                row = opened.Tables(1).Rows(2)
+                self.assertIn(int(row.HeightRule), (0, 1))  # wdRowHeightAuto / wdRowHeightAtLeast
+                paragraph = row.Cells(1).Range.Paragraphs(1)
+                content = word_paragraph_text_range(paragraph)
+                self.assertEqual(content.Text, text)
+                self.assertEqual(float(content.Font.Size), 12)
+                self.assertGreater(int(content.ComputeStatistics(1)), 1)  # wdStatisticLines
+
     def test_table_header_and_first_data_row_share_physical_page(self):
         import pythoncom
         import win32com.client

@@ -9,7 +9,7 @@
 7. Защищает гиперссылки, сноски, поля Word и подстрочные/надстрочные индексы (x_1, m^2)
 """
 from sto.colors import debug_exception
-from .safe_text import replace_text, visible_text
+from .safe_text import replace_text, text_with_code_ranges, visible_text
 import re
 import copy
 from docx.oxml import OxmlElement
@@ -177,6 +177,16 @@ def normalize_unit_spacing(text):
     return ''.join(result)
 
 
+def normalize_paragraph_units(paragraph):
+    value, code_ranges = text_with_code_ranges(paragraph)
+    fragments, position = [], 0
+    for start, end in code_ranges:
+        fragments.extend((normalize_unit_spacing(value[position:start]), value[start:end]))
+        position = end
+    fragments.append(normalize_unit_spacing(value[position:]))
+    replace_text(paragraph, ''.join(fragments))
+
+
 def process_paragraph_typography(p, is_code: bool = False, is_references: bool = False):
     """
     Применяет типографику к полному тексту абзаца, сохраняя защищенные узлы.
@@ -207,7 +217,7 @@ def process_paragraph_typography(p, is_code: bool = False, is_references: bool =
     replace_text(p, text)
     if not is_code:
         # Число может находиться в защищенном cached-результате поля.
-        replace_text(p, normalize_unit_spacing(visible_text(p)))
+        normalize_paragraph_units(p)
 
 
 _CYRILLIC_LOOKALIKES = str.maketrans({
@@ -272,7 +282,7 @@ def correct_homoglyphs(paragraph):
     return original != visible_text(paragraph)
 
 
-def apply_latin_italics(paragraph, units_upright=True):
+def apply_latin_italics(paragraph, units_upright=True, *, inside_control=False):
     """Курсив для латиницы, включая аббревиатуры, без потери структуры XML.
 
     Ссылки и cached-текст полей сохраняются. Прямое начертание обозначений
@@ -284,10 +294,10 @@ def apply_latin_italics(paragraph, units_upright=True):
         for match in _NUMBER_UNIT.finditer(text):
             modes.update({i: False for i in range(match.start('unit'), match.end('unit'))})
             modes.update({i: False for i in range(match.start(), match.start('unit')) if text[i] in 'eE'})
-    _apply_character_italics(paragraph, modes)
+    _apply_character_italics(paragraph, modes, inside_control=inside_control)
 
 
-def _apply_character_italics(paragraph, modes):
+def _apply_character_italics(paragraph, modes, *, inside_control=False):
     from .safe_text import _tokens
     from docx.text.run import Run
     tokens = _tokens(paragraph._p)
@@ -296,6 +306,8 @@ def _apply_character_italics(paragraph, modes):
         offsets[node] = position
         position += len(value)
     protected = {qn('w:ins'), qn('w:del'), qn('w:moveFrom'), qn('w:moveTo'), qn('w:sdt')}
+    if inside_control:
+        protected.remove(qn('w:sdt'))
     for run in list(paragraph._p.iter(qn('w:r'))):
         nodes = [node for node in run if node.tag == qn('w:t') and node in offsets]
         if not any(i in modes for node in nodes for i in range(offsets[node], offsets[node] + len(node.text or ''))):

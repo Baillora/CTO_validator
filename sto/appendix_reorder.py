@@ -11,6 +11,7 @@ from lxml.etree import tostring
 from .classifier import (analyze_document_zones, classify_paragraph, DocumentZone,
                          ParagraphType, LATIN_TO_CYRILLIC_LOOKALIKES)
 from .config import VALID_APPENDIX_LETTERS
+from .safe_text import is_inline_code_run
 
 
 LETTER = r'[А-ЯЁA-Z]'
@@ -104,6 +105,8 @@ def _field_metadata(root, bookmarks):
             parents = list(node.iterancestors())
             if any(parent.tag in tracked for parent in parents):
                 reason = 'отсылка находится в исправлении Word'
+            if node.getparent().tag == qn('w:r') and is_inline_code_run(node.getparent()):
+                reason = 'отсылка пересекает фрагмент кода'
             if any(parent.tag == qn('w:sdt') and any(
                     lock.get(qn('w:val')) != 'unlocked'
                     for lock in parent.findall('./' + qn('w:sdtPr') + '/' + qn('w:lock')))

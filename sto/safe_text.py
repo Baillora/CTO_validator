@@ -5,6 +5,15 @@ import re
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+INLINE_CODE_STYLE = 'STO Inline Code'
+_INLINE_CODE_ID = re.compile(r'STOInlineCode\d*')
+
+
+def is_inline_code_run(node):
+    """Роль фрагмента кода сохраняется в документе после смены шрифта."""
+    style = node.find('./' + qn('w:rPr') + '/' + qn('w:rStyle'))
+    return style is not None and bool(_INLINE_CODE_ID.fullmatch(style.get(qn('w:val'), '')))
+
 
 def _tokens(root):
     result, fields = [], []
@@ -22,6 +31,7 @@ def _tokens(root):
             return
         protected = protected or node.tag in protected_tags
         protected = protected or (node.tag == qn('w:br') and node.get(qn('w:type')) in ('page', 'column'))
+        protected = protected or (node.tag == qn('w:r') and is_inline_code_run(node))
         value = (node.text or '') if node.tag in {qn('w:t'), qn('w:delText')} else (
             '\t' if node.tag == qn('w:tab') else '\n' if node.tag in {qn('w:br'), qn('w:cr')} else None)
         if value is not None:
@@ -34,7 +44,7 @@ def _tokens(root):
 
 
 def replace_text(owner, new_text):
-    """Возвращает False, если затронуты поле, правка, контрол или жёсткий разрыв.
+    """Возвращает False, если затронуты защищённые текстовые фрагменты.
 
     Равные участки остаются в исходных контейнерах; изменение разносится по
     существующим текстовым узлам. Метаданные и нетекстовые элементы не удаляются.
@@ -50,7 +60,7 @@ def replace_text(owner, new_text):
     for kind, a, b, c, d in changes:
         if kind != 'equal' and any(tokens[slots[i]][2] for i in range(a, b)):
             warnings = getattr(owner.part, '_text_change_warnings', [])
-            warnings.append('Текст сохранен без изменения: поле, исправление, разрыв страницы/колонки или элемент управления Word; проверьте оформление вручную')
+            warnings.append('Текст сохранен без изменения: код, поле, исправление, разрыв страницы/колонки или элемент управления Word; проверьте оформление вручную')
             owner.part._text_change_warnings = warnings
             return False
     if not tokens:
@@ -109,3 +119,18 @@ def replace_text(owner, new_text):
 def visible_text(owner):
     """Текст, включая cached-результаты полей, без кода полей и изображений."""
     return ''.join(value for _, value, _ in _tokens(owner._element))
+
+
+def text_with_code_ranges(owner):
+    """Возвращает видимый текст и смещения сохранённых фрагментов кода."""
+    parts, ranges, offset = [], [], 0
+    for node, value, protected in _tokens(owner._element):
+        parts.append(value)
+        end = offset + len(value)
+        if value and protected and is_inline_code_run(node.getparent()):
+            if ranges and ranges[-1][1] == offset:
+                ranges[-1] = (ranges[-1][0], end)
+            else:
+                ranges.append((offset, end))
+        offset = end
+    return ''.join(parts), ranges

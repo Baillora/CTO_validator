@@ -9,6 +9,7 @@
 """
 from sto.colors import debug, debug_exception
 from sto.captions import figure_caption_text, split_figure_sheet
+from docx.text.run import Run
 import re
 from enum import Enum
 from typing import List, Tuple
@@ -188,6 +189,20 @@ def looks_like_code_line(line: str) -> bool:
     return False
 
 
+def paragraph_text_runs(paragraph):
+    for item in paragraph.iter_inner_content():
+        for run in (item,) if isinstance(item, Run) else item.runs:
+            if run.text.strip():
+                yield run
+
+
+def is_code_run(run):
+    from .safe_text import is_inline_code_run
+    from .xml_helpers import effective_run_fonts
+    return is_inline_code_run(run._r) or any(
+        (name or '').strip().casefold() in CODE_FONTS for name in effective_run_fonts(run).values())
+
+
 def is_code_block(paragraph) -> bool:
     """
     Определяет, является ли абзац частью листинга кода / консольного вывода.
@@ -203,11 +218,9 @@ def is_code_block(paragraph) -> bool:
     if any(k in style_name for k in ['code', 'listing', 'source', 'программ']):
         return True
 
-    from .xml_helpers import effective_run_fonts
-    for run in getattr(paragraph, 'runs', []):
-        if run is not None and run.text and any(
-                (name or '').strip().casefold() in CODE_FONTS for name in effective_run_fonts(run).values()):
-            return True
+    code_runs = [is_code_run(run) for run in paragraph_text_runs(paragraph)]
+    if code_runs and all(code_runs):
+        return True
 
     text = getattr(paragraph, 'text', '') or ''
     text_clean = text.strip()
@@ -215,6 +228,8 @@ def is_code_block(paragraph) -> bool:
         return False
     if is_sql_script(text_clean):
         return True
+    if any(code_runs):
+        return False  # Отдельный моноширинный фрагмент внутри обычного текста.
 
     lines = [ln.strip() for ln in text_clean.split('\n') if ln.strip()]
     if lines:

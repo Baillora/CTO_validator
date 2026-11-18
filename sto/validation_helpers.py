@@ -13,12 +13,15 @@ def alphabetical_key(value):
     return tuple(_ALPHABET_RANK.get(char, len(_ALPHABET) + ord(char)) for char in value.upper())
 
 
-def read_visible_text(owner):
+def read_visible_text(owner, *, omit_inline_code=False):
+    from .safe_text import is_inline_code_run
     fields = []
     def visit(node):
         if node.tag in {qn(name) for name in ('w:pPr', 'w:rPr', 'w:del', 'w:moveFrom', 'w:instrText',
                        'w:drawing', 'w:pict', 'w:object', 'm:oMath', 'm:oMathPara')}:
             return ''
+        if omit_inline_code and node.tag == qn('w:r') and is_inline_code_run(node):
+            return ' '
         if node.tag == qn('w:fldChar'):
             kind = node.get(qn('w:fldCharType'))
             if kind == 'begin':
@@ -38,18 +41,20 @@ def read_visible_text(owner):
 
 def has_structured_toc(doc):
     """Оглавление в SDT не входит в doc.paragraphs; читаем поле без мутации."""
-    for control in doc._body._element.iter(qn('w:sdt')):
-        if any(a.tag in {qn('w:del'), qn('w:moveFrom')} for a in control.iterancestors()):
-            continue
-        content = control.find(qn('w:sdtContent'))
-        if content is None:
-            continue
-        instructions = ''.join(node.text or '' for node in content.iter(qn('w:instrText'))
-                               if not any(a.tag in {qn('w:del'), qn('w:moveFrom')} for a in node.iterancestors()))
-        simple = [node.get(qn('w:instr'), '') for node in content.iter(qn('w:fldSimple'))]
-        if any(re.match(r'^\s*TOC(?:\s|$)', value, re.I) for value in [instructions] + simple):
-            return True
-    return False
+    return any(is_toc_control(control) for control in doc._body._element.iter(qn('w:sdt')))
+
+
+def is_toc_control(control):
+    deleted = {qn('w:del'), qn('w:moveFrom')}
+    if any(a.tag in deleted for a in control.iterancestors()):
+        return False
+    content = control.find(qn('w:sdtContent'))
+    if content is None:
+        return False
+    instructions = ''.join(node.text or '' for node in content.iter(qn('w:instrText'))
+                           if not any(a.tag in deleted for a in node.iterancestors()))
+    simple = [node.get(qn('w:instr'), '') for node in content.iter(qn('w:fldSimple'))]
+    return any(re.match(r'^\s*TOC(?:\s|$)', value, re.I) for value in [instructions] + simple)
 
 
 def reference_paragraphs(doc, items, include_appendix=True, include_captions=False, include_formulas=False):

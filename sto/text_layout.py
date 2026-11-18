@@ -28,9 +28,37 @@ def preserve_code_roles(doc, items):
     Стиль хранится в DOCX и защищает индексы и строковые литералы при следующем
     запуске. Сам кегль и гарнитуру по-прежнему назначает оформление СТО.
     """
-    from .classifier import classify_paragraph, DocumentZone, ParagraphType
+    from .classifier import classify_paragraph, DocumentZone, ParagraphType, is_code_run, paragraph_text_runs
+    from .safe_text import INLINE_CODE_STYLE, is_inline_code_run
     from .title_layout import iter_zoned_blocks
     code_style = None
+    inline_styles = {}
+
+    def mark_inline(paragraph):
+        runs = list(paragraph_text_runs(paragraph))
+        if len(runs) < 2:
+            return False
+        code_runs = [run for run in runs if is_code_run(run)]
+        if not code_runs or len(code_runs) == len(runs):
+            return False
+        changed = False
+        for run in code_runs:
+            if is_inline_code_run(run._r) or run._r.xpath('./w:rPr/w:rPrChange'):
+                continue
+            original = run.style
+            key = original.style_id
+            if key not in inline_styles:
+                name, index = INLINE_CODE_STYLE, 1
+                style_ids = {style.style_id for style in doc.styles}
+                while name in doc.styles or name.replace(' ', '') in style_ids:
+                    index += 1
+                    name = f'{INLINE_CODE_STYLE} {index}'
+                style = doc.styles.add_style(name, WD_STYLE_TYPE.CHARACTER)
+                style.base_style = original
+                inline_styles[key] = style
+            run.style = inline_styles[key]
+            changed = True
+        return changed
 
     def mark(node, kind=None):
         nonlocal code_style
@@ -39,6 +67,8 @@ def preserve_code_roles(doc, items):
         paragraph = Paragraph(node, doc._body)
         if kind is None:
             kind = classify_paragraph(paragraph, DocumentZone.BODY)[0].value
+        if kind == ParagraphType.NORMAL_TEXT.value:
+            return mark_inline(paragraph)
         if kind != ParagraphType.CODE_BLOCK.value:
             return False
         if any(name in paragraph.style.name.casefold() for name in ('code', 'listing', 'source', 'программ')):
@@ -127,8 +157,32 @@ def normalize_configured_styles(doc):
             spacing.attrib.pop(qn('w:' + attr), None)
 
 
+def normalize_paragraph_overrides(node):
+    from .xml_helpers import sort_ppr_elements
+    props = node.get_or_add_pPr()
+    spacing = props.find(qn('w:spacing'))
+    if spacing is not None:
+        for name in SPACING_OVERRIDES:
+            spacing.attrib.pop(qn('w:' + name), None)
+        # Явные нули отменяют относительные интервалы, унаследованные от стиля.
+        for side in ('before', 'after'):
+            if spacing.get(qn('w:' + side)) == '0':
+                spacing.set(qn('w:' + side + 'Lines'), '0')
+            spacing.set(qn('w:' + side + 'Autospacing'), '0')
+    contextual = props.find(qn('w:contextualSpacing'))
+    if contextual is None:
+        contextual = OxmlElement('w:contextualSpacing')
+        props.append(contextual)
+    contextual.set(qn('w:val'), '0')
+    ind = props.find(qn('w:ind'))
+    if ind is not None and not node.xpath('./w:pPr/w:numPr[not(w:numId/@w:val="0")]'):
+        for attr in ('leftChars', 'rightChars', 'firstLineChars', 'hangingChars', 'start', 'end', 'startChars', 'endChars'):
+            ind.attrib.pop(qn('w:' + attr), None)
+    sort_ppr_elements(props)
+
+
 def normalize_text_overrides(doc, items, shrink_tables=False, keep_table_header_bold=False):
-    from .xml_helpers import set_run_fonts, sort_ppr_elements, detect_header_row_count
+    from .xml_helpers import set_run_fonts, detect_header_row_count
     header_cells = set()
     from .tables import document_tables
     for table in document_tables(doc):
@@ -143,27 +197,7 @@ def normalize_text_overrides(doc, items, shrink_tables=False, keep_table_header_
             if any(a.tag in PROTECTED for a in node.iterancestors()):
                 continue
             paragraph = Paragraph(node, doc._body)
-            props = node.get_or_add_pPr()
-            spacing = props.find(qn('w:spacing'))
-            if spacing is not None:
-                for name in SPACING_OVERRIDES:
-                    spacing.attrib.pop(qn('w:' + name), None)
-                # Нулевые значения отменяют также относительные интервалы
-                # нестандартного родительского стиля, не ломая интервалы заголовков.
-                for side in ('before', 'after'):
-                    if spacing.get(qn('w:' + side)) == '0':
-                        spacing.set(qn('w:' + side + 'Lines'), '0')
-                    spacing.set(qn('w:' + side + 'Autospacing'), '0')
-            contextual = props.find(qn('w:contextualSpacing'))
-            if contextual is None:
-                contextual = OxmlElement('w:contextualSpacing')
-                props.append(contextual)
-            contextual.set(qn('w:val'), '0')
-            ind = props.find(qn('w:ind'))
-            if ind is not None and not node.xpath('./w:pPr/w:numPr[not(w:numId/@w:val="0")]'):
-                for attr in ('leftChars', 'rightChars', 'firstLineChars', 'hangingChars', 'start', 'end', 'startChars', 'endChars'):
-                    ind.attrib.pop(qn('w:' + attr), None)
-            sort_ppr_elements(props)
+            normalize_paragraph_overrides(node)
             size = (cfg.FONT_SIZE_TABLE_MIN if shrink_tables else cfg.FONT_SIZE_TABLE_CONTENT) if table else (
                 cfg.FONT_SIZE_TABLE_TITLE if kind == 'TABLE_CAPTION' else
                 cfg.FONT_SIZE_FIGURE_TITLE if kind in ('FIGURE_CAPTION', 'DRAWING_WITH_CAPTION') else cfg.FONT_SIZE_MAIN)

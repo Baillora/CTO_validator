@@ -76,12 +76,20 @@ def _automatic_inline_picture(anchor):
         anchor.find(qn('wp:wrapTopAndBottom')) is not None or anchor.find(qn('wp:wrapNone')) is not None)
 
 
-def _single_picture(anchor):
-    if sum(1 for _ in anchor.iter(qn('pic:pic'))) != 1:
+def _single_picture(container):
+    if sum(1 for _ in container.iter(qn('pic:pic'))) != 1:
         return False
-    graphic = anchor.find(qn('a:graphic'))
+    graphic = container.find(qn('a:graphic'))
     data = graphic.find(qn('a:graphicData')) if graphic is not None else None
     return data is not None and data.get('uri') == 'http://schemas.openxmlformats.org/drawingml/2006/picture'
+
+
+def is_single_inline_picture(paragraph):
+    drawings = paragraph._p.xpath('.//w:drawing | .//w:pict | .//w:object')
+    if len(drawings) != 1:
+        return False
+    inline = drawings[0].find(qn('wp:inline'))
+    return inline is not None and _single_picture(inline)
 
 
 def _vertical_picture_order(anchors, paragraph):

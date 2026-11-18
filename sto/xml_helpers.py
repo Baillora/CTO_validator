@@ -194,35 +194,16 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
         for attribute in ('asciiTheme', 'hAnsiTheme', 'eastAsiaTheme', 'cstheme', 'csTheme'):
             rFonts.attrib.pop(qn('w:' + attribute), None)
 
-        # 2. Полужирный
-        if bold is not None:
-            b = rPr.find(qn('w:b'))
-            bCs = rPr.find(qn('w:bCs'))
-            if bold:
-                if b is None:
-                    rPr.append(OxmlElement('w:b'))
-                if bCs is None:
-                    rPr.append(OxmlElement('w:bCs'))
-            else:
-                if b is not None:
-                    rPr.remove(b)
-                if bCs is not None:
-                    rPr.remove(bCs)
-
-        # 3. Курсив
-        if italic is not None:
-            i = rPr.find(qn('w:i'))
-            iCs = rPr.find(qn('w:iCs'))
-            if italic:
-                if i is None:
-                    rPr.append(OxmlElement('w:i'))
-                if iCs is None:
-                    rPr.append(OxmlElement('w:iCs'))
-            else:
-                if i is not None:
-                    rPr.remove(i)
-                if iCs is not None:
-                    rPr.remove(iCs)
+        # Прямое значение переопределяет и старый w:val="0", и стиль Word.
+        for name, enabled in (('w:b', bold), ('w:bCs', bold), ('w:i', italic),
+                              ('w:iCs', italic), ('w:caps', all_caps)):
+            if enabled is None:
+                continue
+            flag = rPr.find(qn(name))
+            if flag is None:
+                flag = OxmlElement(name)
+                rPr.append(flag)
+            flag.set(qn('w:val'), '1' if enabled else '0')
 
         # 4. Цвет шрифта (w:color идет ДО w:sz по схеме OOXML)
         if color_hex:
@@ -246,17 +227,6 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
                 szCs = OxmlElement('w:szCs')
                 rPr.append(szCs)
             szCs.set(qn('w:val'), half_points)
-
-        # 6. Прописные буквы (w:caps) по п. 6.4.1 СТО
-        if all_caps is not None:
-            caps = rPr.find(qn('w:caps'))
-            if all_caps:
-                if caps is None:
-                    caps = OxmlElement('w:caps')
-                    rPr.append(caps)
-            else:
-                if caps is not None:
-                    rPr.remove(caps)
 
         # Финальная сортировка элементов rPr по схеме
         sort_rpr_elements(rPr)
