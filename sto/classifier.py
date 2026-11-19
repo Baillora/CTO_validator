@@ -332,7 +332,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             and (DEFINITION.match(where_body) or (not where_body and prev_type in (
                 ParagraphType.FORMULA, ParagraphType.FORMULA_EXPLANATION)))):
         return ParagraphType.FORMULA_EXPLANATION, meta
-    from .formula_checks import is_inline_math
+    from .formula_checks import TRAILING_LABEL, formula_number_match, is_inline_math
     if is_inline_math(p):
         return ParagraphType.NORMAL_TEXT, meta
     # «a-b» внутри OMML — выражение, а не строка «a — описание».
@@ -349,7 +349,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
         return ParagraphType.FORMULA, meta
     style_name = (getattr(p.style, 'name', '') or '').lower()
     explicit_code_style = any(name in style_name for name in ('code', 'listing', 'source', 'программ'))
-    numbered = re.search(r'\s+\(\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\)\s*$', text)
+    numbered = formula_number_match(text)
     if numbered and not explicit_code_style and len(text) < 120:
         expression = text[:numbered.start()]
         if len(re.findall(r'[А-Яа-яЁё]{3,}', expression)) <= 2 and re.search(r'[=≈≠≤≥±+−*×/^∑∫√].*[\w)]', expression):
@@ -374,10 +374,8 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     if has_omath(p):
         return ParagraphType.FORMULA, meta
 
-    # Текстовая формула: должна оканчиваться номером в скобках, содержать математические символы
-    # и не более 2 кириллических слов (исключает ложные срабатывания на фразах "...по формуле (1)")
-    m_f_num = re.search(r'\(\s*(?:\d+(?:\.\d+)?|[А-Я]\.\d+)\s*\)$', text)
-    if m_f_num and len(text) < 120:
+    # Число в скобках может быть частью выражения. Его роль уточняется при нумерации.
+    if TRAILING_LABEL.search(text) and len(text) < 120:
         cyr_words = re.findall(r'[а-яёА-ЯЁ]{3,}', text)
         has_math_op = any(op in text for op in ['=', '≈', '≠', '≤', '≥', '±', '+', '−', '*', '×', '/', '^', '∑', '∫', '√'])
         if len(cyr_words) <= 2 and has_math_op:
@@ -426,9 +424,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
     if current_zone == DocumentZone.APPENDIX:
         m_app_h2 = RE_APPENDIX_HEADING_2.match(text)
         if m_app_h2:
-            raw_title = m_app_h2.group(3).strip().rstrip('.')
-            if raw_title.isupper():
-                raw_title = sentence_case_title(raw_title)
+            raw_title = sentence_case_title(m_app_h2.group(3).strip().rstrip('.'))
             app_let = LATIN_TO_CYRILLIC_LOOKALIKES.get(m_app_h2.group(1).upper(), m_app_h2.group(1).upper())
             meta['number'] = f"{app_let}.{m_app_h2.group(2)}"
             meta['clean_title'] = f"{meta['number']} {raw_title}"
@@ -436,9 +432,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
 
         m_app_h3 = RE_APPENDIX_HEADING_3.match(text)
         if m_app_h3:
-            raw_title = m_app_h3.group(4).strip().rstrip('.')
-            if raw_title.isupper():
-                raw_title = sentence_case_title(raw_title)
+            raw_title = sentence_case_title(m_app_h3.group(4).strip().rstrip('.'))
             app_let = LATIN_TO_CYRILLIC_LOOKALIKES.get(m_app_h3.group(1).upper(), m_app_h3.group(1).upper())
             meta['number'] = f"{app_let}.{m_app_h3.group(2)}.{m_app_h3.group(3)}"
             meta['clean_title'] = f"{meta['number']} {raw_title}"
@@ -446,9 +440,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
 
         m_app_h4 = RE_APPENDIX_HEADING_4.match(text)
         if m_app_h4:
-            raw_title = m_app_h4.group(5).strip().rstrip('.')
-            if raw_title.isupper():
-                raw_title = sentence_case_title(raw_title)
+            raw_title = sentence_case_title(m_app_h4.group(5).strip().rstrip('.'))
             app_let = LATIN_TO_CYRILLIC_LOOKALIKES.get(m_app_h4.group(1).upper(), m_app_h4.group(1).upper())
             meta['number'] = '.'.join((app_let, *m_app_h4.groups()[1:4]))
             meta['clean_title'] = f"{meta['number']} {raw_title}"
@@ -498,10 +490,8 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             if m_h2:
                 if not is_heading_style and is_word_list:
                     return ParagraphType.NORMAL_TEXT, meta
-                raw_title = m_h2.group(3).strip().rstrip('.')
                 # СТО п. 6.1: для подразделов - строчные, начиная с прописной
-                if raw_title.isupper():
-                    raw_title = sentence_case_title(raw_title)
+                raw_title = sentence_case_title(m_h2.group(3).strip().rstrip('.'))
                 meta['number'] = f"{m_h2.group(1)}.{m_h2.group(2)}"
                 meta['clean_title'] = f"{meta['number']} {raw_title}"
                 return ParagraphType.HEADING_2, meta
@@ -510,9 +500,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             if m_h3:
                 if not is_heading_style and is_word_list:
                     return ParagraphType.NORMAL_TEXT, meta
-                raw_title = m_h3.group(4).strip().rstrip('.')
-                if raw_title.isupper():
-                    raw_title = sentence_case_title(raw_title)
+                raw_title = sentence_case_title(m_h3.group(4).strip().rstrip('.'))
                 meta['number'] = f"{m_h3.group(1)}.{m_h3.group(2)}.{m_h3.group(3)}"
                 meta['clean_title'] = f"{meta['number']} {raw_title}"
                 return ParagraphType.HEADING_3, meta
@@ -521,9 +509,7 @@ def classify_paragraph(p, current_zone: DocumentZone, prev_type: ParagraphType =
             if m_h4:
                 if not is_heading_style and is_word_list:
                     return ParagraphType.NORMAL_TEXT, meta
-                raw_title = m_h4.group(5).strip().rstrip('.')
-                if raw_title.isupper():
-                    raw_title = sentence_case_title(raw_title)
+                raw_title = sentence_case_title(m_h4.group(5).strip().rstrip('.'))
                 meta['number'] = f"{m_h4.group(1)}.{m_h4.group(2)}.{m_h4.group(3)}.{m_h4.group(4)}"
                 meta['clean_title'] = f"{meta['number']} {raw_title}"
                 return ParagraphType.HEADING_4, meta

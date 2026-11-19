@@ -45,7 +45,10 @@ class PageTypographyRecheckTests(unittest.TestCase):
         doc.styles['Footer'].element.get_or_add_pPr().append(OxmlElement('w:framePr'))
         doc.styles['Normal'].element.get_or_add_pPr().append(OxmlElement('w:framePr'))
         p = doc.sections[0].footer.paragraphs[0]
-        p.add_run('Старый номер')
+        field = OxmlElement('w:fldSimple')
+        field.set(qn('w:instr'), 'PAGE')
+        field.append(p.add_run('1')._r)
+        p._p.append(field)
         p.paragraph_format.left_indent, p.paragraph_format.right_indent = Mm(50), Mm(12)
         p.paragraph_format.first_line_indent = Mm(8)
         ind = p._p.get_or_add_pPr().find(qn('w:ind'))

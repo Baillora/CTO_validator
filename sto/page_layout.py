@@ -33,10 +33,12 @@ def content_width_mm(doc, block=None):
     return width
 
 
-def section_zones(doc, items):
-    """Зоны значимого содержимого секции, а не только её последнего абзаца."""
-    metadata = {p._p: zone.value for p, zone, _, _ in items}
-    object_tags = {qn(name) for name in ('w:drawing', 'w:pict', 'm:oMath', 'm:oMathPara')}
+def section_contents(doc, items):
+    """Зоны секции и наличие иллюстраций, таблиц или листингов для A3."""
+    from .title_layout import iter_zoned_blocks
+
+    material_tags = {qn(name) for name in ('w:drawing', 'w:pict', 'w:object', 'w:tbl')}
+    object_tags = material_tags | {qn('m:oMath'), qn('m:oMathPara')}
     scopes, current = {}, None
     for block in reversed(list(doc._body._element)):
         if block.tag == qn('w:sectPr'):
@@ -46,26 +48,44 @@ def section_zones(doc, items):
             if own is not None:
                 current = own
         scopes[block] = current
-    result = {section._sectPr: set() for section in doc.sections}
-    zone = 'TITLE_ASSIGNMENT'
-    for block in doc._body._element:
-        zone = metadata.get(block, zone)
-        if block.tag == qn('w:sectPr'):
+    zones = {section._sectPr: set() for section in doc.sections}
+    materials = set()
+    for block, zone, role in iter_zoned_blocks(doc, items):
+        section = scopes.get(block)
+        if section not in zones or block.tag == qn('w:sectPr'):
             continue
         # sdt, customXml и служебные метки могут быть обычными элементами
         # lxml: их xpath не получает пространство имён python-docx автоматически.
         significant = bool(''.join(block.itertext()).strip()) or any(node.tag in object_tags for node in block.iter())
-        if significant and scopes.get(block) in result:
-            result[scopes[block]].add(zone)
-    return result
+        if significant:
+            zones[section].add(zone)
+        if zone in ('BODY', 'APPENDIX') and (role == 'CODE_BLOCK' or any(
+                node.tag in material_tags for node in block.iter())):
+            materials.add(section)
+    return zones, materials
+
+
+def section_zones(doc, items):
+    """Зоны значимого содержимого секции."""
+    return section_contents(doc, items)[0]
+
+
+def paper_format(section):
+    if section.page_width is None or section.page_height is None:
+        return None
+    short, long = sorted((section.page_width.mm, section.page_height.mm))
+    for name, width, height in (('A4', 210, 297), ('A3', 297, 420), ('A2', 420, 594), ('A1', 594, 841)):
+        if abs(short - width) < 2 and abs(long - height) < 2:
+            return name
+    return 'custom'
+
+
+def allows_a3(section, zones, materials):
+    return section._sectPr in materials or 'APPENDIX' in zones.get(section._sectPr, ())
 
 
 def large_page_status(section, contexts):
-    if section.page_width is None or section.page_height is None:
-        return 'ordinary'
-    dims = sorted((section.page_width.mm, section.page_height.mm))
-    large = any(all(abs(v - e) < 2 for v, e in zip(dims, size)) for size in ((420, 594), (594, 841)))
-    if not large:
+    if paper_format(section) not in ('A2', 'A1'):
         return 'ordinary'
     zones = contexts.get(section._sectPr, set())
     if zones == {'APPENDIX'}:

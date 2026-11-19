@@ -83,9 +83,10 @@ class NormocontrolReport:
         labels = {
             'margins': 'поля страницы', 'page_size': 'формат страницы',
             'title_footer': 'скрытие номера титульной страницы', 'page_numbers': 'нумерация страниц',
-            'where': 'слово «где» перед пояснением формулы', 'units': 'пробелы при процентах и температуре',
+            'where': 'слово «где» перед пояснением формулы', 'units': 'пробелы при обозначениях единиц',
             'table_period': 'точка в конце подписи таблицы', 'figure_period': 'точка в конце подписи рисунка',
-            'heading_period': 'точка в конце заголовка', 'formula_comma': 'запятая между формулами',
+            'heading_period': 'точка в конце заголовка', 'heading_case': 'прописная буква в начале заголовка',
+            'formula_comma': 'запятая между формулами',
             'figure_caption': 'формат подписи рисунка',
             'homoglyph': 'латинские подмены в русском слове',
         }
@@ -126,10 +127,10 @@ class NormocontrolReport:
             if label:
                 objects[label.group(1).casefold(), label.group(2)] = text
             if kind.value == 'FORMULA':
-                label = re.search(r'\(([^()]+)\)\s*$', text)
+                from .formula_checks import formula_number, symbol_text
+                label = formula_number(paragraph)
                 if label:
-                    from .formula_checks import symbol_text
-                    objects['формула', label.group(1)] = symbol_text(paragraph).strip()
+                    objects['формула', label] = symbol_text(paragraph).strip()
         self._review_context = {}
         for message in self.errors + self.pending_fixes + self.warnings:
             excerpt = ''
@@ -456,14 +457,23 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     - Таблица 5.1 (структурные элементы по типу работы)
     - Антиплагиат (гомоглифы, скрытый текст, белые шрифты, сканы страниц)
     """
+    from .formula_checks import formula_expression, formula_number, symbol_text
+
     report = NormocontrolReport(work_type=work_type)
     from .reference_lists import resolve_reference_labels
     source_labels = {id(p._p): number for _, p, number, _, _ in resolve_reference_labels(doc, classified_items)}
     source_numbers = {n for n in source_labels.values() if n is not None}
 
 
-    from .page_layout import section_zones, large_page_status
-    contexts = section_zones(doc, classified_items)
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+    from .page_layout import allows_a3, large_page_status, paper_format, section_contents
+    from .page_numbers import has_page_number
+
+    contexts, materials = section_contents(doc, classified_items)
+    if work_type not in ('kp', 'dp') and any(
+            rel.reltype == RT.HEADER and has_page_number(rel.target_part.element) for rel in doc.part.rels.values()):
+        report._scope = doc.sections[0]._sectPr
+        report.propose_fix('page_numbers', 'Номера из верхних колонтитулов перенесены в нижнее поле (СТО п. 7.2.1)')
     # Проверяем все секции, включая исходные перезапуски нумерации.
     for i, sec in enumerate(doc.sections):
         report._scope = sec._sectPr
@@ -484,18 +494,23 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         dims = sorted([sec.page_width.mm, sec.page_height.mm]) if (
             sec.page_width is not None and sec.page_height is not None) else None
         large_status = large_page_status(sec, contexts)
+        page_format = paper_format(sec)
         if large_status in ('body', 'mixed'):
             report.propose_fix('page_size', f'Секция {i + 1}: A2/A1 допустим для приложений, но содержит основной текст (СТО п. 7.1.1, 7.10.4)')
             if large_status == 'mixed':
                 report.add_warning(f'Секция {i + 1}: разделите основной текст и приложение A2/A1 на отдельные секции (СТО п. 7.10.4)')
-        elif dims is None:
+        elif page_format == 'A3' and not allows_a3(sec, contexts, materials):
+            report.propose_fix('page_size',
+                f'Секция {i + 1}: текст на A3 приведён к A4 (СТО п. 7.1.1)')
+        elif page_format is None:
             report.propose_fix('page_size', f'Секция {i + 1}: отсутствовали размеры страницы; установлен формат A4 (СТО п. 7.1.1)')
-        elif not any(all(abs(v - e) < 2 for v, e in zip(dims, size))
-                     for size in ((210, 297), (297, 420), (420, 594), (594, 841))):
+        elif page_format == 'custom':
             report.propose_fix('page_size',
                 f"Секция {i + 1}: исходный формат страницы {dims[0]:.1f} x {dims[1]:.1f} мм "
                 "нормализован по СТО п. 7.1.1")
-        if i == 0 and not sec.different_first_page_header_footer:
+        if i == 0 and (not sec.different_first_page_header_footer or (
+                work_type not in ('kp', 'dp') and not sec.first_page_footer.is_linked_to_previous
+                and has_page_number(sec.first_page_footer._element))):
             report.propose_fix('title_footer',
                 "На титульном листе не было настроено скрытие номера страницы "
                 "(СТО п. 7.2.2). Исправлено скриптом")
@@ -678,8 +693,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 )
             if has_unit_spacing_issue(text) and has_unit_spacing_issue(read_visible_text(p, omit_inline_code=True)):
                 report.propose_fix('units',
-                    f"Абзац {idx}: исправлено отделение числа от знака процента/единицы температуры "
-                    "(СТО п. 7.3.5, ГОСТ 8.417: «70 %», «20 °C»; угловые градусы пишутся без пробела)"
+                    f"Абзац {idx}: исправлен пробел у обозначения единицы, в том числе знака процента/единицы температуры "
+                    "(СТО п. 7.3.5, ГОСТ 8.417)"
                 )
 
         # Сбор пунктов ручного оглавления в зоне TOC_ABBR и заголовков документа (СТО п. 6.4.1)
@@ -695,6 +710,10 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         # 2. Проверка заголовков и подписей на запрещенные сокращения и точки в конце
         if p_type.value in ("HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4", "TABLE_CAPTION", "FIGURE_CAPTION", "DRAWING_WITH_CAPTION"):
+            if p_type.value in ("HEADING_2", "HEADING_3", "HEADING_4") and re.match(
+                    r'^(?:[А-ЯЁA-Z]|\d+)(?:\.\d+)+\.?\s+[а-яёa-z]', text):
+                report.propose_fix('heading_case',
+                    f'Абзац {idx}: заголовок приведён к прописной первой букве (СТО п. 7.4.9)')
             if p_type.value.startswith("HEADING_") and zone.value in ("BODY", "APPENDIX"):
                 if meta.get("number"):
                     section_numbers.append(meta["number"])
@@ -726,9 +745,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
         # Проверка формул, идущих подряд без текста (СТО п. 7.5.8), и нумерации в Приложениях (СТО п. 7.5.4)
         if p_type.value == "FORMULA":
-            m_fnum = re.search(r'\(([^)]+)\)\s*$', text)
-            if m_fnum:
-                f_num = m_fnum.group(1).strip()
+            f_num = formula_number(p)
+            if f_num:
                 formula_numbers.append(f_num)
                 if zone.value == "APPENDIX" or meta.get('in_appendix'):
                     app_let = meta.get('appendix_letter')
@@ -745,10 +763,8 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                     next_p_type = cand_pt.value
                     break
             if next_p_type == "FORMULA":
-                from .formula_checks import symbol_text
-                from .formula_layout import NUMBER
-                f_expr = NUMBER.sub('', symbol_text(p)).rstrip()
-                if f_expr.endswith(';') and p._p.xpath('.//m:oMath') and not NUMBER.sub('', text).rstrip().endswith(';'):
+                f_expr = formula_expression(p, symbol_text(p)).rstrip()
+                if f_expr.endswith(';') and has_omath(p) and not formula_expression(p, text).rstrip().endswith(';'):
                     report.add_warning(f'Строка {idx}: между последовательными формулами требуется запятая (СТО п. 7.5.8); точка с запятой внутри OMML сохранена, проверьте математический объект вручную')
                 elif not f_expr.endswith(','):
                     report.propose_fix('formula_comma',
@@ -910,7 +926,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                         if not c_txt or is_code_block(p_cell):
                             continue
                         if has_unit_spacing_issue(c_txt):
-                            report.propose_fix('units', 'Ячейка таблицы: исправлено отделение числа от знака процента/единицы температуры (ГОСТ 8.417)')
+                            report.propose_fix('units', 'Ячейка таблицы: исправлен пробел у обозначения единицы, в том числе знака процента/единицы температуры (ГОСТ 8.417)')
                         # СТО п. 7.6.8: в конце заголовков и подзаголовков таблиц точки не ставят
                         if r_idx < header_rows_count and c_txt.endswith('.') and not re.search(r'\b(?:т\.д|т\.п|руб|г|с)\.$', c_txt):
                             report.add_warning(
@@ -918,8 +934,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                                 f"(СТО п. 7.6.8: в конце заголовков и подзаголовков таблиц точки не ставят)"
                             )
                         # СТО п. 7.5.3: формулы внутри таблиц не нумеруются
-                        m_f = re.search(r'\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\)\s*$', c_txt)
-                        if m_f and (has_omath(p_cell) or re.search(r'[=+\-*/<>^~]', c_txt)):
+                        if formula_number(p_cell) and (has_omath(p_cell) or re.search(r'[=+\-*/<>^~]', c_txt)):
                             report.add_warning(
                                 f"В ячейке таблицы обнаружена нумерованная формула «{c_txt}» "
                                 f"(СТО п. 7.5.3: формулы внутри таблиц не нумеруются)"

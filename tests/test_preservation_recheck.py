@@ -102,6 +102,42 @@ class PreservationRecheckTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), before)
         return Document(target), report
 
+    def test_cli_rejects_report_paths_shared_with_docx(self):
+        source, result = self.root / 'source.docx', self.root / 'out.docx'
+        self.document().save(source)
+        original = source.read_bytes()
+        cli_path = Path(cli.__file__).resolve()
+        for report in (source, result):
+            with self.subTest(report=report.name):
+                completed = subprocess.run([sys.executable, str(cli_path), str(source), str(result),
+                                            '--type', 'lab', '--no-word-update', '--report', str(report)],
+                                           capture_output=True, encoding='utf-8', env={**os.environ, 'PYTHONUTF8': '1'})
+                self.assertEqual(completed.returncode, 1, completed.stdout + completed.stderr)
+                self.assertIn('Совпадают пути', completed.stdout)
+                self.assertEqual(source.read_bytes(), original)
+                self.assertFalse(result.exists())
+
+    def test_report_cannot_overwrite_input_through_hard_link_or_fallback(self):
+        source, output = self.root / 'source.docx', self.root / 'result.docx'
+        self.document().save(source)
+        data = source.read_bytes()
+        alias = self.root / 'result_new_report.txt'
+        try:
+            os.link(source, alias)
+        except OSError as exc:
+            self.skipTest(f'Жёсткие ссылки недоступны в каталоге теста: {exc}')
+        with patch.object(cli, 'process_docx_document', side_effect=PermissionError) as process:
+            result = cli.process_single_file(source, output, alias)
+            self.assertFalse(result['success'])
+            self.assertIn('Совпадают пути', result['exception'])
+            process.assert_not_called()
+            result = cli.process_single_file(source, output, self.root / 'report.txt')
+            self.assertFalse(result['success'])
+            self.assertIn('Совпадают пути', result['exception'])
+            process.assert_called_once()
+        self.assertEqual(source.read_bytes(), data)
+        self.assertEqual(alias.read_bytes(), data)
+
     def test_embedded_workbook_object_preview_and_relationships_survive_twice(self):
         doc = self.document()
         obj, part, relationship, preview = add_workbook(doc)

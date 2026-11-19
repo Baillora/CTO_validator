@@ -21,7 +21,17 @@ _BASE = r'(?:mol|kat|rad|sr|Hz|Pa|Wb|Bq|Gy|Sv|Ohm|Ω|cd|[mgsAKNJVWCFSTHL])'
 _POWER = r'(?:\^?[+−-]?\d+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)?'
 _UNIT_ATOM = rf'(?:°[CFС]|min|[hld]|{_PREFIX}{_BASE}){_POWER}'
 _LATIN_UNIT = rf'{_UNIT_ATOM}(?:[ \t]*[/·⋅*][ \t]*{_UNIT_ATOM})*'
-_NUMBER_UNIT = re.compile(rf'(?<![\w])[+−-]?\d+(?:[.,]\d+)?(?:[eE][+−-]?\d+)?[ \t\u00a0\u202f]*(?P<unit>{_LATIN_UNIT})(?![\w])')
+_CYRILLIC_ATOM = (
+    r'(?:см|мм|км|м|мин|мс|мкс|с|ч|сут|кг|мг|г|т|мл|л|'
+    r'В|А|кВт|МВт|Вт|кДж|Дж|кПа|МПа|Па|кГц|МГц|ГГц|Гц|'
+    r'кОм|МОм|Ом|мкФ|пФ|Ф|Н|К|КБ|МБ|ГБ|ТБ|Б|кбит|Мбит|Гбит|бит|байт|об)'
+    r'(?:\^[+−-]?\d+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)?'
+)
+_CYRILLIC_UNIT = rf'{_CYRILLIC_ATOM}(?:[ \t]*[/·⋅*][ \t]*{_CYRILLIC_ATOM})*'
+_NUMBER_UNIT = re.compile(
+    rf'(?<!\w)(?P<value>[+−-]?\d+(?:[.,]\d+)?(?:[eE][+−-]?\d+)?)[ \t\u00a0\u202f]*'
+    rf'(?P<unit>{_LATIN_UNIT}|{_CYRILLIC_UNIT})(?!\w)'
+)
 
 try:
     from .xml_helpers import set_run_fonts, has_drawing, has_omath, safe_xpath, sort_rpr_elements
@@ -144,15 +154,6 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     # угловые градусы/минуты/секунды пишутся без пробела (ГОСТ 8.417).
     text = normalize_unit_spacing(text)
 
-    # Неразрывный пробел между числом и обозначением единицы измерения
-    SI_UNITS = (
-        r'м|см|мм|км|м²|м³|см²|см³|мм²|мм³|с|мин|ч|сут|кг|г|мг|т|л|мл|'
-        r'В|А|Вт|кВт|МВт|Дж|кДж|Па|кПа|МПа|Гц|кГц|МГц|ГГц|'
-        r'Ом|кОм|МОм|Ф|мкФ|пФ|Н|К|Б|КБ|МБ|ГБ|ТБ|бит|байт|кбит|Мбит|Гбит|'
-        r'об/мин|км/ч|м/с'
-    )
-    text = re.sub(rf'(\d+)\s+({SI_UNITS})\b', rf'\1{NBSP}\2', text)
-
     # Возвращаем защищенные токены обратно
     for idx, tok in enumerate(saved_tokens):
         text = text.replace(f"__TOKEN_PLACEHOLDER_{idx}__", tok)
@@ -167,7 +168,7 @@ def normalize_unit_spacing(text):
         fragment = re.sub(rf'(?<=\d){horizontal}([%‰])', '\u00a0' + r'\1', fragment)
         fragment = re.sub(rf'(?<=\d){horizontal}°{horizontal}([CFС])\b', '\u00a0°' + r'\1', fragment)
         fragment = re.sub(rf'(?<=\d)[ \t\u00a0\u202f]+([°′″])(?!{horizontal}[CFС]\b)', r'\1', fragment)
-        return _NUMBER_UNIT.sub(lambda m: m.group()[:m.start('unit') - m.start()].rstrip(' \t\u00a0\u202f') + '\u00a0' + m.group('unit'), fragment)
+        return _NUMBER_UNIT.sub(lambda m: m['value'] + '\u00a0' + m['unit'], fragment)
     protected = r'(?:https?://|www\.)\S+|\S+@\S+'
     result, start = [], 0
     for match in re.finditer(protected, text):

@@ -107,7 +107,7 @@ class V142Tests(unittest.TestCase):
         self.assertEqual(out._element.xpath('.//w:fldSimple//w:t/text()'), ['70%'])
         unit_fixes = [msg for msg in report.auto_fixed if 'процента/единицы температуры' in msg]
         self.assertEqual(len(unit_fixes), 1)
-        self.assertTrue(any('процентах' in msg for msg in report.pending_fixes))
+        self.assertTrue(any('пробелы при обозначениях единиц' in msg for msg in report.pending_fixes))
         self.assertTrue(any('поле' in msg for msg in report.warnings))
         self.assertEqual(field.get(qn('w:instr')), ' REF target ')
 

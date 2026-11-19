@@ -158,12 +158,13 @@ class WordTestAssertionRegressionTests(unittest.TestCase):
             Start = 20
 
             def __init__(self, text, font_size):
-                self.value, self.size = text, font_size
-                self.End = self.Start + len(text)
+                self.size = font_size
+                self.characters = list(text[:-2]) + ['\r\x07'] if text.endswith('\r\x07') else list(text)
+                self.End = self.Start + len(self.characters)
 
             @property
             def Text(self):
-                return self.value[:self.End - self.Start]
+                return ''.join(self.characters[:self.End - self.Start])
 
             @property
             def Duplicate(self):

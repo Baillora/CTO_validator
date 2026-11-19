@@ -752,6 +752,22 @@ def bibliography_group_key(entry):
             {SourceCategory.OFFICIAL: 0, SourceCategory.WEB: 2}.get(category, 1))
 
 
+def _publication_year(entry):
+    text = re.split(r'\b(?:Перевод\s+изд\.|Пер\.\s+изд\.)', entry, maxsplit=1, flags=re.I)[0]
+    text = re.sub(
+        r'\([^)]*(?:дата\s+обращения|accessed|access\s+date|date\s+of\s+access)[^)]*\)'
+        r'|(?:https?://|www\.)\S+|\b(?:ISBN(?:-1[03])?|ISSN)\s*:?\s*[\dX]+(?:[-– \t]+[\dX]+)*'
+        r'|\bDOI\s*:?\s*\S+', ' ', text, flags=re.I)
+    # Номера выпусков, томов и страниц могут совпадать по форме с годом.
+    text = re.sub(r'(?:\b(?:с|стр|p|pp|т|вып|vol|no|ч)\.|№)\s*\d+(?:\s*[-–—]\s*\d+)?',
+                  ' ', text, flags=re.I)
+    text = re.sub(r'\b\d+(?=\s+(?:[сcлp]|стр|pp)\.(?!\w))', ' ', text, flags=re.I)
+    year = r'(?:1[5-9]\d{2}|2[01]\d{2})'
+    publication_years = re.findall(rf'(?:,|\.\s*[-–—])\s*\[?({year})\]?(?=\s*(?:[.,;]|$))', text)
+    years = publication_years or re.findall(rf'\b{year}\b', text)
+    return int(years[-1]) if years else 9999
+
+
 def sort_bibliography(entries: List[str], sort_mode: str = "sto") -> List[str]:
     """
     Сортирует список библиографических записей по требованиям СТО 7.5.04–2019 (п. 7.9.3, 7.9.4):
@@ -759,7 +775,7 @@ def sort_bibliography(entries: List[str], sort_mode: str = "sto") -> List[str]:
                внутри каждой группы - по алфавиту.
       - 'alpha': алфавитный порядок внутри обязательных групп СТО.
       - 'as_is': сохранять порядок добавления/упоминания (п. 7.9.3).
-      - 'chrono': по году издания внутри обязательных групп СТО.
+      - 'chrono': по году издания внутри русскоязычных групп. Иностранный ряд — по алфавиту.
     """
     clean_entries = [clean_spaces(e) for e in entries if clean_spaces(e)]
 
@@ -779,12 +795,8 @@ def sort_bibliography(entries: List[str], sort_mode: str = "sto") -> List[str]:
 
     if sort_mode == 'chrono':
         def chronological_key(item):
-            publication = re.sub(r'\([^)]*(?:дата\s+обращения|accessed|access\s+date|date\s+of\s+access)[^)]*\)|(?:https?://|www\.)\S+', '', item, flags=re.I)
-            # Год оригинала в примечании о переводе относится к другому
-            # изданию, а не к описываемому документу (пример приложения Т).
-            publication = re.split(r'\b(?:Перевод\s+изд\.|Пер\.\s+изд\.)', publication, maxsplit=1, flags=re.I)[0]
-            years = re.findall(r'\b(?:1[5-9]\d{2}|20\d{2})\b', publication)
-            return (bibliography_group_key(item), int(years[-1]) if years else 9999, get_sort_key(item))
+            group = bibliography_group_key(item)
+            return group, (0 if group[0] else _publication_year(item)), get_sort_key(item)
         return sorted(clean_entries, key=chronological_key)
 
     if sort_mode == "alpha":

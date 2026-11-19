@@ -9,6 +9,7 @@ import os
 import glob
 import re
 import json
+from itertools import combinations
 from typing import List, Dict, Any, Optional
 
 # Русификация сообщений и заголовков argparse
@@ -98,6 +99,21 @@ def _path_key(path):
     return os.path.realpath(os.path.abspath(path)).casefold()
 
 
+def _check_document_paths(input_path, output_path, report_path):
+    """Проверяет совпадения назначений до записи, включая жёсткие ссылки."""
+    paths = (input_path, output_path, report_path)
+    resolved = {path: os.path.normcase(os.path.realpath(path)) for path in paths}
+    for first, second in combinations(paths, 2):
+        same = resolved[first] == resolved[second]
+        if not same:
+            try:
+                same = os.path.samefile(first, second)
+            except FileNotFoundError:
+                pass
+        if same:
+            raise ValueError(f'Совпадают пути исходного DOCX, результата или отчёта («{first}» и «{second}»)')
+
+
 def discover_docx_files(dir_path: str, excluded_dirs=None) -> List[str]:
     """
     Находит все .docx файлы в директории, исключая временные файлы Word (~$)
@@ -156,6 +172,7 @@ def process_single_file(
     }
 
     try:
+        _check_document_paths(input_path, output_path, report_path)
         report = process_docx_document(
             input_path,
             output_path,
@@ -191,6 +208,7 @@ def process_single_file(
         alt_output = f"{base}_new{ext}"
         alt_report = f"{base}_new_report.txt"
         try:
+            _check_document_paths(input_path, alt_output, alt_report)
             report = process_docx_document(
                 input_path,
                 alt_output,

@@ -6,17 +6,11 @@ from docx.oxml.ns import qn
 from .object_numbering import ObjectNumbering, normalize_number
 from .safe_text import replace_text
 from .validation_helpers import read_visible_text
-from .formula_checks import symbol_text
-from .xml_helpers import has_drawing
+from .formula_checks import formula_expression, formula_number, formula_number_match, last_math_child, symbol_text
+from .xml_helpers import has_drawing, has_omath
 
-NUMBER = re.compile(r'\(\s*(\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\)\s*$')
 OPERATORS = '+−-=≈≠≤≥×·⋅*/→↔'
 PROTECTED = './/w:fldSimple | .//w:fldChar | .//w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sdt'
-
-
-def formula_number(paragraph):
-    match = NUMBER.search(read_visible_text(paragraph))
-    return match.group(1) if match else None
 
 
 def figure_explanation(items, index):
@@ -36,7 +30,7 @@ def ensure_formula_numbers(doc, items, report):
             section = meta.get('number')
         if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or formula_number(paragraph) or figure_explanation(items, index):
             continue
-        if paragraph._p.xpath(PROTECTED) or NUMBER.search(symbol_text(paragraph)):
+        if paragraph._p.xpath(PROTECTED) or (has_omath(paragraph) and formula_number_match(symbol_text(paragraph))):
             report.add_warning('Номер формулы не добавлен: защищённое поле/правка или номер внутри математического объекта требует проверки (СТО п. 7.5.2)')
             continue
         if zone.value == 'APPENDIX':
@@ -80,7 +74,7 @@ def formula_lines(paragraph):
         return prefix + ''.join(read(child) for child in node)
     value = read(paragraph._p)
     # В OMML встречаются структурные скобки номера; обычный внешний номер исключаем.
-    value = NUMBER.sub('', value)
+    value = formula_expression(paragraph, value)
     return [line.strip() for line in value.replace('\v', '\n').splitlines() if line.strip()]
 
 
@@ -126,7 +120,7 @@ def check_formula_layout(items, report):
             continue
         total += 1
         number = formula_number(paragraph)
-        external = NUMBER.sub('', read_visible_text(paragraph))
+        external = formula_expression(paragraph, read_visible_text(paragraph))
         if paragraph._p.xpath('.//m:oMath') and len(re.findall(r'[А-Яа-яЁё]{3,}|[A-Za-z]{3,}', external)) > 2:
             inline_text += 1
             report.add_warning('Математический объект находится в абзаце с обычным текстом: выделите формулу в отдельную строку (СТО п. 7.5.1); границы переноса текста требуют проверки автора')
@@ -155,34 +149,31 @@ def normalize_math_separators(items, report):
         if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or not paragraph._p.xpath('.//m:oMath'):
             continue
         following = next((other.value for _, _, other, _ in items[index + 1:] if other.value != 'EMPTY'), None)
-        value = NUMBER.sub('', symbol_text(paragraph)).rstrip()
+        value = formula_expression(paragraph, symbol_text(paragraph)).rstrip()
         if following != 'FORMULA' or value.endswith(','):
             continue
-        children = list(paragraph._p)
-        child = next((node for node in reversed(children)
-                      if node.tag in (qn('m:oMath'), qn('m:oMathPara'))
-                      or next(node.iter(qn('m:oMath')), None) is not None), None)
+        child = last_math_child(paragraph)
         if child is None:
             continue
         suffix = ''.join(read_visible_text(SimpleNamespace(_element=node))
-                         for node in children[children.index(child) + 1:])
+                         for node in child.itersiblings())
         if value.endswith((';', '.')):
             # Внешняя пунктуация исправляется отдельно; содержимое OMML,
             # включая разделители матриц и условий, остаётся неизменным.
             visible = read_visible_text(paragraph)
-            external_body = NUMBER.sub('', visible).rstrip()
-            if NUMBER.sub('', suffix).rstrip().endswith((';', '.')):
+            external_body = formula_expression(paragraph, visible).rstrip()
+            if formula_expression(paragraph, suffix).rstrip().endswith((';', '.')):
                 offset = len(external_body) - 1
                 if replace_text(paragraph, visible[:offset] + ',' + visible[offset + 1:]):
                     report.add_auto_fixed('Внешний знак пунктуации между формулами Word заменён запятой (СТО п. 7.5.8)')
             continue
-        if formula_number(paragraph) is None and NUMBER.search(symbol_text(paragraph)):
+        if formula_number(paragraph) is None and formula_number_match(symbol_text(paragraph)):
             continue
         # После OMML формула может продолжаться обычным текстом.
         # Запятая относится ко всему выражению, а не к последнему объекту.
-        if NUMBER.sub('', suffix).strip():
+        if formula_expression(paragraph, suffix).strip():
             visible = read_visible_text(paragraph)
-            offset = len(NUMBER.sub('', visible).rstrip())
+            offset = len(formula_expression(paragraph, visible).rstrip())
             if replace_text(paragraph, visible[:offset] + ',' + visible[offset:]):
                 report.add_auto_fixed('Последовательные формулы Word разделены запятой после всего выражения (СТО п. 7.5.8)')
             continue

@@ -16,6 +16,7 @@ def find_word_paragraph(document, prefix):
 def word_paragraph_text_range(paragraph):
     """Отдельный COM Range видимого текста, без конечных маркеров абзаца/ячейки."""
     content = paragraph.Range.Duplicate
-    value = content.Text
-    content.End -= len(value) - len(value.rstrip('\r\x07'))
+    # Конец ячейки отображается в Text как '\r\x07', но занимает одну позицию End.
+    if content.Text.endswith(('\r', '\x07')):
+        content.End -= 1
     return content

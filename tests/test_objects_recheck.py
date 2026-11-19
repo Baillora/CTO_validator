@@ -163,7 +163,8 @@ class ObjectRecheckTests(unittest.TestCase):
         for cell, value in zip(table.rows[2].cells, ('Единичное', 'до 5', 'до 10', 'до 100')):
             cell.text = value
         format_tables(doc)
-        self.assertEqual(tuple(cell.text for cell in table.rows[1].cells[1:]), subheadings)
+        self.assertEqual(tuple(cell.text for cell in table.rows[1].cells[1:]),
+                         tuple(text.replace(' кг', '\u00a0кг') for text in subheadings))
 
     def test_explicit_introductory_subheadings_start_with_lowercase(self):
         doc = self.document()
@@ -178,7 +179,7 @@ class ObjectRecheckTests(unittest.TestCase):
         format_tables(doc)
         self.assertEqual(tuple(cell.text for cell in table.rows[1].cells),
                          ('в том числе НДС', 'из них годных', 'по видам', 'на входе',
-                          'Количество штук', 'крупных, 50 кг и более', 'Водоизмещение'))
+                          'Количество штук', 'крупных, 50\u00a0кг и более', 'Водоизмещение'))
 
     def test_multisheet_figure_first_sheet_need_not_be_explicit(self):
         doc = self.document()

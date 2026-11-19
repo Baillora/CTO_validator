@@ -1,12 +1,33 @@
 """Обход таблиц и ширина вложенной таблицы в пределах родительской ячейки."""
+import copy
+import re
+
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 from docx.shared import Twips
 from docx.table import _Cell
-import re
+from lxml.etree import tostring
 from .page_layout import content_width_mm
 
 PROTECTED = {qn('w:' + name) for name in ('ins', 'del', 'moveFrom', 'moveTo', 'sdt')}
+
+
+def nested_header_tables(row):
+    """Содержимое вложенных таблиц по физическим ячейкам, без меток пересохранения Word."""
+    result = []
+    for cell in row._tr.findall(qn('w:tc')):
+        tables = []
+        for table in cell.findall(qn('w:tbl')):
+            clone = copy.deepcopy(table)
+            for node in clone.iter():
+                for attr in list(node.attrib):
+                    if attr.startswith(qn('w:rsid')) or attr in (qn('w14:paraId'), qn('w14:textId')):
+                        node.attrib.pop(attr)
+            for mark in list(clone.iter(qn('w:lastRenderedPageBreak'))):
+                mark.getparent().remove(mark)
+            tables.append(tostring(clone, method='c14n', exclusive=True))
+        result.append(tables)
+    return result
 
 
 def fit_numeric_cell_padding(cell, font_size):

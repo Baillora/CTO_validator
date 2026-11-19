@@ -6,10 +6,12 @@ import unittest
 
 from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
+from docx.enum.section import WD_SECTION_START
 from docx.enum.table import WD_ROW_HEIGHT_RULE
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.shared import Mm, Pt
 from docx.text.paragraph import Paragraph
 from lxml.etree import tostring
@@ -18,7 +20,7 @@ from sto.config import PRIMARY_FONT
 from sto.formatter import process_docx_document
 from sto.safe_text import is_inline_code_run
 from sto.templates_generator import build_title_page_doc, TITLE_DEFINITIONS
-from tests.test_audit_recheck import picture_bytes
+from tests.test_audit_recheck import equation, picture_bytes
 
 
 def report_document():
@@ -72,6 +74,164 @@ class ReportFormattingRecheckTests(unittest.TestCase):
         report = process_docx_document(source, target, work_type='lab', update_word=False, **options)
         self.assertEqual(source.read_bytes(), before)
         return Document(target), report
+
+    def test_soft_break_inside_hyperlink_preserves_the_whole_paragraph(self):
+        doc = report_document()
+        p = doc.add_paragraph('Начало контрольного абзаца. ')
+        link = OxmlElement('w:hyperlink')
+        address = 'https://example.org/method'
+        link.set(qn('r:id'), doc.part.relate_to(address, RT.HYPERLINK, is_external=True))
+        run = p.add_run('Методика\nизмерений')
+        link.append(run._r)
+        p._p.append(link)
+        p.add_run(' Конец контрольного абзаца.')
+        expected = p.text
+        for _ in range(2):
+            doc, _ = self.format(doc)
+            result = next(p for p in doc.paragraphs if p.text.startswith('Начало контрольного абзаца'))
+            self.assertEqual(result.text, expected)
+            self.assertEqual(result.hyperlinks[0].address, address)
+
+    def test_replace_title_keeps_formula_at_start_of_body(self):
+        doc = Document()
+        doc.add_paragraph('Министерство науки и высшего образования Российской Федерации')
+        doc.add_paragraph('ОТЧЕТ ПО ЛАБОРАТОРНОЙ РАБОТЕ')
+        doc.add_paragraph('Красноярск 2026')
+        formula = doc.add_paragraph()
+        formula.paragraph_format.page_break_before = True
+        equation(formula, 'E=mc²')
+        doc.add_paragraph('Последующий текст основной части.')
+        result, _ = self.format(doc, replace_title='lab')
+        p = next(p for p in result.paragraphs if p._p.xpath('.//m:oMath'))
+        self.assertEqual(p._p.xpath('.//m:t/text()'), ['E=mc²'])
+        self.assertTrue(p.paragraph_format.page_break_before)
+        self.assertEqual(p.text, '\t(1)')
+
+    def test_table_continuation_drops_only_identical_nested_headers(self):
+        for nested_text in ('Серия А', 'Серия Б'):
+            with self.subTest(nested_text=nested_text):
+                doc = report_document()
+                for index, value in enumerate(('Серия А', nested_text)):
+                    doc.add_paragraph('Таблица 1 – Измерения' if not index else 'Продолжение таблицы 1')
+                    table = doc.add_table(rows=2, cols=1)
+                    table.cell(0, 0).text = 'Результаты'
+                    nested = table.cell(0, 0).add_table(rows=1, cols=1).cell(0, 0).paragraphs[0]
+                    nested.add_run(value)
+                    nested._p.set(qn('w14:paraId'), f'1A23CF{index:02}')
+                    table.cell(1, 0).text = ('Первое измерение', 'Второе измерение')[index]
+                result, report = self.format(doc)
+                expected = 1 if nested_text == 'Серия А' else 2
+                self.assertEqual(len(result.tables), expected)
+                self.assertEqual(result._element.xpath('.//w:tbl//w:t[text()="Второе измерение"]/text()'),
+                                 ['Второе измерение'])
+                self.assertEqual([t.cell(0, 0).tables[0].cell(0, 0).text for t in result.tables],
+                                 ['Серия А'] if expected == 1 else ['Серия А', 'Серия Б'])
+                if expected == 2:
+                    self.assertTrue(any('отличающиеся вложенные таблицы' in msg for msg in report.warnings))
+
+    def test_code_preserves_tabs_after_two_passes(self):
+        doc = report_document()
+        doc.styles.add_style('Imported Code', WD_STYLE_TYPE.PARAGRAPH)
+        lines = ('all:', '\t@echo OK', 'data = "left\tright"')
+        for line in lines:
+            doc.add_paragraph(line, 'Imported Code')
+        for _ in range(2):
+            doc, _ = self.format(doc)
+            self.assertEqual(tuple(p.text for p in doc.paragraphs if p.style.name == 'Imported Code'), lines)
+
+    def test_formula_arguments_stay_in_expression_when_numbered(self):
+        doc = report_document()
+        expressions = ('σ = sin(2)', 'x = (2)', 'y = cos (3)')
+        for expression in expressions:
+            doc.add_paragraph(expression)
+            doc.add_paragraph('Значение показано на графике.')
+        for _ in range(2):
+            doc, _ = self.format(doc)
+            self.assertEqual([p.text for p in doc.paragraphs if '\t(' in p.text],
+                             [f'{expression}\t({i})' for i, expression in enumerate(expressions, 1)])
+
+    def test_page_fields_are_relocated_and_linked_footer_contents_survive(self):
+        from tests.test_word_com_regressions import simple_field
+
+        doc = report_document()
+        section = doc.sections[0]
+        section.different_first_page_header_footer = True
+        title_header = section.first_page_header.paragraphs[0]
+        title_header.add_run('Реквизит титула')
+        simple_field(title_header._p, ' PAGE ', '1')
+        regular_header = section.header.paragraphs[0]
+        run = regular_header.add_run('Реквизит документа')
+        for tag, value in (('fldChar', 'begin'), ('instrText', ' PA'), ('instrText', 'GE '),
+                           ('fldChar', 'separate'), ('t', '2'), ('fldChar', 'end'), ('t', ' сохранён')):
+            node = OxmlElement('w:' + tag)
+            if tag == 'fldChar':
+                node.set(qn('w:fldCharType'), value)
+            else:
+                node.text = value
+            run._r.append(node)
+        simple_field(regular_header._p, 'NUMPAGES', '2')
+        section.footer.paragraphs[0].add_run('Шифр протокола ЛР-27.')
+        simple_field(section.footer.paragraphs[0]._p, ' PAGE ', '2')
+        title_footer_p = section.first_page_footer.paragraphs[0]
+        title_footer_p.add_run('Подпись титула')
+        link = OxmlElement('w:hyperlink')
+        link.set(qn('r:id'), title_footer_p.part.relate_to('https://example.org', RT.HYPERLINK, is_external=True))
+        link.append(title_footer_p.add_run(' Ссылка')._r)
+        title_footer_p._p.append(link)
+        simple_field(title_footer_p._p, ' PAGE ', '1')
+        doc.add_section(WD_SECTION_START.NEW_PAGE)
+        doc.sections[1].different_first_page_header_footer = True
+        doc.add_paragraph('Вторая секция документа.')
+        for _ in range(2):
+            doc, _ = self.format(doc)
+            first, second = doc.sections
+            self.assertFalse(first.first_page_header._element.xpath('.//w:fldSimple'))
+            self.assertEqual(first.first_page_header.paragraphs[0].text, 'Реквизит титула')
+            self.assertFalse(first.header._element.xpath('.//w:fldChar'))
+            self.assertEqual(first.header._element.xpath('.//w:fldSimple/@w:instr'), ['NUMPAGES'])
+            self.assertEqual(first.header.paragraphs[0].text, 'Реквизит документа сохранён')
+            self.assertEqual(first.footer._element.xpath('.//w:fldSimple/@w:instr'), ['PAGE'])
+            self.assertEqual(first.footer.paragraphs[0].text, 'Шифр протокола ЛР-27.')
+            self.assertFalse(first.first_page_footer._element.xpath('.//w:fldSimple'))
+            self.assertEqual(second.first_page_footer._element.xpath('.//w:fldSimple/@w:instr'), ['PAGE'])
+            for section in (first, second):
+                p = section.first_page_footer.paragraphs[0]
+                self.assertEqual(p.text, 'Подпись титула Ссылка')
+                self.assertEqual(p.hyperlinks[0].address, 'https://example.org')
+
+    def test_a3_requires_materials_or_appendix(self):
+        for content, width in (('text', 210), ('table', 297), ('code', 297), ('appendix', 297)):
+            with self.subTest(content=content):
+                doc = report_document()
+                section = doc.sections[0]
+                section.page_width, section.page_height = Mm(297), Mm(420)
+                section._sectPr.pgSz.set(qn('w:code'), '8')
+                if content == 'table':
+                    doc.add_table(rows=1, cols=1).cell(0, 0).text = 'Результаты измерений'
+                elif content == 'code':
+                    doc.add_paragraph().add_run('print("OK")').font.name = 'Consolas'
+                elif content == 'appendix':
+                    doc.add_paragraph('ПРИЛОЖЕНИЕ А')
+                    doc.add_paragraph('Материалы')
+                doc.add_paragraph('Обычный текст работы.')
+                result, report = self.format(doc)
+                self.assertAlmostEqual(result.sections[0].page_width.mm, width, delta=.05)
+                if content == 'text':
+                    self.assertTrue(any('текст на A3 приведён к A4' in msg for msg in report.auto_fixed))
+                    self.assertIsNone(result.sections[0]._sectPr.pgSz.get(qn('w:code')))
+
+    def test_cyrillic_units_are_normalized_in_text_and_tables(self):
+        doc = report_document()
+        p = doc.add_paragraph('Длина 25')
+        p.add_run('мм, масса 2кг, время 3с.')
+        doc.add_paragraph('Таблица 1 – Параметры')
+        table = doc.add_table(rows=2, cols=1)
+        table.cell(0, 0).text = 'Значение'
+        table.cell(1, 0).text = '−12,5м/с'
+        result, report = self.format(doc)
+        self.assertTrue(any(p.text == 'Длина 25\u00a0мм, масса 2\u00a0кг, время 3\u00a0с.' for p in result.paragraphs))
+        self.assertEqual(result.tables[0].cell(1, 0).text, '−12,5\u00a0м/с')
+        self.assertTrue(any('ГОСТ 8.417' in msg for msg in report.auto_fixed))
 
     def test_sorting_updates_reference_beside_code_and_preserves_index(self):
         doc = report_document()
@@ -150,11 +310,12 @@ class ReportFormattingRecheckTests(unittest.TestCase):
     def test_numbered_headings_override_direct_spacing_and_font_flags(self):
         doc = report_document()
         for level, number in enumerate(('1', '1.1', '1.1.1', '1.1.1.1'), 1):
-            heading = doc.add_paragraph(f'{number} Название', f'Heading {level}')
+            heading = doc.add_paragraph(f'{number} название', f'Heading {level}')
             heading.paragraph_format.line_spacing = 2
             heading.runs[0].bold = level == 4
             heading.runs[0].italic = False
-            heading.runs[0].font.all_caps = False
+            heading.runs[0].font.all_caps = level > 1
+            heading.runs[0].font.small_caps = level > 1
             doc.add_paragraph('Этот абзац содержит результаты эксперимента.')
         result, _ = self.format(doc)
         headings = [p for p in result.paragraphs if p.text.startswith('1')]
@@ -162,6 +323,10 @@ class ReportFormattingRecheckTests(unittest.TestCase):
         for level, heading in enumerate(headings, 1):
             self.assertEqual(heading.paragraph_format.line_spacing, 1.0)
             self.assertEqual(heading.runs[0].bold, level != 4)
+            if level > 1:
+                self.assertTrue(heading.text.endswith(' Название'))
+                self.assertFalse(heading.runs[0].font.all_caps)
+                self.assertFalse(heading.runs[0].font.small_caps)
         self.assertTrue(headings[0].runs[0].font.all_caps)
         self.assertTrue(headings[-1].runs[0].italic)
 

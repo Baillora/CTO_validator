@@ -38,10 +38,10 @@ def finalize_formula_blocks(doc, items):
         if not protected:
             updated = re.sub(rf';[ \t]+(?={SYMBOL}\s*[-–—]\s*)', ';\n', value)
             replace_text(paragraph, updated)
-            if paragraph._p.xpath('.//w:br[not(@w:type) or @w:type="textWrapping"]'):
-                node = paragraph._p
+            node = paragraph._p
+            parts = split_paragraph_by_soft_breaks(node)
+            if len(parts) > 1:
                 parent, index = node.getparent(), node.getparent().index(node)
-                parts = split_paragraph_by_soft_breaks(node)
                 # Первый абзац сохраняет свою идентичность для проверки исправлений.
                 for child in list(node):
                     if child.tag != qn('w:pPr'):

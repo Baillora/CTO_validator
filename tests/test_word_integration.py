@@ -765,11 +765,14 @@ class WordIntegrationTests(unittest.TestCase):
             doc.save(source)
             report = process_docx_document(source, output, work_type='lab', update_word=True)
             self.assertTrue(report.stats['layout_checked'], report.warnings)
+            self.assertEqual(Document(output).tables[0].cell(1, 0).text, text)
             with self.open_in_word(output) as opened:
                 opened.Repaginate()
                 row = opened.Tables(1).Rows(2)
                 self.assertIn(int(row.HeightRule), (0, 1))  # wdRowHeightAuto / wdRowHeightAtLeast
-                paragraph = row.Cells(1).Range.Paragraphs(1)
+                cell = row.Cells(1)
+                self.assertEqual(cell.Range.Text.rstrip('\r\x07'), text)
+                paragraph = cell.Range.Paragraphs(1)
                 content = word_paragraph_text_range(paragraph)
                 self.assertEqual(content.Text, text)
                 self.assertEqual(float(content.Font.Size), 12)

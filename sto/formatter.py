@@ -33,8 +33,6 @@ try:
     from .xml_helpers import (
         is_list_paragraph,
         set_run_fonts,
-        add_page_number_to_footer,
-        clear_footer,
         suppress_hyphens,
         add_right_tab_stop,
         set_table_borders_and_styling,
@@ -43,6 +41,7 @@ try:
         remove_paragraph,
         has_drawing,
         has_omath,
+        has_significant_content,
         safe_xpath,
         clear_paragraph_borders,
         clear_style_borders,
@@ -65,8 +64,6 @@ except ImportError:
     from sto.xml_helpers import (
         is_list_paragraph,
         set_run_fonts,
-        add_page_number_to_footer,
-        clear_footer,
         suppress_hyphens,
         add_right_tab_stop,
         set_table_borders_and_styling,
@@ -75,6 +72,7 @@ except ImportError:
         remove_paragraph,
         has_drawing,
         has_omath,
+        has_significant_content,
         safe_xpath,
         clear_paragraph_borders,
         clear_style_borders,
@@ -288,14 +286,16 @@ def configure_document_styles(doc: Document):
         pass
 
 
-def setup_page_geometry_and_footers(doc: Document):
+def setup_page_geometry_and_footers(doc: Document, work_type=None):
     """
     Устанавливает размеры листа A4, поля по СТО (25/15/20/20 мм)
     и нижний колонтитул со сквозным номером страницы 12 pt (скрыт на 1-й странице).
-    Бережно сохраняет альбомную ориентацию и листы формата А3 (п. 7.1.1 СТО).
+    Сохраняет альбомную ориентацию и A3 для объектов, листингов и приложений.
     """
-    from .page_layout import section_zones, large_page_status
-    contexts = section_zones(doc, analyze_document_zones(doc))
+    from .page_layout import allows_a3, large_page_status, paper_format, section_contents
+    from .page_numbers import normalize_page_numbers
+
+    contexts, materials = section_contents(doc, analyze_document_zones(doc, work_type))
     # Односторонние листы с полями 25/15 мм не используют зеркальные поля.
     for mirror in list(doc.settings.element.findall(qn('w:mirrorMargins'))):
         doc.settings.element.remove(mirror)
@@ -305,35 +305,26 @@ def setup_page_geometry_and_footers(doc: Document):
             section.page_width = Mm(cfg.PAGE_WIDTH_MM)
         if section.page_height is None:
             section.page_height = Mm(cfg.PAGE_HEIGHT_MM)
+        original_size = (section.page_width, section.page_height)
         is_landscape = (section.orientation == WD_ORIENT.LANDSCAPE) or (section.page_width > section.page_height)
-        dims = sorted((section.page_width.mm, section.page_height.mm))
-        is_large_standard = any(all(abs(value - expected) < 2 for value, expected in zip(dims, size))
-                                for size in ((297, 420), (420, 594), (594, 841)))
-        is_a3 = (section.page_width.mm > 350.0 or section.page_height.mm > 350.0)
-
+        page_format = paper_format(section)
         large_status = large_page_status(section, contexts)
-        if large_status == 'body':
-            section.orientation = WD_ORIENT.LANDSCAPE if is_landscape else WD_ORIENT.PORTRAIT
-            section.page_width = Mm(297 if is_landscape else 210)
-            section.page_height = Mm(210 if is_landscape else 297)
-        elif large_status == 'mixed':
+        a3_allowed = allows_a3(section, contexts, materials)
+        section.orientation = WD_ORIENT.LANDSCAPE if is_landscape else WD_ORIENT.PORTRAIT
+        if large_status == 'mixed':
             doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
                 f'Секция {s_idx + 1}: A2/A1 содержит основной текст и приложение; отделите приложение отдельной секцией (СТО п. 7.1.1, 7.10.4). Формат сохранён, чтобы не обрезать приложение']
-        elif is_large_standard:
-            pass  # А3 (п. 7.1.1), А2/А1 для приложений (п. 7.10.4).
-        elif is_a3:
-            if is_landscape:
-                section.page_width = Mm(420.0)
-                section.page_height = Mm(297.0)
-            else:
-                section.page_width = Mm(297.0)
-                section.page_height = Mm(420.0)
-        elif is_landscape:
-            section.page_width = Mm(297.0)
-            section.page_height = Mm(210.0)
+        elif large_status == 'appendix':
+            pass
+        elif a3_allowed and (page_format == 'A3' or (
+                page_format == 'custom' and max(section.page_width.mm, section.page_height.mm) > 350)):
+            section.page_width = Mm(420 if is_landscape else 297)
+            section.page_height = Mm(297 if is_landscape else 420)
         else:
-            section.page_width = Mm(cfg.PAGE_WIDTH_MM)
-            section.page_height = Mm(cfg.PAGE_HEIGHT_MM)
+            section.page_width = Mm(cfg.PAGE_HEIGHT_MM if is_landscape else cfg.PAGE_WIDTH_MM)
+            section.page_height = Mm(cfg.PAGE_WIDTH_MM if is_landscape else cfg.PAGE_HEIGHT_MM)
+        if (section.page_width, section.page_height) != original_size:
+            section._sectPr.pgSz.attrib.pop(qn('w:code'), None)
 
         section.left_margin = Mm(cfg.MARGIN_LEFT_MM)
         section.right_margin = Mm(cfg.MARGIN_RIGHT_MM)
@@ -341,25 +332,12 @@ def setup_page_geometry_and_footers(doc: Document):
         section.bottom_margin = Mm(cfg.MARGIN_BOTTOM_MM)
         section.gutter = Mm(0)
 
-        # Титульный лист входит в нумерацию, но номер на нем не ставится (п. 7.2.2)
-        # Применяется ТОЛЬКО к первой секции документа, чтобы на остальных секциях номера не пропадали
-        is_first_section = (s_idx == 0)
-        section.different_first_page_header_footer = is_first_section
         section.footer_distance = Mm(12.0)
 
         # PAGE сам по себе не отменяет перезапуск нумерации в секции.
         for numbering in section._sectPr.findall(qn('w:pgNumType')):
             numbering.attrib.pop(qn('w:start'), None)
             numbering.set(qn('w:fmt'), 'decimal')
-
-        # Обычный колонтитул - строго 12 pt Liberation Serif
-        add_page_number_to_footer(section.footer, cfg.PRIMARY_FONT, cfg.FONT_SIZE_FOOTER)
-        if doc.settings.odd_and_even_pages_header_footer:
-            add_page_number_to_footer(section.even_page_footer, cfg.PRIMARY_FONT, cfg.FONT_SIZE_FOOTER)
-
-        # Колонтитул первой страницы чист только для титульного листа (п. 7.2.2)
-        if is_first_section:
-            clear_footer(section.first_page_footer)
 
         # Вертикальное выравнивание по умолчанию строго по верхнему краю (top)
         sectPr = section._sectPr
@@ -381,6 +359,8 @@ def setup_page_geometry_and_footers(doc: Document):
             vAlign.set(qn('w:val'), 'top')
             sectPr.append(vAlign)
 
+    normalize_page_numbers(doc)
+
 
 
 RE_TABLE_CONTINUATION = re.compile(
@@ -397,6 +377,8 @@ def merge_split_tables(doc: Document):
     «Продолжение/Окончание таблицы N», удаляет промежуточные надписи и дублирующиеся
     строки шапки во второй части, сшивает строки в единую таблицу.
     """
+    from .tables import nested_header_tables
+
     body_elm = getattr(doc._body, '_element', None)
     if body_elm is None:
         return
@@ -481,27 +463,33 @@ def merge_split_tables(doc: Document):
                         i += 1
                         continue
 
-                header_rows_to_skip = 0
-                if len(t1.rows) > 0 and len(t2.rows) > 0:
-                    r1_0 = [c.text.strip() for c in t1.rows[0].cells]
-                    r2_0 = [c.text.strip() for c in t2.rows[0].cells]
-                    if r1_0 == r2_0:
-                        header_rows_to_skip = 1
-                        if detect_header_row_count(t1) > 1 and detect_header_row_count(t2) > 1:
-                            r1_1 = [c.text.strip() for c in t1.rows[1].cells]
-                            r2_1 = [c.text.strip() for c in t2.rows[1].cells]
-                            if r1_1 == r2_1:
-                                header_rows_to_skip = 2
-
-                # Повторная шапка с одинаковым текстом может содержать другие
-                # изображения, поля или метки диапазонов. Не удаляем её вслепую.
-                if any(row._tr.xpath('.//w:drawing | .//w:pict | .//w:object | .//m:oMath | '
-                                     './/w:fldSimple | .//w:fldChar | .//w:bookmarkStart | '
-                                     './/w:bookmarkEnd | .//w:hyperlink | .//w:sdt | '
-                                     './/w:ins | .//w:del | .//w:footnoteReference | .//w:commentReference')
-                       for row in t2.rows[:header_rows_to_skip]):
+                if any(node.tag not in (qn('w:tblPr'), qn('w:tblGrid'), qn('w:tr')) for node in tbl2_elm):
                     doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
-                        'Повторная шапка содержит объекты/поля/закладки; части таблицы сохранены раздельно']
+                        'Продолжение содержит строки в дополнительных контейнерах; части таблицы сохранены раздельно']
+                    i += 1
+                    continue
+
+                header_rows_to_skip = 0
+                conflict = None
+                for first_row, continued_row in zip(t1.rows[:detect_header_row_count(t1)],
+                                                    t2.rows[:detect_header_row_count(t2)]):
+                    if [c.text.strip() for c in first_row.cells] != [c.text.strip() for c in continued_row.cells]:
+                        break
+                    if continued_row._tr.xpath(
+                            './/w:drawing | .//w:pict | .//w:object | .//m:oMath | .//m:oMathPara | '
+                            './/w:fldSimple | .//w:fldChar | .//w:instrText | .//w:bookmarkStart | '
+                            './/w:bookmarkEnd | .//w:hyperlink | .//w:sdt | .//w:ins | .//w:del | '
+                            './/w:moveFrom | .//w:moveTo | .//w:sym | .//w:footnoteReference | '
+                            './/w:endnoteReference | .//w:commentReference | .//w:commentRangeStart | .//w:commentRangeEnd'):
+                        conflict = 'Повторная шапка содержит объекты, поля или метки диапазонов'
+                        break
+                    if nested_header_tables(first_row) != nested_header_tables(continued_row):
+                        conflict = 'Повторная шапка содержит отличающиеся вложенные таблицы'
+                        break
+                    header_rows_to_skip += 1
+                if conflict:
+                    doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
+                        f'{conflict}; части таблицы сохранены раздельно']
                     i += 1
                     continue
 
@@ -1398,7 +1386,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     create_empty_spacer(p, 'after', doc)
                 continue
 
-            # ЛИСТИНГИ КОДА (п. 2.1: 10 пт Consolas, 0 отступ)
+            # Листинг сохраняет исходные пробелы и символы табуляции.
             if p_type == ParagraphType.CODE_BLOCK:
                 p.paragraph_format.first_line_indent = Mm(0)
                 p.paragraph_format.left_indent = Mm(0)
@@ -1406,17 +1394,6 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(0)
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                for tab_elm in p._element.xpath('.//w:r/w:tab'):
-                    try:
-                        parent_r = tab_elm.getparent()
-                        t_space = OxmlElement('w:t')
-                        t_space.set(qn('xml:space'), 'preserve')
-                        t_space.text = '    '
-                        parent_r.insert(parent_r.index(tab_elm), t_space)
-                        parent_r.remove(tab_elm)
-                    except Exception:
-                        debug_exception()
-                        pass
                 for run in p.runs:
                     set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
                 apply_latin_italics(p, units_upright=False)
@@ -1526,7 +1503,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         break
 
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True, all_caps=False)
                 continue
 
             # ЗАГОЛОВОК 3 УРОВНЯ (1.1.1 Наименование или А.1.1)
@@ -1554,7 +1531,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                         break
 
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=True, all_caps=False)
                 continue
 
             # ЗАГОЛОВОК 4 УРОВНЯ / ПУНКТА (1.1.1.1 Наименование, п. 7.4.11 СТО: курсив, НЕ жирный, абзацный отступ, без точки)
@@ -1586,7 +1563,8 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     if ol is not None:
                         p_pPr.remove(ol)
                 for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=False, italic=True)
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN,
+                                  bold=False, italic=True, all_caps=False)
                 continue
 
             # ЛИСТ-РАЗДЕЛИТЕЛЬ «ПРИЛОЖЕНИЯ» (п. 7.10.8 СТО)
@@ -1771,6 +1749,9 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ФОРМУЛА (п. 7.5.1, 7.5.2)
             # Формула с абзацного отступа, номер строго у правого поля через знак табуляции (\t)
             if p_type == ParagraphType.FORMULA:
+                from .formula_checks import formula_label, formula_number_match, last_math_child
+                from .validation_helpers import read_visible_text
+
                 # Проверка: если следующая строка - тоже формула, разделяем запятой (п. 7.5.8 СТО)
                 next_is_formula = False
                 for next_i in range(idx + 1, len(classified_items)):
@@ -1780,27 +1761,21 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                             next_is_formula = True
                         break
 
-                if not has_omath(p):
-                    # Текстовая формула: ищем номер в скобках в конце и заменяем пробелы на \t
-                    m_num = re.search(r'\s*(\((?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\))\s*$', p.text)
-                    if m_num:
-                        num_str = m_num.group(1)
-                        body_text = p.text[:m_num.start()].rstrip()
-                        if next_is_formula and not body_text.endswith(','):
-                            body_text = body_text.rstrip(';.') + ','
-                        replace_text(p, f"{body_text}\t{num_str}")
-                    else:
-                        if next_is_formula and not p.text.rstrip().endswith(','):
-                            replace_text(p, p.text.rstrip().rstrip(';.') + ',')
-                elif p.runs:
-                    # Если формула набрана в OMML, а в последнем run указан её номер через пробелы
+                math = last_math_child(p)
+                if math is None:
+                    value = read_visible_text(p)
+                    number = formula_number_match(value)
+                    body_text = (value[:number.start()] if number else value).rstrip()
+                    if next_is_formula and not body_text.endswith(','):
+                        body_text = body_text.rstrip(';.') + ','
+                    replace_text(p, body_text + ('\t' + number['label'] if number else ''))
+                elif p.runs and p.runs[-1]._r in math.itersiblings():
+                    # Меняем только фрагмент после OMML, сохраняя пробелы перед выражением.
                     last_run = p.runs[-1]
-                    if last_run.text and re.search(r'\(\s*(?:\d+(?:\.\d+)?|[А-Я]\.\d+)\s*\)\s*$', last_run.text):
-                        replace_text(last_run, re.sub(
-                            r'\s*(\(\s*(?:\d+(?:\.\d+)?|[А-Я]\.\d+)\s*\))\s*$',
-                            r'\t\1',
-                            last_run.text
-                        ))
+                    number = formula_label(p)
+                    local_number = formula_number_match(last_run.text)
+                    if number and local_number and ('\t' not in number['space'] or '\t' in local_number['space']):
+                        replace_text(last_run, last_run.text[:local_number.start()] + '\t' + local_number['label'])
 
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.line_spacing = 1.0
@@ -2030,8 +2005,9 @@ def replace_title_page(doc: Document, template_type: str, report=None, title_inf
         from sto.classifier import structural_title
 
     year_idx = -1
+    from .validation_helpers import read_visible_text
+
     for i, p in enumerate(doc.paragraphs):
-        from .validation_helpers import read_visible_text
         t = read_visible_text(p).strip()
         t_upper = t.upper()
         if (re.match(r'^(?:(?:ИНДИВИДУАЛЬНОЕ|ТЕХНИЧЕСКОЕ)\s+)?ЗАДАНИЕ(?:\s|$)', t_upper)
@@ -2053,7 +2029,7 @@ def replace_title_page(doc: Document, template_type: str, report=None, title_inf
                 if (node.xpath('./w:pPr/w:framePr')
                         and cand.text.startswith('* Указываются')):
                     continue
-                if not cand.text.strip() and not node.xpath('.//w:drawing | .//w:pict | .//w:object'):
+                if not read_visible_text(cand).strip() and not has_significant_content(cand, include_breaks=False):
                     continue
                 first_kept_p = cand
             first_kept_elm = node
@@ -2373,7 +2349,7 @@ def process_docx_document(
         apply_figure_layout(doc, figure_layout, report)
 
     # 2. Настройка геометрии полей и нижнего колонтитула (12 pt)
-    setup_page_geometry_and_footers(doc)
+    setup_page_geometry_and_footers(doc, work_type)
 
     # 2b. Сшивание ранее разорванных таблиц
     merge_split_tables(doc)

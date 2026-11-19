@@ -221,9 +221,10 @@ class CourseworkRegressionTests(unittest.TestCase):
         with patch.object(cfg, 'DEBUG_MODE', True), contextlib.redirect_stdout(log):
             output, _ = self.format(doc)
         p = next(p for p in output.paragraphs if p.text.startswith('SELECT'))
-        self.assertEqual(p.text, 'SELECT    1;')
+        self.assertEqual(p.text, 'SELECT\t1;')
         self.assertTrue(p._p.xpath('./w:pPr/w:tabs/w:tab'))
-        self.assertFalse(p._p.xpath('./w:pPr/w:tabs/w:t | ./w:r/w:tab'))
+        self.assertEqual(len(p._p.xpath('./w:r/w:tab')), 1)
+        self.assertFalse(p._p.xpath('./w:pPr/w:tabs/w:t'))
         self.assertNotIn('NameError', log.getvalue())
 
     def test_toc_control_is_preserved_during_normalization(self):

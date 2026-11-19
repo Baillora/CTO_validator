@@ -29,14 +29,18 @@ class BibliographySortRecheckTests(unittest.TestCase):
         earlier = 'Иванов, И. И. Книга. – Москва : Наука, 2015. – 100 с.'
         self.assertEqual(sort_bibliography([translation, earlier], 'chrono'), [earlier, translation])
 
-    def test_foreign_chronology_ignores_access_date(self):
-        earlier = format_foreign('Earlier', authors=['Smith, J.'], year='2020',
-                                 url='https://example.org', access_date='01.01.2026')
-        later = format_foreign('Later', authors=['Smith, J.'], year='2025')
-        for label in ('accessed', 'access date', 'date of access'):
-            with self.subTest(label=label):
-                entry = earlier.replace('accessed', label)
-                self.assertEqual(sort_bibliography([later, entry], 'chrono'), [entry, later])
+    def test_chronological_mode_uses_publication_year_and_keeps_foreign_row_alphabetical(self):
+        old = 'Яковлев, Я. Я. Книга. – Москва : Наука, 1990. – 2000 с. – ISBN 978-5-2015-1234-5.'
+        new = 'Абрамов, А. А. Статья. – 1995. – № 1998. – С. 2111–2115.'
+        foreign_a = format_foreign('Handbook', authors=['Adams, A.'], year='2020')
+        foreign_b = format_foreign('Introduction', authors=['Brown, B.'], year='2005')
+        self.assertEqual(sort_bibliography([new, foreign_b, old, foreign_a], 'chrono'),
+                         [old, new, foreign_a, foreign_b])
+
+    def test_chronological_order_ignores_web_access_date(self):
+        old = format_web_resource('Языки', 'https://example.org/1994', '01.01.2026', year='1990')
+        new = format_web_resource('Азбука', 'https://example.org/2012', '01.01.2005', year='1995')
+        self.assertEqual(sort_bibliography([new, old], 'chrono'), [old, new])
 
     def test_alphabet_and_chronology_preserve_required_groups(self):
         official = format_law('Об образовании', number='273-ФЗ', year='2025')

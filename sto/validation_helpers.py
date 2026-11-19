@@ -132,8 +132,10 @@ def normalize_title(text):
 
 
 def has_unit_spacing_issue(text):
-    text = re.sub(r'(?:https?://|www\.)\S+|\S+@\S+', '', text)
-    return bool(re.search(r'\d[%‰]|\d°[CFС]\b|°[ \t]+[CFС]\b', text))
+    from .typography import normalize_unit_spacing
+
+    equivalent_spaces = str.maketrans({'\u00a0': ' ', '\u202f': ' '})
+    return text.translate(equivalent_spaces) != normalize_unit_spacing(text).translate(equivalent_spaces)
 
 
 def extract_appendix_references(text):

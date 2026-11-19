@@ -1,12 +1,57 @@
 """Консервативная сверка символов и пояснений (СТО 7.5.5–7.5.7)."""
 import re
+from types import SimpleNamespace
 from docx.oxml.ns import qn
+from .validation_helpers import read_visible_text
 
 SYMBOL = r'[A-Za-zΑ-Ωα-ω](?:_[A-Za-z0-9]+|[₀-₉]+)?'
 KNOWN = {'sin', 'cos', 'tan', 'tg', 'ctg', 'ln', 'log', 'exp', 'lim', 'max', 'min', 'sqrt', 'pi'}
+TRAILING_LABEL = re.compile(r'(?P<space>[ \t\u00a0\u202f]*)(?P<label>\(\s*(?P<number>\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\))\s*$')
+MATH_FUNCTION_END = re.compile(r'\b(?:' + '|'.join(sorted(KNOWN)) + r')$', re.I)
 PROSE_WORDS = {'let', 'if', 'for', 'be', 'is', 'are', 'was', 'the', 'and', 'or', 'not',
                'in', 'on', 'at', 'by', 'to', 'of', 'as', 'we', 'an', 'it', 'so', 'say'}
 SUB = str.maketrans('₀₁₂₃₄₅₆₇₈₉', '0123456789')
+
+
+def formula_number_match(text):
+    """Отделяет номер после выражения или самостоятельный номер рядом с OMML."""
+    match = TRAILING_LABEL.search(text)
+    if match is None:
+        return None
+    expression = text[:match.start()].rstrip()
+    if expression:
+        space = match['space']
+        if not space or expression[-1] in '=+−-±*/^×·⋅(<≤≥>≈≠':
+            return None
+        if len(space) == 1 and space != '\t' and MATH_FUNCTION_END.search(expression):
+            return None
+    return match
+
+
+def last_math_child(paragraph):
+    """Последний верхнеуровневый элемент с математическим объектом."""
+    return next((node for node in reversed(paragraph._p)
+                 if node.tag == qn('m:oMathPara') or next(node.iter(qn('m:oMath')), None) is not None), None)
+
+
+def formula_label(paragraph):
+    math = last_math_child(paragraph)
+    text = (read_visible_text(paragraph) if math is None else
+            ''.join(read_visible_text(SimpleNamespace(_element=node)) for node in math.itersiblings()))
+    return formula_number_match(text)
+
+
+def formula_number(paragraph):
+    number = formula_label(paragraph)
+    return number['number'] if number else None
+
+
+def formula_expression(paragraph, text):
+    """Убирает только номер, распознанный во внешнем тексте абзаца."""
+    number = formula_label(paragraph)
+    if number is not None and text.rstrip().endswith(number['label']):
+        return text.rstrip()[:-len(number['label'])].rstrip()
+    return text
 
 
 def normalize_symbol(value):
@@ -44,8 +89,7 @@ def is_inline_math(paragraph):
     """Математический объект среди слов предложения, а не отдельная формула."""
     if not paragraph._p.xpath('.//m:oMath'):
         return False
-    from .validation_helpers import read_visible_text
-    external = re.sub(r'\(\s*(?:\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\)\s*$', '', read_visible_text(paragraph))
+    external = formula_expression(paragraph, read_visible_text(paragraph))
     # Краткая библиографическая отсылка возле отдельного выражения не
     # превращает его в предложение с математической вставкой.
     external = re.sub(r'(?:\bпо\s+(?:источнику|данным)\s*)?\[[^\[\]]+\][.;]?\s*$', '', external, flags=re.I)
@@ -73,10 +117,8 @@ def check_formula_definitions(items, report):
     for index, (paragraph, zone, kind, meta) in enumerate(items):
         if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX'):
             continue
-        text = symbol_text(paragraph)
-        number = re.search(r'\(([^)]+)\)\s*$', text)
-        label = number.group(1) if number else str(index + 1)
-        text = re.sub(r'\([А-ЯA-Z]?\.?\d+(?:\.\d+)*\)\s*$', '', text)
+        label = formula_number(paragraph) or str(index + 1)
+        text = formula_expression(paragraph, symbol_text(paragraph))
         # Многобуквенные идентификаторы неоднозначны: en может быть e*n или именем.
         words = re.findall(r'[A-Za-zΑ-Ωα-ω]{2,}', re.sub(r'_[A-Za-z0-9]+', '', text))
         ambiguous = any(word.casefold() not in KNOWN for word in words) or bool(re.search(r'[А-Яа-яЁё]', text))

@@ -196,7 +196,8 @@ def set_run_fonts(run, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.F
 
         # Прямое значение переопределяет и старый w:val="0", и стиль Word.
         for name, enabled in (('w:b', bold), ('w:bCs', bold), ('w:i', italic),
-                              ('w:iCs', italic), ('w:caps', all_caps)):
+                              ('w:iCs', italic), ('w:caps', all_caps),
+                              ('w:smallCaps', False if all_caps is not None else None)):
             if enabled is None:
                 continue
             flag = rPr.find(qn(name))
@@ -339,8 +340,10 @@ def clear_footer(footer):
     # 2. Старый pPr может содержать смещение, текстовую рамку или нумерацию.
     for child in list(p_elm):
         p_elm.remove(child)
+    _format_page_number_paragraph(footer.paragraphs[0])
 
-    p = footer.paragraphs[0]
+
+def _format_page_number_paragraph(p):
     try:
         p.style = 'Footer'
         # Рамка из исходного Footer или его родительского стиля также смещает
@@ -370,13 +373,20 @@ def clear_footer(footer):
 
 
 def add_page_number_to_footer(footer, font_name: str = cfg.PRIMARY_FONT, size_pt: float = cfg.FONT_SIZE_FOOTER):
-    """
-    Добавляет динамический номер страницы (PAGE) в нижний колонтитул
-    строго шрифтом 12 pt с гарантией сохранения размера при пересчете полей Word
-    и полной очисткой от старых номеров, sdt-блоков и дублирующих абзацев.
-    """
-    clear_footer(footer)
-    p = footer.paragraphs[0]
+    """Ставит одно поле PAGE по центру после сохранённого текста колонтитула."""
+    from .page_numbers import remove_page_numbers
+
+    root = footer._element
+    remove_page_numbers(root)
+    last = root[-1] if len(root) else None
+    if (last is not None and last.tag == qn('w:p') and not ''.join(last.itertext()).strip()
+            and not has_significant_content(last)):
+        for child in list(last):
+            last.remove(child)
+        p = footer.paragraphs[-1]
+    else:
+        p = footer.add_paragraph()
+    _format_page_number_paragraph(p)
 
     half_points = str(int(size_pt * 2))  # 12.0 pt -> 24 half-points
 
@@ -749,17 +759,20 @@ def set_table_width(table, width_mm: float = cfg.CONTENT_WIDTH_MM):
             offset += count
 
 
-def has_significant_content(paragraph):
+def has_significant_content(paragraph, *, include_breaks=True):
     """Нетекстовые данные и авторские разрывы, которые нельзя считать пустотой."""
-    return bool(safe_xpath(paragraph,
-        './/w:sectPr | .//w:object | .//w:sdt | .//w:drawing | .//w:pict | '
+    content = (
+        './/w:object | .//w:sdt | .//w:drawing | .//w:pict | .//w:hyperlink | '
         './/m:oMath | .//m:oMathPara | .//w:fldSimple | .//w:fldChar | .//w:instrText | '
         './/w:footnoteReference | .//w:endnoteReference | .//w:footnoteRef | .//w:endnoteRef | '
         './/w:bookmarkStart | .//w:bookmarkEnd | .//w:commentReference | '
         './/w:commentRangeStart | .//w:commentRangeEnd | .//w:permStart | .//w:permEnd | '
-        './/w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sym | .//w:altChunk | '
-        './/w:br[@w:type="page" or @w:type="column"] | '
-        './w:pPr/w:pageBreakBefore[not(@w:val="0" or @w:val="false" or @w:val="off")]'))
+        './/w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sym | .//w:altChunk'
+    )
+    if include_breaks:
+        content += (' | .//w:sectPr | .//w:br[@w:type="page" or @w:type="column"] | '
+                    './w:pPr/w:pageBreakBefore[not(@w:val="0" or @w:val="false" or @w:val="off")]')
+    return bool(safe_xpath(paragraph, content))
 
 
 def remove_paragraph(paragraph):
@@ -855,49 +868,54 @@ def normalize_numbering_bullet_markers(doc):
 
 
 def split_paragraph_by_soft_breaks(p_elm) -> List[Any]:
-    """
-    Разделяет параграф <w:p> по мягким переносам строк <w:br/> на отдельные параграфы <w:p>,
-    сохраняя свойства параграфа (w:pPr) и свойства фрагментов текста (w:rPr).
-    Исключает разрывы страниц (w:br w:type="page").
-    """
-    brs = p_elm.xpath('.//w:br[not(@w:type) or @w:type="textWrapping"]')
-    if not brs:
+    """Строит копии абзаца по открытым Shift+Enter, сохраняя вложенные контейнеры."""
+    breaks = set(p_elm.xpath('./w:r/w:br[not(@w:type) or @w:type="textWrapping"]'))
+    if not breaks or p_elm.xpath('./w:pPr/w:sectPr | ./w:pPr/w:pPrChange | .//w:fldChar | .//w:instrText'):
         return [p_elm]
 
-    orig_pPr = p_elm.pPr
+    def new_paragraph(first=False):
+        paragraph = OxmlElement('w:p')
+        paragraph.attrib.update(p_elm.attrib)
+        if not first:
+            for key in ('w14:paraId', 'w14:textId'):
+                paragraph.attrib.pop(qn(key), None)
+        if p_elm.pPr is not None:
+            props = copy.deepcopy(p_elm.pPr)
+            if not first:
+                props._remove_pageBreakBefore()
+            paragraph.append(props)
+        return paragraph
+
+    def new_run(old_run):
+        run = OxmlElement('w:r')
+        run.attrib.update(old_run.attrib)
+        if old_run.rPr is not None:
+            run.append(copy.deepcopy(old_run.rPr))
+        return run
+
     result_ps = []
-    cur_p = OxmlElement('w:p')
-    if orig_pPr is not None:
-        cur_p.append(copy.deepcopy(orig_pPr))
-
-    for child in list(p_elm):
-        if child.tag.endswith('}pPr'):
+    cur_p = new_paragraph(first=True)
+    for child in p_elm:
+        if child.tag == qn('w:pPr'):
             continue
-        if child.tag.endswith('}r'):
-            rPr = child.rPr
-            cur_r = OxmlElement('w:r')
-            if rPr is not None:
-                cur_r.append(copy.deepcopy(rPr))
-            for sub in list(child):
-                if sub.tag.endswith('}rPr'):
-                    continue
-                if sub.tag.endswith('}br') and (not sub.get(qn('w:type')) or sub.get(qn('w:type')) == 'textWrapping'):
-                    if len(cur_r) > (1 if rPr is not None else 0):
-                        cur_p.append(cur_r)
-                    result_ps.append(cur_p)
-                    cur_p = OxmlElement('w:p')
-                    if orig_pPr is not None:
-                        cur_p.append(copy.deepcopy(orig_pPr))
-                    cur_r = OxmlElement('w:r')
-                    if rPr is not None:
-                        cur_r.append(copy.deepcopy(rPr))
-                else:
-                    cur_r.append(sub)
-            if len(cur_r) > (1 if rPr is not None else 0):
-                cur_p.append(cur_r)
-        else:
-            cur_p.append(child)
+        if child.tag != qn('w:r'):
+            cur_p.append(copy.deepcopy(child))
+            continue
 
+        cur_r = new_run(child)
+        property_count = len(cur_r)
+        for sub in child:
+            if sub.tag == qn('w:rPr'):
+                continue
+            if sub in breaks:
+                if len(cur_r) > property_count:
+                    cur_p.append(cur_r)
+                result_ps.append(cur_p)
+                cur_p, cur_r = new_paragraph(), new_run(child)
+            else:
+                cur_r.append(copy.deepcopy(sub))
+        if len(cur_r) > property_count:
+            cur_p.append(cur_r)
     result_ps.append(cur_p)
     return result_ps
 

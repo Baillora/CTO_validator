@@ -113,25 +113,25 @@ def test_report_categories():
 
 
 def test_footer_cleanup():
-    print("\n=== ТЕСТ 4: ОЧИСТКА НИЖНЕГО КОЛОНТИТУЛА (ДУБЛИКАТЫ И SDT) ===")
+    print("\n=== ТЕСТ 4: ОБНОВЛЕНИЕ НОМЕРА С СОХРАНЕНИЕМ КОЛОНТИТУЛА ===")
     from sto.xml_helpers import clear_footer
     doc = Document()
     sec = doc.sections[0]
     footer = sec.footer
-    # Добавляем тестовые элементы в колонтитул
-    footer.add_paragraph("Старый номер 1")
-    footer.add_paragraph("Второй абзац")
+    footer.paragraphs[0].text = "Реквизит документа"
+    old_number = OxmlElement('w:fldSimple')
+    old_number.set(qn('w:instr'), r' PAGE \* MERGEFORMAT ')
+    footer.add_paragraph()._p.append(old_number)
     sdt_elm = OxmlElement('w:sdt')
     footer._element.append(sdt_elm)
     assert len(footer.paragraphs) >= 2
     assert len(footer._element.xpath('.//w:sdt')) >= 1
 
-    # Now run add_page_number_to_footer
     add_page_number_to_footer(footer)
 
-    assert len(footer.paragraphs) == 1, f"Expected 1 paragraph in footer, got {len(footer.paragraphs)}"
-    assert len(footer._element.xpath('.//w:sdt')) == 0, "sdt element not purged from footer!"
-    assert len(footer._element.xpath('.//w:fldSimple')) == 1, "Expected exactly 1 fldSimple in footer"
+    assert footer.paragraphs[0].text == "Реквизит документа"
+    assert len(footer._element.xpath('.//w:sdt')) == 1
+    assert footer._element.xpath('.//w:fldSimple/@w:instr') == ['PAGE']
 
     # Also test first_page_footer cleanup
     first_footer = sec.first_page_footer
@@ -142,7 +142,7 @@ def test_footer_cleanup():
     assert len(first_footer.paragraphs) == 1, "Expected 1 paragraph in first_footer"
     assert len(first_footer._element.xpath('.//w:sdt')) == 0, "sdt not purged from first_page_footer!"
     assert first_footer.paragraphs[0].text == "", "first_page_footer paragraph not empty!"
-    print("✓ Тест очистки колонтитула пройден (очищены паразитные поля и SDT)!")
+    print("✓ При обновлении номера сохранены реквизит и элемент управления!")
 
 
 def test_tabs_and_figure_spacers():

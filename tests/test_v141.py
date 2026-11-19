@@ -158,7 +158,7 @@ class V141Tests(unittest.TestCase):
         for word in ('DNS', 'IP', 'HTTP'):
             self.assertTrue(out._element.xpath(f'.//w:r[w:t="{word}"]/w:rPr/w:i[@w:val="1"]'))
 
-    def test_even_and_odd_page_numbers_are_both_replaced(self):
+    def test_even_and_odd_footers_keep_text_and_receive_page_numbers(self):
         doc = self.doc()
         doc.settings.odd_and_even_pages_header_footer = True
         doc.sections[0].even_page_footer.paragraphs[0].text = 'Старый чётный колонтитул'
@@ -171,8 +171,8 @@ class V141Tests(unittest.TestCase):
         for section in out.sections:
             for footer in (section.footer, section.even_page_footer):
                 self.assertEqual(len(footer._element.xpath('.//w:fldSimple[@w:instr="PAGE"]')), 1)
-                self.assertNotIn('Старый', footer._element.xml)
-                self.assertNotIn('Другой', footer._element.xml)
+        self.assertEqual(out.sections[0].even_page_footer.paragraphs[0].text, 'Старый чётный колонтитул')
+        self.assertEqual(out.sections[1].even_page_footer.paragraphs[0].text, 'Другой старый колонтитул')
         self.assertFalse(out.sections[0].first_page_footer._element.xpath('.//w:fldSimple'))
 
     def test_project_even_footer_gets_eskd_stamp(self):
