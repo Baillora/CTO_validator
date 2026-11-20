@@ -40,7 +40,10 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          python -m pip install -r requirements.txt ".[gui]"
+
+      - name: Проверка графической оболочки и запуска из консоли
+        run: python -m unittest tests.test_gui -v
 
       - name: Генерация шаблонов титульных листов
         shell: pwsh

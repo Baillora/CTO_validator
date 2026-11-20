@@ -266,7 +266,9 @@ def process_batch(
     fit_title: bool = False,
     renumber_appendices: bool = False,
     figure_layout: dict = None,
-    auto_layout: bool = True
+    auto_layout: bool = True,
+    *,
+    outputs=None
 ) -> bool:
     """
     Выполняет пакетную обработку всех документов DOCX в указанной папке
@@ -393,6 +395,8 @@ def process_batch(
 
     print("\n" + colorize_report_text(summary_text))
     print(f"\n{green('✓')} Сводный пакетный отчет сохранен в: {summary_path}\n")
+    if outputs is not None:
+        outputs['report'] = os.path.abspath(summary_path)
     return success_count == len(docx_files)
 
 
@@ -641,26 +645,7 @@ def interactive_mode():
         pass
 
 
-def main():
-    if hasattr(sys.stdout, 'reconfigure'):
-        try:
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        except Exception:
-            debug_exception()
-            pass
-    if hasattr(sys.stderr, 'reconfigure'):
-        try:
-            sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-        except Exception:
-            debug_exception()
-            pass
-
-    VALID_TYPES = [
-        'bachelor', 'master', 'specialist', 'spo', 'spo_project', 'spo_work', 'nkr', 'nkr_dissertation', 'kp', 'kr',
-        'report', 'practice', 'nir', 'referat', 'control',
-        'rgr', 'esse', 'lab', 'prac'
-    ]
-
+def create_parser():
     parser = argparse.ArgumentParser(
         prog="sto",
         description=f"Автоматическое форматирование DOCX документов по стандарту СТО 7.5.04–2019 v{__version__} (СибГУ им. М.Ф. Решетнева)",
@@ -677,17 +662,20 @@ def main():
         version=f"sto {__version__} (СТО 7.5.04–2019 СибГУ)",
         help="Показать версию программы и выйти"
     )
+    parser.add_argument('--gui', action='store_true', help='Открыть графическое окно')
+    parser.add_argument('--interactive', action='store_true',
+                        help='Открыть консольное меню при запуске без исходного файла')
     parser.add_argument("input_path", nargs="?", default=None, help="Путь к исходному DOCX файлу или папке для пакетной обработки")
     parser.add_argument("output_path", nargs="?", default=None, help="Путь для сохранения результата (или выходная папка при пакетном режиме)")
     parser.add_argument(
         "--type", "-t",
-        choices=VALID_TYPES + ["dp"],
+        choices=cfg.WORK_TYPE_CODES,
         default=None,
         help="Тип студенческой работы по Таблице 5.1 СТО"
     )
     parser.add_argument(
         "--replace-title",
-        choices=VALID_TYPES + ["dp"],
+        choices=cfg.WORK_TYPE_CODES,
         default=None,
         help="Заменить титульный лист на эталонный шаблон по СТО (Приложения Б–М)"
     )
@@ -764,7 +752,21 @@ def main():
     parser.add_argument('-d', '--debug', action='store_true', help='Подробная диагностика и стектрейсы')
     parser.add_argument('--inline-figures', action='store_true', help='Преобразовать отдельные плавающие рисунки с подписями во встроенные')
     parser.add_argument('--check-update', action='store_true', help='Проверить новую версию на GitHub')
-    args = parser.parse_args()
+    return parser
+
+
+def run_cli(argv, *, outputs=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            try:
+                stream.reconfigure(encoding='utf-8', errors='replace',
+                                   line_buffering=outputs is not None or getattr(stream, 'line_buffering', False))
+            except (AttributeError, OSError, ValueError):
+                debug_exception()
+    parser = create_parser()
+    args = parser.parse_args(argv)
+    if args.gui:
+        parser.error('--gui запускается отдельно, без аргументов обработки')
     cfg.DEBUG_MODE = args.debug
     if cfg.DEBUG_MODE:
         print_debug_startup()
@@ -807,6 +809,8 @@ def main():
             debug_exception()
             parser.error(f'Не удалось экспортировать план рисунков: {error}')
         print(f'План рисунков сохранён: {args.export_figure_layout}')
+        if outputs is not None:
+            outputs['output'] = os.path.abspath(args.export_figure_layout)
         return
     figure_layout = None
     if args.figure_layout:
@@ -856,15 +860,12 @@ def main():
                 sys.exit(1)
             raw_sources = []
             try:
-                from sto.bib_input import load_sources
+                from sto.bib_input import load_sources, source_order_warning
                 source_warnings = []
                 raw_sources = load_sources(target_file, warnings=source_warnings)
-                if args.bib_sort == 'as_is':
-                    from sto.bibliography import bibliography_group_key
-                    source_groups = [bibliography_group_key(source) for source in raw_sources]
-                    if source_groups != sorted(source_groups):
-                        source_warnings.append('Сохранён исходный порядок источников; он нарушает '
-                                               'последовательность групп по СТО п. 7.9.3–7.9.4.')
+                order_warning = source_order_warning(raw_sources, args.bib_sort)
+                if order_warning:
+                    source_warnings.append(order_warning)
                 for warning in source_warnings:
                     print(yellow('[!] ' + warning))
             except Exception as e_read:
@@ -921,7 +922,8 @@ def main():
             fit_title=args.fit_title,
             renumber_appendices=args.renumber_appendices,
             figure_layout=figure_layout,
-            auto_layout=args.auto_layout
+            auto_layout=args.auto_layout,
+            outputs=outputs,
         )
         if not success:
             sys.exit(1)
@@ -966,9 +968,50 @@ def main():
         print(f"{green('✓')} Документ успешно оформлен и сохранен в: {res['output_path']}")
         print(f"{green('✓')} Отчет нормоконтроля сохранен в файл: {res['report_path']}")
         res['report_obj'].print_summary()
+        if outputs is not None:
+            outputs.update(output=os.path.abspath(res['output_path']), report=os.path.abspath(res['report_path']))
     else:
         print(f"\n{red('[!] Произошла ошибка при обработке:')} {res['exception']}")
         sys.exit(1)
+
+
+def _gui_error(message):
+    if sys.platform == 'win32':
+        from ctypes import windll
+        windll.user32.MessageBoxW(None, message, 'СТО-валидатор', 0x10)
+    else:
+        print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) > 2 and argv[0] == '--_gui-job':
+        outputs = {}
+        try:
+            run_cli(argv[2:], outputs=outputs)
+        finally:
+            with open(argv[1], 'x', encoding='utf-8') as result:
+                json.dump(outputs, result, ensure_ascii=False)
+        return
+
+    from sto.launch import has_private_console, start_desktop_gui
+    if (not argv or argv == ['--gui']) and has_private_console():
+        try:
+            start_desktop_gui()
+        except OSError as error:
+            _gui_error(f'Не удалось запустить окно: {error}')
+        return
+    if argv == ['--gui']:
+        try:
+            from sto.gui import run_gui
+            status = run_gui()
+        except ImportError as error:
+            _gui_error(f'Установите зависимости GUI: python -m pip install ".[gui]"\n{error}')
+        except Exception as error:
+            _gui_error(f'Ошибка графической оболочки: {error}')
+        sys.exit(status)
+    run_cli(argv)
 
 
 if __name__ == "__main__":

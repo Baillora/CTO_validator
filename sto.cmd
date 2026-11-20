@@ -1,2 +1,2 @@
 @echo off
-python "G:\Downloads\—“Œ\main.py" %*
+python "%~dp0main.py" %*

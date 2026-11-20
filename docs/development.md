@@ -186,12 +186,19 @@ python scripts\run_word_tests.py --output "C:\Работы\Проверки Word
 На Windows из подготовленного окружения выполните:
 
 ```console
+python -m pip install -r requirements.txt ".[gui]"
 build_exe.bat
 ```
 
 Корневой файл вызывает `scripts\build_exe.bat`: генерирует шаблоны и собирает
 `dist\sto.exe` через PyInstaller. Скрипт также пытается скопировать бинарник
 в пользовательскую папку глобальных команд.
+
+Проверки запуска и графических сценариев выполняются с платформой Qt offscreen.
+
+```console
+python -m unittest tests.test_gui -v
+```
 
 Автоматическая сборка описана в [release.yml](../.github/workflows/release.yml).
 Она выполняет проверки, собирает EXE с шаблонами и встроенными ресурсами,

@@ -16,6 +16,15 @@ FORMATTERS = {
 }
 
 
+def source_order_warning(entries, sort_mode):
+    if sort_mode == 'as_is':
+        groups = [bib.bibliography_group_key(entry) for entry in entries]
+        if groups != sorted(groups):
+            return ('Сохранён исходный порядок источников; он нарушает '
+                    'последовательность групп по СТО п. 7.9.3–7.9.4.')
+    return None
+
+
 def format_source(source, warnings=None):
     if isinstance(source, str):
         if not source.strip():

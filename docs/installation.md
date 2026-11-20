@@ -14,12 +14,15 @@
 EXE предназначен для Windows x64 и не требует установленного Python.
 ZIP содержит программу, документацию, примеры JSON и вспомогательные скрипты.
 
-Распакуйте ZIP в отдельную папку. Двойной щелчок по `sto.exe` открывает меню.
+Распакуйте ZIP в отдельную папку. В сборке с PySide6 двойной щелчок по
+`sto.exe` открывает [графическое окно](gui.md). Запуск из терминала без
+аргументов открывает консольное меню.
 Для запуска из PowerShell в папке программы:
 
 ```powershell
 .\sto.exe
 .\sto.exe "Работа.docx" --type kr
+.\sto.exe --gui
 ```
 
 В CMD достаточно `sto.exe`. Из другой папки укажите полный путь к EXE
@@ -68,6 +71,14 @@ python main.py
 В примерах документации заменяйте `sto.exe` на `python main.py` при работе
 из исходников. Зависимости: `python-docx`, `lxml`, `pywin32` на Windows;
 `pyinstaller` нужен для сборки EXE.
+
+Для графического режима из исходников установите дополнение `gui`.
+Рекомендуемая версия Python для GUI и сборки EXE — 3.12.
+
+```console
+python -m pip install -e ".[gui]"
+python main.py --gui
+```
 
 При сообщении pip «To modify pip, please run…» используйте
 `python -m pip install --upgrade pip`, а не `pip install --upgrade pip`.

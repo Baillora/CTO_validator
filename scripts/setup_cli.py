@@ -67,11 +67,6 @@ def install():
             except Exception as e:
                 print(f"[-] Не удалось записать в {target_dir}: {e}")
 
-    # Создаем локальный sto.cmd в папке проекта
-    local_cmd = os.path.join(PROJECT_DIR, "sto.cmd")
-    with open(local_cmd, "w", encoding="cp1251", errors="replace") as f:
-        f.write(cmd_content)
-
     if installed_paths:
         print("\n" + "=" * 70)
         print("✓ УСПЕШНО! Теперь команды 'sto', 'cto', 'сто' доступны отовсюду в вашей системе!")

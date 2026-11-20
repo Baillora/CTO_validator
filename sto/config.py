@@ -174,6 +174,10 @@ REQUIRED_STRUCTURE_BY_WORK_TYPE['dp'] = {
     **REQUIRED_STRUCTURE_BY_WORK_TYPE['specialist'], 'name': 'Дипломный проект (ЕСКД)'
 }
 WORK_TYPES = REQUIRED_STRUCTURE_BY_WORK_TYPE
+WORK_TYPE_CODES = (
+    'bachelor', 'master', 'specialist', 'spo', 'spo_project', 'spo_work', 'nkr', 'nkr_dissertation',
+    'kp', 'kr', 'report', 'practice', 'nir', 'referat', 'control', 'rgr', 'esse', 'lab', 'prac', 'dp',
+)
 
 # Стандартные структурные элементы (общие для всех работ по СТО 7.5.04–2019)
 RE_STANDARD_STRUCTURAL_HEADINGS = re.compile(
