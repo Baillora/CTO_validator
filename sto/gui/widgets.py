@@ -4,11 +4,12 @@ import os
 from PySide6.QtCore import QDir, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget,
+    QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QWidget,
 )
 
 DOCX_FILTER = 'Документы Word (*.docx)'
 JSON_FILTER = 'JSON (*.json *.json.example)'
+JSON_OUTPUT_FILTER = 'JSON (*.json)'
 TEXT_FILTER = 'Текстовые файлы (*.txt)'
 SORT_ORDERS = (
     ('По группам СТО', 'sto'), ('По алфавиту', 'alpha'),
@@ -48,6 +49,11 @@ def save_as(parent, title, suggested, file_filter, suffix):
     path, _ = QFileDialog.getSaveFileName(parent, title, suggested, file_filter)
     if path and not path.lower().endswith(suffix):
         path += suffix
+        if os.path.exists(path):
+            offer = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            if QMessageBox.question(parent, title, f'Заменить файл «{path}»?', offer,
+                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return ''
     return path
 
 
@@ -70,6 +76,13 @@ class PathField(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.editor, 1)
         layout.addWidget(button)
+
+    def add_action(self, label, callback):
+        button = QPushButton(label)
+        button.setAccessibleName(f'{label.rstrip("…")}: {self.title.lower()}')
+        button.clicked.connect(callback)
+        self.layout().addWidget(button)
+        return button
 
     def path(self):
         return path_value(self.editor.text())

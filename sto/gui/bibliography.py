@@ -1,5 +1,6 @@
 """Редактор списка литературы на основе общих форматов источников."""
 from inspect import Parameter, signature
+import json
 import re
 
 from PySide6.QtCore import Qt
@@ -9,9 +10,12 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from ..bib_input import FORMATTERS, format_source, load_sources, source_order_warning
+from ..bib_input import FORMATTERS, format_source, load_source_entries, source_order_warning
 from ..bibliography import create_bibliography_docx, export_bibliography_txt, sort_bibliography
-from .widgets import DOCX_FILTER, SORT_ORDERS, TEXT_FILTER, choices, heading, hint, save_as
+from .json_editor import write_json
+from .widgets import (
+    DOCX_FILTER, JSON_OUTPUT_FILTER, SORT_ORDERS, TEXT_FILTER, choices, heading, hint, save_as,
+)
 
 SOURCE_TYPES = (
     ('Готовое описание', 'text'), ('Книга или учебное пособие', 'book'),
@@ -34,6 +38,16 @@ FIELD_NAMES = {
     'appl_date': 'Дата подачи', 'publ_date': 'Дата публикации', 'source_type': 'Вид источника',
 }
 REQUIRED_BY_TYPE = {'law': 'doc_type', 'dissertation': 'degree', 'foreign': 'source_type'}
+
+
+def save_source_item(item, source, description):
+    item.setText(description)
+    item.setData(Qt.ItemDataRole.UserRole, json.dumps(source, ensure_ascii=False))
+
+
+def source_from_item(item):
+    encoded = item.data(Qt.ItemDataRole.UserRole)
+    return json.loads(encoded) if encoded is not None else item.text()
 
 
 class SourceDialog(QDialog):
@@ -90,12 +104,14 @@ class SourceDialog(QDialog):
                 elif parameter.annotation is bool:
                     field = QCheckBox()
                     field.setChecked(bool(value))
+                elif name == 'authors':
+                    field = QPlainTextEdit('\n'.join(value))
+                    field.setFixedHeight(74)
+                    field.setPlaceholderText('Каждый автор с новой строки')
                 else:
-                    field = QLineEdit(', '.join(value) if isinstance(value, list) else str(value))
+                    field = QLineEdit(str(value))
                     if name in ('access_date', 'appl_date', 'publ_date', 'approval_date'):
                         field.setPlaceholderText('ДД.ММ.ГГГГ')
-                    if name == 'authors':
-                        field.setPlaceholderText('Иванов И. И., Петров П. П.')
                 field.setAccessibleName(label)
                 fields.addRow(label + (' *' if required else ''), field)
                 self.fields[name] = field
@@ -104,19 +120,30 @@ class SourceDialog(QDialog):
     def accept(self):
         kind = self.kind.currentData()
         if kind == 'text':
-            source = re.sub(r'^\d+[.)]\s*', '', self.text.toPlainText().strip())
-            if source and not source.endswith('.'):
-                source += '.'
+            source = self.text.toPlainText()
+            if source != self.source:
+                source = re.sub(r'^\d+[.)]\s*', '', source.strip())
+                if source and not source.endswith('.'):
+                    source += '.'
         else:
+            previous = self.source if isinstance(self.source, dict) and self.source['type'] == kind else {}
             source = {'type': kind}
             for name, field in self.fields.items():
                 if isinstance(field, QCheckBox):
-                    source[name] = field.isChecked()
+                    if field.isChecked() or name in previous:
+                        source[name] = field.isChecked()
                 elif name == 'source_type':
                     source[name] = field.currentData()
+                elif name == 'authors':
+                    text = field.toPlainText()
+                    if name in previous and text == '\n'.join(previous[name]):
+                        source[name] = previous[name]
+                    elif text.strip():
+                        source[name] = [line.strip() for line in text.splitlines() if line.strip()]
+                elif name in previous and field.text() == str(previous[name]):
+                    source[name] = previous[name]
                 elif field.text().strip():
-                    value = field.text().strip()
-                    source[name] = [author.strip() for author in value.split(',') if author.strip()] if name == 'authors' else value
+                    source[name] = field.text().strip()
         warnings = []
         try:
             self.entry = format_source(source, warnings)
@@ -132,7 +159,7 @@ class BibliographyPage(QWidget):
     def __init__(self, start_task):
         super().__init__()
         self.start_task = start_task
-        self.saved_entries = ()
+        self.saved_sources = []
         self.saved_order = SORT_ORDERS[0][1]
         page = QVBoxLayout(self)
         page.setContentsMargins(0, 0, 0, 0)
@@ -175,17 +202,23 @@ class BibliographyPage(QWidget):
         sorting = QFormLayout()
         self.order = choices(SORT_ORDERS)
         self.order.setAccessibleName('Порядок экспорта')
-        sorting.addRow('Порядок экспорта', self.order)
+        self.preview_button = QPushButton('Предпросмотр…')
+        self.preview_button.clicked.connect(self.preview)
+        sort_controls = QHBoxLayout()
+        sort_controls.addWidget(self.order, 1)
+        sort_controls.addWidget(self.preview_button)
+        sorting.addRow('Порядок DOCX / TXT', sort_controls)
         page.addLayout(sorting)
         outputs = QHBoxLayout()
         self.docx_button = QPushButton('Сохранить DOCX…')
         self.docx_button.setObjectName('primary')
         self.txt_button = QPushButton('Сохранить TXT…')
-        self.preview_button = QPushButton('Предпросмотр…')
+        self.json_button = QPushButton('Сохранить JSON…')
+        self.json_button.setToolTip('Сохранить исходные поля и текущий порядок списка')
         self.docx_button.clicked.connect(lambda: self.export('.docx'))
         self.txt_button.clicked.connect(lambda: self.export('.txt'))
-        self.preview_button.clicked.connect(self.preview)
-        for button in (self.docx_button, self.txt_button, self.preview_button):
+        self.json_button.clicked.connect(lambda: self.export('.json'))
+        for button in (self.docx_button, self.txt_button, self.json_button):
             outputs.addWidget(button)
         outputs.addStretch()
         page.addLayout(outputs)
@@ -199,7 +232,7 @@ class BibliographyPage(QWidget):
         self.remove_button.setEnabled(row >= 0)
         self.up_button.setEnabled(row > 0)
         self.down_button.setEnabled(0 <= row < count - 1)
-        for button in (self.docx_button, self.txt_button, self.preview_button):
+        for button in (self.docx_button, self.txt_button, self.json_button, self.preview_button):
             button.setEnabled(count > 0)
 
     def show_warnings(self, warnings):
@@ -211,8 +244,8 @@ class BibliographyPage(QWidget):
     def add(self):
         dialog = SourceDialog(self)
         if dialog.exec():
-            item = QListWidgetItem(dialog.entry)
-            item.setData(Qt.ItemDataRole.UserRole, dialog.source)
+            item = QListWidgetItem()
+            save_source_item(item, dialog.source, dialog.entry)
             self.sources.addItem(item)
             self.sources.setCurrentItem(item)
             self.show_warnings(dialog.warnings)
@@ -221,10 +254,9 @@ class BibliographyPage(QWidget):
         item = self.sources.currentItem()
         if item is None:
             return
-        dialog = SourceDialog(self, item.data(Qt.ItemDataRole.UserRole) or item.text())
+        dialog = SourceDialog(self, source_from_item(item))
         if dialog.exec():
-            item.setText(dialog.entry)
-            item.setData(Qt.ItemDataRole.UserRole, dialog.source)
+            save_source_item(item, dialog.source, dialog.entry)
             self.show_warnings(dialog.warnings)
 
     def import_file(self):
@@ -234,12 +266,15 @@ class BibliographyPage(QWidget):
             return
         warnings = []
         try:
-            entries = load_sources(path, warnings)
+            entries = load_source_entries(path, warnings)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, 'Импорт библиографии', str(error))
             return
         index = self.sources.count()
-        self.sources.addItems(entries)
+        for source, description in entries:
+            item = QListWidgetItem()
+            save_source_item(item, source, description)
+            self.sources.addItem(item)
         self.sources.setCurrentRow(index)
         self.show_warnings(warnings)
 
@@ -260,9 +295,12 @@ class BibliographyPage(QWidget):
     def entries(self):
         return [self.sources.item(index).text() for index in range(self.sources.count())]
 
+    def source_values(self):
+        return [source_from_item(self.sources.item(index)) for index in range(self.sources.count())]
+
     def has_unsaved_entries(self):
         return self.sources.count() > 0 and (
-            tuple(self.entries()) != self.saved_entries or self.order.currentData() != self.saved_order)
+            self.source_values() != self.saved_sources or self.order.currentData() != self.saved_order)
 
     def preview(self):
         entries = sort_bibliography(self.entries(), self.order.currentData())
@@ -276,24 +314,33 @@ class BibliographyPage(QWidget):
         dialog.exec()
 
     def export(self, suffix, after_save=None):
-        path = save_as(self, 'Сохранить список литературы', 'список_литературы' + suffix,
-                       DOCX_FILTER if suffix == '.docx' else TEXT_FILTER, suffix)
+        formats = {
+            '.json': (JSON_OUTPUT_FILTER, 'bib_input.json'), '.docx': (DOCX_FILTER, 'список_литературы.docx'),
+            '.txt': (TEXT_FILTER, 'список_литературы.txt'),
+        }
+        file_filter, suggested = formats[suffix]
+        path = save_as(self, 'Сохранить список литературы', suggested, file_filter, suffix)
         if not path:
             return
         order, entries = self.order.currentData(), self.entries()
-        writer = create_bibliography_docx if suffix == '.docx' else export_bibliography_txt
+        sources = self.source_values()
 
         def create(log):
-            warning = source_order_warning(entries, order)
-            if warning:
-                log(warning)
-            output = writer(entries, path, sort_mode=order)
+            if suffix == '.json':
+                write_json(path, sources)
+                output = path
+            else:
+                warning = source_order_warning(entries, order)
+                if warning:
+                    log(warning)
+                writer = create_bibliography_docx if suffix == '.docx' else export_bibliography_txt
+                output = writer(entries, path, sort_mode=order)
             log(f'Сохранено источников: {len(entries)}')
             log(f'Файл: {output}')
             return {'output': output}
 
         def saved():
-            self.saved_entries = tuple(entries)
+            self.saved_sources = sources
             self.saved_order = order
             if after_save is not None:
                 after_save()

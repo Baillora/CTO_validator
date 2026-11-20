@@ -10,8 +10,10 @@ from PySide6.QtWidgets import (
 from ..config import WORK_TYPE_CODES, WORK_TYPES
 from ..templates_generator import TITLE_DEFINITIONS, build_title_page_doc
 from ..title_info import fill_title_info, load_title_info
+from .figure_editor import FigureLayoutEditor
+from .json_editor import edit_json_field, edit_project_info, edit_title_info
 from .widgets import (
-    DOCX_FILTER, JSON_FILTER, SORT_ORDERS, TEXT_FILTER,
+    DOCX_FILTER, JSON_FILTER, JSON_OUTPUT_FILTER, SORT_ORDERS, TEXT_FILTER,
     PathField, choices, heading, hint, save_as,
 )
 
@@ -88,7 +90,9 @@ class DocumentPage(QWidget):
         options = QTabWidget()
         self.title_template = choices([('Сохранить исходный титул', '')] + work_choices(WORK_TYPE_CODES))
         self.title_info = PathField('Реквизиты титула', 'Выберите JSON', file_filter=JSON_FILTER)
+        self.title_info.add_action('Заполнить…', lambda: edit_title_info(self.title_info))
         self.project_info = PathField('Реквизиты основной надписи', 'Выберите JSON', file_filter=JSON_FILTER)
+        self.project_info.add_action('Заполнить…', lambda: edit_project_info(self.project_info))
         self.project_standard = choices([('ЕСКД', 'eskd'), ('СПДС', 'spds')])
         self.project_frame = choices([('Стандартная', 'standard'), ('Из образца', 'uploaded')])
         title = QWidget()
@@ -131,6 +135,7 @@ class DocumentPage(QWidget):
         reference_layout.setContentsMargins(14, 15, 14, 15)
         self.bib_reorder = choices([('Сохранить список источников', '')] + list(SORT_ORDERS))
         self.figure_layout = PathField('План рисунков', 'Выберите JSON для одного DOCX', file_filter=JSON_FILTER)
+        self.figure_action = self.figure_layout.add_action('Редактор…', self.edit_figures)
         inline_figures = QCheckBox('Преобразовать рисунки с подписями во встроенные')
         self.flags['--inline-figures'] = inline_figures
         self.export_plan = QPushButton('Экспортировать план рисунков…')
@@ -178,6 +183,7 @@ class DocumentPage(QWidget):
             self.flags[flag].setEnabled(self.update_word.isChecked())
         self.figure_layout.setEnabled(not batch)
         self.export_plan.setEnabled(not batch and bool(source))
+        self.figure_action.setEnabled(not batch and bool(source))
 
     def source_path(self):
         source = self.source.path()
@@ -231,9 +237,17 @@ class DocumentPage(QWidget):
         except ValueError as error:
             QMessageBox.warning(self, 'План рисунков', str(error))
             return
-        output = save_as(self, 'Сохранить план рисунков', str(Path(source).with_suffix('.figures.json')), 'JSON (*.json)', '.json')
+        output = save_as(self, 'Сохранить план рисунков', str(Path(source).with_suffix('.figures.json')), JSON_OUTPUT_FILTER, '.json')
         if output:
             self.dispatch('Экспорт плана рисунков', ['--export-figure-layout', output, '--', source])
+
+    def edit_figures(self):
+        try:
+            editor = FigureLayoutEditor(self.figure_layout, self.source_path())
+        except Exception as error:
+            QMessageBox.warning(self, 'План рисунков', f'Не удалось открыть DOCX. {error}')
+            return
+        edit_json_field(self.figure_layout, editor)
 
     def _dropped_path(self, event):
         urls = event.mimeData().urls()
@@ -263,7 +277,7 @@ class TitlePage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
         layout.addWidget(heading('Титульные листы'))
-        layout.addWidget(hint('Создайте отдельный бланк DOCX. Реквизиты можно загрузить из JSON.'))
+        layout.addWidget(hint('Создайте отдельный бланк DOCX с реквизитами или оставьте поля пустыми.'))
         card = QFrame()
         card.setObjectName('surface')
         fields = form()
@@ -271,6 +285,7 @@ class TitlePage(QWidget):
         fields.setContentsMargins(17, 17, 17, 17)
         self.template = choices(work_choices(TITLE_DEFINITIONS))
         self.info = PathField('Реквизиты титула', 'Оставьте пустым для чистого бланка', file_filter=JSON_FILTER)
+        self.info.add_action('Заполнить…', lambda: edit_title_info(self.info))
         fields.addRow('Тип бланка', self.template)
         fields.addRow('Реквизиты', self.info)
         layout.addWidget(card)

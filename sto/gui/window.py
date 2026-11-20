@@ -287,7 +287,8 @@ class MainWindow(QMainWindow):
             dialog = QMessageBox(self)
             dialog.setWindowTitle('Список литературы')
             dialog.setText('Сохранить список источников перед закрытием?')
-            save = dialog.addButton('Сохранить DOCX…', QMessageBox.ButtonRole.AcceptRole)
+            save = dialog.addButton('Сохранить JSON…', QMessageBox.ButtonRole.AcceptRole)
+            export = dialog.addButton('Сохранить DOCX…', QMessageBox.ButtonRole.ActionRole)
             discard = dialog.addButton('Закрыть без сохранения', QMessageBox.ButtonRole.DestructiveRole)
             cancel = dialog.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
             dialog.setDefaultButton(save)
@@ -296,6 +297,8 @@ class MainWindow(QMainWindow):
             if dialog.clickedButton() is not discard:
                 event.ignore()
                 if dialog.clickedButton() is save:
+                    self.bibliography.export('.json', after_save=self.close)
+                elif dialog.clickedButton() is export:
                     self.bibliography.export('.docx', after_save=self.close)
                 return
         super().closeEvent(event)

@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from docx import Document
+from docx.oxml.ns import qn
 
 import main
 from sto import launch
@@ -245,7 +246,7 @@ class GuiTests(unittest.TestCase):
             self.assertTrue(dialog.fields)
         dialog.kind.setCurrentIndex(dialog.kind.findData('book'))
         dialog.fields['title'].setText('Теория алгоритмов')
-        dialog.fields['authors'].setText('Иванов И. И.')
+        dialog.fields['authors'].setPlainText('Иванов И. И.')
         dialog.fields['year'].setText('2026')
         dialog.accept()
         self.assertIn('Теория алгоритмов', dialog.entry)
@@ -265,9 +266,139 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(self.window.results.outputs['output'], str(output))
             self.assertFalse(bibliography.has_unsaved_entries())
 
+    def test_bibliography_json_round_trip_preserves_author_names_and_field_types(self):
+        from sto.bib_input import load_sources
+        from sto.gui.bibliography import SourceDialog
+
+        bibliography = self.window.bibliography
+        book = {
+            'type': 'book', 'title': 'Информационные системы', 'year': 2025, 'pages': 240,
+            'authors': ['Иванов, И. И.', 'Петров, П. П.'],
+        }
+        raw = 'Готовая библиографическая запись.'
+        source = self.folder / 'Источники.json'
+        source.write_text(json.dumps([book, raw], ensure_ascii=False), encoding='utf-8-sig')
+        with patch('PySide6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(source), '')):
+            bibliography.import_file()
+
+        def edit(dialog):
+            self.assertEqual(dialog.fields['authors'].toPlainText(), '\n'.join(book['authors']))
+            dialog.fields['city'].setText('Красноярск')
+            dialog.accept()
+            return dialog.result()
+
+        with patch.object(SourceDialog, 'exec', edit):
+            bibliography.edit()
+        bibliography.move(1)
+        bibliography.order.setCurrentIndex(bibliography.order.findData('chrono'))
+        output = self.folder / 'Список.json'
+        with patch('PySide6.QtWidgets.QFileDialog.getSaveFileName', return_value=(str(output), '')):
+            bibliography.json_button.click()
+        self.run_to_completion()
+        self.assertEqual(json.loads(output.read_text(encoding='utf-8')), [raw, dict(book, city='Красноярск')])
+        self.assertEqual(load_sources(output), bibliography.entries())
+        self.assertFalse(bibliography.has_unsaved_entries())
+
+    def test_project_editor_saves_existing_and_new_details_and_applies_to_docx(self):
+        from sto.gui.json_editor import RecordEditor
+        from sto.project_layout import INFO_FIELDS, load_project_info
+
+        page = self.window.documents
+        page.work_type.setCurrentIndex(page.work_type.findData('kp'))
+        page.project_standard.setCurrentIndex(page.project_standard.findData('spds'))
+        page.update_word.setChecked(False)
+        doc = Document()
+        doc.add_paragraph('ВВЕДЕНИЕ')
+        doc.add_paragraph('Основная часть проекта.')
+        source = self.folder / 'Проект.docx'
+        doc.save(source)
+        page.source.editor.setText(str(source))
+
+        original = self.folder / 'Образец.json.example'
+        original.write_text('{"author": "Иванов И. И."}', encoding='utf-8-sig')
+        page.project_info.editor.setText(str(original))
+        target = self.folder / 'Реквизиты.json'
+
+        def fill(dialog):
+            self.assertEqual(set(dialog.fields), set(INFO_FIELDS))
+            self.assertEqual(dialog.fields['author'].text(), 'Иванов И. И.')
+            dialog.fields['designation'].setText('КП-005 ПЗ')
+            dialog.fields['stage'].setText('У')
+            dialog.save()
+            return dialog.result()
+
+        with patch.object(RecordEditor, 'exec', fill), patch(
+                'PySide6.QtWidgets.QFileDialog.getSaveFileName', return_value=(str(target), '')):
+            page.project_info.layout().itemAt(2).widget().click()
+        self.assertEqual(Path(page.project_info.path()), target)
+        self.assertEqual(load_project_info(target), {'author': 'Иванов И. И.', 'designation': 'КП-005 ПЗ', 'stage': 'У'})
+        self.assertEqual(load_project_info(original), {'author': 'Иванов И. И.'})
+        page.run_button.click()
+        self.run_to_completion()
+        output = Document(self.window.results.outputs['output'])
+        footer = output.sections[0].first_page_footer._element
+        self.assertIn('КП-005 ПЗ', [node.text for node in footer.iter(qn('w:t'))])
+
+    def test_figure_plan_editor_reorders_images_and_applies_captions(self):
+        from sto.figure_layout import load_figure_layout
+        from sto.gui.figure_editor import FigureLayoutEditor
+        from tests.test_figure_layout import document, picture
+
+        page = self.window.documents
+        doc, _ = document(floating=True)
+        picture(doc.add_paragraph('Дополнительный снимок.'))
+        source = self.folder / 'Рисунки.docx'
+        doc.save(source)
+        original = source.read_bytes()
+        page.source.editor.setText(str(source))
+        page.update_word.setChecked(False)
+        target = self.folder / 'Рисунки.json'
+
+        def edit(dialog):
+            dialog.mode.setCurrentIndex(dialog.mode.findData('separate'))
+            dialog.placement.setCurrentIndex(dialog.placement.findData('before_text'))
+            dialog.custom_captions.setChecked(True)
+            dialog.images.item(0, 1).setText('Первый снимок')
+            dialog.images.item(1, 1).setText('Второй снимок')
+            dialog.move_image(1)
+            dialog.group_list.setCurrentRow(1)
+            dialog.custom_captions.setChecked(True)
+            dialog.shared_caption.setText('Третий снимок')
+            dialog.group_list.setCurrentRow(0)
+            dialog.save()
+            return dialog.result()
+
+        with patch.object(FigureLayoutEditor, 'exec', edit), patch(
+                'PySide6.QtWidgets.QFileDialog.getSaveFileName', return_value=(str(target), '')):
+            page.figure_action.click()
+        self.assertEqual(Path(page.figure_layout.path()), target)
+        self.assertEqual(source.read_bytes(), original)
+        groups = load_figure_layout(target)['groups']
+        self.assertEqual(groups[0], dict(images=['2', '1'], mode='separate', placement='before_text',
+                                        captions=['Второй снимок', 'Первый снимок']))
+        self.assertEqual(groups[1]['captions'], ['Третий снимок'])
+        with_plan = FigureLayoutEditor(page, source)
+        with_plan.load_file(str(target))
+        self.assertEqual(with_plan.collect()['groups'], groups)
+        wrong = self.folder / 'Чужой план.json'
+        wrong.write_text('{"groups": [{"images": ["999"]}]}', encoding='utf-8')
+        with_plan.load_file(str(wrong))
+        self.assertIn('не совпадают', with_plan.message.text())
+        self.assertEqual(with_plan.collect()['groups'], groups)
+
+        page.run_button.click()
+        self.run_to_completion()
+        output = Document(self.window.results.outputs['output'])
+        self.assertEqual(output._element.xpath('.//wp:inline/wp:docPr/@id'), ['2', '1', '3'])
+        self.assertTrue(any('Второй снимок' in p.text for p in output.paragraphs))
+        self.assertTrue(any('Третий снимок' in p.text for p in output.paragraphs))
+        self.assertEqual(source.read_bytes(), original)
+
     def test_title_json_and_theme_persistence(self):
         from PySide6.QtGui import QPalette
+        from sto.gui.json_editor import RecordEditor
         from sto.gui.window import MainWindow
+        from sto.title_info import COMMON_FIELDS, ROLE_FIELDS, load_title_info
 
         self.window.theme.setCurrentIndex(self.window.theme.findData('light'))
         light = self.app.palette().color(QPalette.ColorRole.Window).name()
@@ -281,8 +412,26 @@ class GuiTests(unittest.TestCase):
         titles = self.window.titles
         titles.template.setCurrentIndex(titles.template.findData('lab'))
         info = self.folder / 'Титул.json'
-        info.write_text('{"topic":"Тестовая тема","student":{"name":"Иванов И. И."}}', encoding='utf-8')
-        titles.info.editor.setText(str(info))
+
+        def fill(dialog):
+            expected = COMMON_FIELDS | {f'{group}.{key}' for group, values in ROLE_FIELDS.items() for key in values}
+            self.assertEqual(set(dialog.fields), expected)
+            dialog.fields['topic'].setText('Тестовая тема')
+            dialog.fields['student.name'].setText('Иванов И. И.')
+            dialog.fields['student.record_book'].setText('000042')
+            dialog.fields['year'].setText('26')
+            dialog.save()
+            self.assertIn('четырёхзначный', dialog.message.text())
+            self.assertFalse(info.exists())
+            dialog.fields['year'].setText('2026')
+            dialog.save()
+            return dialog.result()
+
+        with patch.object(RecordEditor, 'exec', fill), patch(
+                'PySide6.QtWidgets.QFileDialog.getSaveFileName', return_value=(str(info), '')):
+            titles.info.layout().itemAt(2).widget().click()
+        self.assertEqual(Path(titles.info.path()), info)
+        self.assertEqual(load_title_info(info)['student'], {'name': 'Иванов И. И.', 'record_book': '000042'})
         output = self.folder / 'Титульный лист.docx'
         with patch('PySide6.QtWidgets.QFileDialog.getSaveFileName', return_value=(str(output), '')):
             titles.export()

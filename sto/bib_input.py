@@ -101,11 +101,14 @@ def sources_from_json(data, warnings=None):
     return result
 
 
-def load_sources(path, warnings=None):
+def load_source_entries(path, warnings=None):
+    """Возвращает пары исходных данных и готовых описаний для редактора."""
     path = Path(path)
     text = path.read_text(encoding='utf-8-sig')
     if path.suffix.lower() == '.json' or path.name.lower().endswith('.json.example'):
-        return sources_from_json(json.loads(text), warnings)
+        data = json.loads(text)
+        descriptions = sources_from_json(data, warnings)
+        return list(zip(data, descriptions))
     result = []
     for line in text.splitlines():
         line = re.sub(r'^\s*\d+[.)\s]+', '', line).strip()
@@ -117,4 +120,8 @@ def load_sources(path, warnings=None):
         from .bibliography_checks import description_issues
         for index, source in enumerate(result, 1):
             warnings.extend(f'Источник {index}: {message} (СТО п. 7.9.2)' for message in description_issues(source))
-    return result
+    return [(entry, entry) for entry in result]
+
+
+def load_sources(path, warnings=None):
+    return [description for _, description in load_source_entries(path, warnings)]

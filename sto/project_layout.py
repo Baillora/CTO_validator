@@ -4,6 +4,7 @@
 не оформляются. Колонтитулы закреплены относительно страницы, размеры в мм.
 """
 import copy
+import json
 
 from lxml import etree
 from docx.enum.table import WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT
@@ -16,6 +17,18 @@ from .xml_helpers import clear_footer
 
 PROJECT_TYPES = ('kp', 'dp')
 INFO_FIELDS = ('designation', 'title', 'author', 'supervisor', 'norm_control', 'group', 'stage', 'organization')
+
+
+def validate_project_info(info):
+    if not isinstance(info, dict) or any(key not in INFO_FIELDS or not isinstance(value, str)
+                                         for key, value in info.items()):
+        raise ValueError('нужен объект со строковыми полями: ' + ', '.join(INFO_FIELDS))
+    return info
+
+
+def load_project_info(path):
+    with open(path, encoding='utf-8-sig') as stream:
+        return validate_project_info(json.load(stream))
 
 
 def _field(paragraph, instruction):
@@ -169,9 +182,7 @@ def apply_project_layout(doc, classified_items, info=None, frame='standard', sta
         raise ValueError('СПДС поддерживает только встроенные формы 2/4 (--project-frame standard)')
     if frame not in ('standard', 'uploaded'):
         raise ValueError('project_frame: ожидается standard или uploaded')
-    if not isinstance(info, dict) or any(key not in INFO_FIELDS or not isinstance(value, str)
-                                         for key, value in info.items()):
-        raise ValueError('project_info: ожидается словарь строковых реквизитов основной надписи')
+    validate_project_info(info)
     first = next((p for p, zone, pt, _ in classified_items
                   if zone.value != 'TITLE_ASSIGNMENT' and pt.value != 'EMPTY'), None)
     if first is None:

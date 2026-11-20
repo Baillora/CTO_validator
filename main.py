@@ -839,14 +839,8 @@ def run_cli(argv, *, outputs=None):
         if args.type not in ('kp', 'dp'):
             parser.error('--project-info применяется только с --type kp или dp')
         try:
-            with open(args.project_info, encoding='utf-8-sig') as stream:
-                project_info = json.load(stream)
-            from sto.project_layout import INFO_FIELDS
-            if not isinstance(project_info, dict) or any(
-                key not in INFO_FIELDS or not isinstance(value, str)
-                for key, value in project_info.items()
-            ):
-                raise ValueError('нужен объект со строковыми полями: ' + ', '.join(INFO_FIELDS))
+            from sto.project_layout import load_project_info
+            project_info = load_project_info(args.project_info)
         except (OSError, ValueError) as error:
             debug_exception()
             parser.error(f'Не удалось прочитать --project-info: {error}')
