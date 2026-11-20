@@ -153,6 +153,42 @@ class TitleLayoutTests(unittest.TestCase):
         self.assertFalse(is_title_anchor(body))
         self.assertTrue(body.paragraph_format.page_break_before)
 
+    def test_section_break_moves_from_city_to_anchor_and_remains_single(self):
+        doc = title_template()
+        city = doc.paragraphs[-1]
+        university = doc.paragraphs[2]
+        university.text = '«Сибирский государственный университет науки и технологий'
+        name = doc.add_paragraph('имени академика М.Ф. Решетнева»')
+        university._p.addnext(name._p)
+        doc.add_section()
+        original_break = doc.paragraphs[-1]._p
+        city._p.get_or_add_pPr().append(original_break.pPr.sectPr)
+        original_break.getparent().remove(original_break)
+        body = doc.add_paragraph('Тема: проверка размещения титульного листа.')
+        body.paragraph_format.page_break_before = True
+
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.docx'
+            doc.save(source)
+            for index in range(2):
+                target = Path(directory) / f'pass-{index}.docx'
+                process_docx_document(str(source), str(target), work_type='lab', update_word=False)
+                source = target
+                output = Document(target)
+                city = next(p for p in output.paragraphs if p.text == 'Красноярск 2026')
+                anchor = city._p.getnext()
+                self.assertFalse(city._p.xpath('./w:pPr/w:sectPr'))
+                self.assertTrue(city._p.xpath('./w:pPr/w:framePr'))
+                self.assertTrue(is_title_anchor(anchor))
+                self.assertTrue(anchor.xpath('./w:pPr/w:sectPr'))
+                self.assertEqual(len(output.sections), 2)
+                self.assertEqual(sum(is_title_anchor(p) for p in output.paragraphs), 1)
+                self.assertFalse(output.paragraphs[-1].paragraph_format.page_break_before)
+                lines = output.paragraphs[2:4]
+                self.assertEqual([p.text for p in lines], [
+                    '«Сибирский государственный университет науки и технологий', 'имени академика М.Ф. Решетнева»'])
+                self.assertTrue(all(r.bold and r.font.size == Pt(14) for p in lines for r in p.runs if r.text))
+
     def test_note_frame_keeps_its_small_font(self):
         doc = title_template()
         note = doc.add_paragraph('* Консультанты по разделам работы')

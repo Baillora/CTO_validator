@@ -18,7 +18,11 @@ def column_heading_text(paragraph, row_index):
     value = visible_text(paragraph).strip().rstrip('.')
     if not value or _SYMBOL_START.match(value) or unit_heading(value) or is_code_block(paragraph):
         return value
-    if re.match(r'^(?:sin|cos|tg|ctg|ln|log)\s*\(', value):
+    runs = [run for run in paragraph.runs if run.text.strip()]
+    if len(runs) > 1 and re.fullmatch(r'[A-Za-zА-Яа-яЁёΑ-Ωα-ω]', runs[0].text.strip()) and (
+            runs[1].font.subscript or runs[1].font.superscript):
+        return value
+    if re.match(r'^(?:sin|cos|tg|ctg|ln|log)(?:\s*\(|\s*[A-ZΑ-Ω](?:\b|[_₀-₉]))', value):
         return value
     if row_index > 0:
         continuation = re.match(

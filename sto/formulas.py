@@ -23,6 +23,7 @@ def _blank(node):
 
 def finalize_formula_blocks(doc, items):
     from .formatter import create_empty_spacer
+    from .formula_checks import calculation_intro, calculation_step_nodes
     from .typography import apply_latin_italics, _apply_character_italics, correct_homoglyphs
     from .xml_helpers import split_paragraph_by_soft_breaks, set_run_fonts
     from . import config as cfg
@@ -121,15 +122,32 @@ def finalize_formula_blocks(doc, items):
         if symbol:
             _apply_character_italics(paragraph, {i: True for i in range(symbol.start(1), symbol.end(1))})
 
+    steps = calculation_step_nodes(items)
     for paragraph in formulas:
         pf = paragraph.paragraph_format
         pf.space_before = pf.space_after = Pt(0)
+        pf.keep_together = True
         before = paragraph._p.getprevious()
-        if not _blank(before):
-            blank = create_empty_spacer(paragraph, 'before', doc)
-        else:
-            blank = Paragraph(before, doc._body)
-        blank.paragraph_format.keep_with_next = True
+        if before not in steps:
+            blank = Paragraph(before, doc._body) if _blank(before) else create_empty_spacer(paragraph, 'before', doc)
+            blank.paragraph_format.keep_with_next = True
+        if paragraph._p in steps:
+            if before not in steps:
+                intro = calculation_intro(paragraph._p)
+                if intro is not None:
+                    Paragraph(intro, doc._body).paragraph_format.keep_with_next = True
+            math = paragraph._p.find(qn('m:oMathPara'))
+            props = math.find(qn('m:oMathParaPr'))
+            if props is None:
+                props = OxmlElement('m:oMathParaPr')
+                math.insert(0, props)
+            alignment = props.find(qn('m:jc'))
+            if alignment is None:
+                alignment = OxmlElement('m:jc')
+                props.insert(0, alignment)
+            alignment.set(qn('m:val'), 'left')
+            pf.keep_with_next = True
+            continue
         after = paragraph._p.getnext()
         if not _blank(after):
             blank = create_empty_spacer(paragraph, 'after', doc)
@@ -137,6 +155,5 @@ def finalize_formula_blocks(doc, items):
             blank = Paragraph(after, doc._body)
         next_node = blank._p.getnext()
         is_definition = next_node in definition_nodes
-        pf.keep_together = True
         pf.keep_with_next = is_definition
         blank.paragraph_format.keep_with_next = is_definition

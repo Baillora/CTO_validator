@@ -13,7 +13,7 @@
 from sto.colors import debug, debug_exception
 from sto.captions import figure_caption_text, write_figure_caption
 from .safe_text import replace_text, visible_text
-from .page_layout import content_width_mm
+from .page_layout import content_width_mm, section_for_block
 import os
 import sys
 import re
@@ -22,7 +22,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT
 from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.section import WD_ORIENT
+from docx.enum.section import WD_ORIENT, WD_SECTION_START
 from docx.shared import Mm, Pt, RGBColor
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -542,7 +542,7 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
     if first_body_elm is not None and first_body_elm in body_elm:
         first_body_idx = body_elm.index(first_body_elm)
 
-    from .title_layout import frontmatter_end_index
+    from .title_layout import frontmatter_end_index, UNIVERSITY_NAME, university_name_continuation
     inferred_start = frontmatter_end_index(doc)
     if inferred_start is not None:
         first_body_idx = min(first_body_idx, inferred_start) if first_body_idx is not None else inferred_start
@@ -573,13 +573,17 @@ def protect_title_assignment_paragraphs(doc: Document, work_type: str = None):
             continue
 
         # 3) Университет: 14 пт, полужирный, в кавычках «...», по центру
-        if re.search(r'сибирский\s+государственный\s+университет', p_txt, re.IGNORECASE):
-            c_name = p_txt.strip('«»" \t')
-            replace_text(p, f"«{c_name}»")
-            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p.paragraph_format.first_line_indent = Mm(0)
-            for run in p.runs:
-                set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
+        if UNIVERSITY_NAME.search(p_txt):
+            continuation = university_name_continuation(p)
+            quotes = '«»"“”„ \t'
+            replace_text(p, '«' + p_txt.strip(quotes) + ('' if continuation is not None else '»'))
+            if continuation is not None:
+                replace_text(continuation, continuation.text.strip(quotes) + '»')
+            for line in (p, continuation) if continuation is not None else (p,):
+                line.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                line.paragraph_format.first_line_indent = Mm(0)
+                for run in line.runs:
+                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=14.0, bold=True)
             continue
 
         if p.alignment is None:
@@ -911,7 +915,8 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
         first_body_idx = min(first_body_idx, inferred_start) if first_body_idx is not None else inferred_start
 
     tables_to_remove = []
-    from .tables import document_tables, body_block, available_table_width, fit_numeric_cell_padding
+    from .tables import (available_table_width, body_block, document_tables, fit_cell_padding,
+                         unmerge_empty_header_columns)
     for table in list(document_tables(doc)):
         try:
             # Пропускаем таблицы на титульном листе и бланке задания (п. 5.9, 7.1 СТО)
@@ -934,6 +939,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
 
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
             set_table_width(table, available_table_width(doc, table))
+            unmerge_empty_header_columns(table)
             header_rows_count = detect_header_row_count(table)
             set_table_borders_and_styling(table, header_rows_count=header_rows_count)
 
@@ -948,7 +954,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                     if cell._tc in seen_tcs:
                         continue
                     seen_tcs.add(cell._tc)
-                    fit_numeric_cell_padding(cell, cell_size)
+                    fit_cell_padding(cell, cell_size)
                     for p in cell.paragraphs:
                         clear_paragraph_borders(p)
                         code = is_code_block(p)
@@ -1315,7 +1321,6 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 # Город и год завершают титульный лист и всегда по центру (п. 6.2.2, формы приложений Б–М), в т.ч. без Word COM
                 from .validation_helpers import read_visible_text
                 if RE_CITY_YEAR.fullmatch(read_visible_text(p).strip()):
-                    from .page_layout import section_for_block
                     from .title_layout import pin_title_city_year, ensure_title_anchor
                     pin_title_city_year(p, section_for_block(doc, p))
                     ensure_title_anchor(p)
@@ -1569,7 +1574,6 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
 
             # ЛИСТ-РАЗДЕЛИТЕЛЬ «ПРИЛОЖЕНИЯ» (п. 7.10.8 СТО)
             if p_type == ParagraphType.APPENDIX_SEPARATOR:
-                from .page_layout import section_for_block
                 section_template = copy.deepcopy(section_for_block(doc, p)._sectPr)
                 set_paragraph_text_preserve_bookmarks(p, "ПРИЛОЖЕНИЯ")
                 p.style = get_or_create_style(doc, 'Normal')
@@ -1749,7 +1753,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             # ФОРМУЛА (п. 7.5.1, 7.5.2)
             # Формула с абзацного отступа, номер строго у правого поля через знак табуляции (\t)
             if p_type == ParagraphType.FORMULA:
-                from .formula_checks import formula_label, formula_number_match, last_math_child
+                from .formula_checks import formula_number_match, last_math_child
                 from .validation_helpers import read_visible_text
 
                 # Проверка: если следующая строка - тоже формула, разделяем запятой (п. 7.5.8 СТО)
@@ -1769,14 +1773,6 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     if next_is_formula and not body_text.endswith(','):
                         body_text = body_text.rstrip(';.') + ','
                     replace_text(p, body_text + ('\t' + number['label'] if number else ''))
-                elif p.runs and p.runs[-1]._r in math.itersiblings():
-                    # Меняем только фрагмент после OMML, сохраняя пробелы перед выражением.
-                    last_run = p.runs[-1]
-                    number = formula_label(p)
-                    local_number = formula_number_match(last_run.text)
-                    if number and local_number and ('\t' not in number['space'] or '\t' in local_number['space']):
-                        replace_text(last_run, last_run.text[:local_number.start()] + '\t' + local_number['label'])
-
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
                 p.paragraph_format.line_spacing = 1.0
                 p.paragraph_format.space_before = Pt(cfg.SPACING_FORMULA_BEFORE)
@@ -1959,7 +1955,20 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             print(f"[!] Предупреждение: абзац {idx} пропущен из-за ошибки: {err}")
 
     if title_boundary is not None and title_boundary.getparent() is not None:
-        Paragraph(title_boundary, doc._body).paragraph_format.page_break_before = True
+        previous = title_boundary.getprevious()
+        while previous is not None and previous.tag == qn('w:p'):
+            if previous.xpath('./w:pPr/w:sectPr | .//w:br[@w:type="page"]'):
+                break
+            if has_significant_content(previous) or visible_text(Paragraph(previous, doc._body)).strip():
+                break
+            previous = previous.getprevious()
+        section_break = previous is not None and previous.tag == qn('w:p') and bool(
+            previous.xpath('./w:pPr/w:sectPr')) and section_for_block(doc, previous.getnext()).start_type in (
+            WD_SECTION_START.NEW_PAGE, WD_SECTION_START.ODD_PAGE, WD_SECTION_START.EVEN_PAGE)
+        explicit_break = previous is not None and previous.tag == qn('w:p') and bool(
+            previous.xpath('.//w:br[@w:type="page"]')) and not visible_text(Paragraph(previous, doc._body)).strip()
+        Paragraph(title_boundary, doc._body).paragraph_format.page_break_before = (
+            None if section_break or explicit_break else True)
 
 
 def replace_title_page(doc: Document, template_type: str, report=None, title_info=None):
@@ -2405,7 +2414,9 @@ def process_docx_document(
     # 6. Форматирование таблиц (полная сетка + двойная линия под шапкой)
     format_tables(doc, shrink_tables=shrink_tables, keep_table_header_bold=keep_table_header_bold, work_type=work_type)
 
-    from .formula_layout import ensure_formula_numbers, normalize_formula_breaks, normalize_math_separators
+    from .formula_layout import (ensure_formula_numbers, normalize_formula_breaks,
+                                 normalize_math_separators, normalize_omml_layout)
+    normalize_omml_layout(classified_items, report)
     if ensure_formula_numbers(doc, classified_items, report):
         classified_items = analyze_document_zones(doc, work_type=work_type)
     normalize_formula_breaks(classified_items, report)

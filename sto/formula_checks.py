@@ -46,6 +46,48 @@ def formula_number(paragraph):
     return number['number'] if number else None
 
 
+def calculation_intro(node):
+    from .xml_helpers import has_significant_content
+
+    previous = node.getprevious()
+    while previous is not None and previous.tag == qn('w:p') and not has_significant_content(previous):
+        value = read_visible_text(SimpleNamespace(_element=previous)).strip()
+        if value:
+            return previous if value.endswith(':') else None
+        previous = previous.getprevious()
+    return None
+
+
+def calculation_step_nodes(items):
+    """Распознаёт строки одного расчёта, у которого пронумерован только результат."""
+    steps, pending, previous_numbers = set(), [], {}
+    for paragraph, zone, kind, _ in items:
+        node = paragraph._p
+        if (kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or node.getparent() is None
+                or node.xpath('./w:pPr/w:sectPr | ./w:pPr/w:pageBreakBefore | .//w:br[@w:type="page" or @w:type="column"]')):
+            pending.clear()
+            continue
+        if pending and pending[-1].getnext() is not node:
+            pending.clear()
+        number = formula_number(paragraph)
+        if number:
+            prefix, _, ordinal = number.rpartition('.')
+            key = (zone.value, prefix)
+            current_number = int(ordinal)
+            if len(pending) >= 2 and last_math_child(paragraph) is not None and (
+                    current_number == previous_numbers.get(key, 0) + 1):
+                steps.update(pending)
+            previous_numbers[key] = current_number
+            pending.clear()
+        elif (node.xpath('./m:oMathPara[count(m:oMath)=1]')
+              and read_visible_text(paragraph).strip() in ('', ',')
+              and '=' in symbol_text(paragraph) and (pending or calculation_intro(node) is not None)):
+            pending.append(node)
+        else:
+            pending.clear()
+    return steps
+
+
 def formula_expression(paragraph, text):
     """Убирает только номер, распознанный во внешнем тексте абзаца."""
     number = formula_label(paragraph)
@@ -114,10 +156,12 @@ def is_inline_math(paragraph):
 def check_formula_definitions(items, report):
     defined, reviewed, skipped = set(), 0, 0
     items = list(items)
+    steps = calculation_step_nodes(items)
     for index, (paragraph, zone, kind, meta) in enumerate(items):
-        if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX'):
+        if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or paragraph._p in steps:
             continue
-        label = formula_number(paragraph) or str(index + 1)
+        number = formula_number(paragraph)
+        label = f'Формула ({number})' if number else 'Формула без номера'
         text = formula_expression(paragraph, symbol_text(paragraph))
         # Многобуквенные идентификаторы неоднозначны: en может быть e*n или именем.
         words = re.findall(r'[A-Za-zΑ-Ωα-ω]{2,}', re.sub(r'_[A-Za-z0-9]+', '', text))
@@ -135,18 +179,18 @@ def check_formula_definitions(items, report):
                 if match:
                     symbol = normalize_symbol(match.group(1))
                     if symbol in current:
-                        report.add_warning(f'Формула ({label}): повторное пояснение символа {symbol} (СТО п. 7.5.5)')
+                        report.add_warning(f'{label}: повторное пояснение символа {symbol} (СТО п. 7.5.5)')
                     current.add(symbol)
                     if symbol in defined and not re.search(r'то же|формул[а-я]*\s*\(', line, re.I):
-                        report.add_warning(f'Формула ({label}): символ {symbol} уже пояснялся; проверьте повторное определение (СТО п. 7.5.7)')
+                        report.add_warning(f'{label}: символ {symbol} уже пояснялся; проверьте повторное определение (СТО п. 7.5.7)')
         if ambiguous or not symbols:
             skipped += 1
-            report.add_warning(f'Формула ({label}): состав символов неоднозначен; полнота пояснений требует ручной проверки (СТО п. 7.5.5)')
+            report.add_warning(f'{label}: состав символов неоднозначен; полнота пояснений требует ручной проверки (СТО п. 7.5.5)')
         else:
             reviewed += 1
             missing = symbols - defined - current
             if missing:
-                report.add_warning(f'Формула ({label}): не найдены пояснения символов {", ".join(sorted(missing))} (СТО п. 7.5.5); проверьте также определения в предшествующем тексте')
+                report.add_warning(f'{label}: не найдены пояснения символов {", ".join(sorted(missing))} (СТО п. 7.5.5); проверьте также определения в предшествующем тексте')
         defined.update(current)
     report.set_check('7.5.5–7.5.7', 'needs_review' if skipped else 'checked',
                      f'Сверены пояснения {reviewed} формул; неоднозначных формул: {skipped}. Определения в произвольном тексте требуют проверки автора.')

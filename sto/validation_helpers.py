@@ -154,23 +154,15 @@ def extract_formula_references(text):
 
 def bibliography_issues(text):
     """Пунктуация вне URL; реквизиты различаются для электронного ресурса."""
+    from .bibliography_checks import colon_separators, has_access_date
     plain = re.sub(r'(?:https?://|www\.)\S+', '', text)
     plain = plain.replace('\u00a0', ' ').replace('\u202f', ' ')
     issues = []
     if re.search(r'(?<!\s)//|//(?!\s)', plain):
         issues.append('разделитель «//» должен отделяться пробелами с обеих сторон « // » (СТО Приложение Т)')
-    # Двоеточие внутри заглавия и примечания — авторская пунктуация.
-    # Проверяем только распознаваемые области выходных данных и вида текста.
-    colon_areas = [
-        r'(?:\.\s+(?:[–—-]\s*)?)[А-ЯЁA-Z][\w.\-]*(?:\s+[\w.\-]+){0,3}'
-        r'(?P<separator>\s*:\s*)[^:;/–—\n]+,\s*(?:1[5-9]\d{2}|20\d{2}|21\d{2})\b',
-        r'\b(?:Текст|text)(?P<separator>\s*:\s*)(?:электронный|непосредственный|electronic|direct)\b',
-    ]
-    if any(match.group('separator') != ' : ' for pattern in colon_areas
-           for match in re.finditer(pattern, plain, re.I)):
+    if any(plain[start:end] != ' : ' for start, end in colon_separators(plain)):
         issues.append('двоеточие в библиографическом описании должно отделяться пробелами « : » (СТО Приложение Т)')
     electronic = bool(re.search(r'https?://|www\.|режим доступа|\bURL\b', text, re.IGNORECASE))
-    from .bibliography_checks import has_access_date
     if electronic and not has_access_date(text):
         issues.append('для электронного ресурса рекомендуется указать дату обращения в формате ДД.ММ.ГГГГ (СТО Приложение Т)')
     if not electronic and not re.search(r'\b(?:1[5-9]\d{2}|20\d{2}|21\d{2})\b|б\.\s*г\.|без\s+года', text, re.I):

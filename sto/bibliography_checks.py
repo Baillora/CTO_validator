@@ -2,6 +2,16 @@
 import re
 
 
+def colon_separators(text):
+    """Позиции разделителей выходных данных и обозначения вида текста."""
+    patterns = (
+        r'(?:\.[ \t\u00a0\u202f]+(?:[–—-][ \t\u00a0\u202f]*)?)[А-ЯЁA-Z][\w.\-]*(?:[ \t\u00a0\u202f]+[\w.\-]+){0,3}'
+        r'(?P<separator>[ \t\u00a0\u202f]*:[ \t\u00a0\u202f]*)[^:;/–—\n]+,[ \t\u00a0\u202f]*(?:1[5-9]\d{2}|20\d{2}|21\d{2})\b',
+        r'\b(?:Текст|text)(?P<separator>[ \t\u00a0\u202f]*:[ \t\u00a0\u202f]*)(?:электронный|непосредственный|electronic|direct)\b',
+    )
+    return sorted({match.span('separator') for pattern in patterns for match in re.finditer(pattern, text, re.I)})
+
+
 def has_access_date(text):
     """Дата обращения в русскоязычном либо иностранном описании ресурса."""
     plain = re.sub(r'(?:https?://|www\.)\S+', '', text, flags=re.I)

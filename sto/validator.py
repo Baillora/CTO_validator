@@ -16,6 +16,7 @@ from sto.captions import figure_caption_text, figure_caption_label
 from .validation_helpers import (read_visible_text, reference_paragraphs,
                                  extract_appendix_references, extract_formula_references,
                                  bibliography_issues, has_unit_spacing_issue, has_structured_toc, effective_run_flag)
+from .title_layout import UNIVERSITY_NAME, UNIVERSITY_NAME_END, university_name_continuation
 import os
 import re
 from typing import List, Dict, Any, Optional, Tuple
@@ -457,7 +458,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     - Таблица 5.1 (структурные элементы по типу работы)
     - Антиплагиат (гомоглифы, скрытый текст, белые шрифты, сканы страниц)
     """
-    from .formula_checks import formula_expression, formula_number, symbol_text
+    from .formula_checks import calculation_step_nodes, formula_expression, formula_number, symbol_text
 
     report = NormocontrolReport(work_type=work_type)
     from .reference_lists import resolve_reference_labels
@@ -534,6 +535,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     max_title_consecutive_empty = 0
     manual_toc_entries = []
     current_structural_name = ""
+    calculation_steps = calculation_step_nodes(classified_items)
 
     for idx, (p, zone, p_type, meta) in enumerate(classified_items, start=1):
         report._scope = p._p
@@ -594,8 +596,12 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                             break
 
                 # 3) Университет: 14 пт, полужирный, в кавычках «...»
-                elif re.search(r'сибирский\s+государственный\s+университет', text, re.IGNORECASE):
-                    if not (text.startswith(('«', '"', '“', '„')) and text.endswith(('»', '"', '”', '“'))):
+                elif UNIVERSITY_NAME.search(text) or UNIVERSITY_NAME_END.match(text):
+                    continuation = university_name_continuation(p) if UNIVERSITY_NAME.search(text) else None
+                    end = read_visible_text(continuation).strip() if continuation is not None else text
+                    if UNIVERSITY_NAME.search(text) and not (
+                            text.startswith(('«', '"', '“', '„')) and end.endswith(('»', '"', '”', '“'))
+                            and (continuation is None or not text.endswith(('»', '"', '”')))):
                         report.add_warning(
                             f"В шапке титульного листа («{text}»): наименование университета должно быть заключено в кавычки (СТО п. 7.1.2)"
                         )
@@ -762,7 +768,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
                 if cand_pt.value != "EMPTY":
                     next_p_type = cand_pt.value
                     break
-            if next_p_type == "FORMULA":
+            if next_p_type == "FORMULA" and p._p not in calculation_steps:
                 f_expr = formula_expression(p, symbol_text(p)).rstrip()
                 if f_expr.endswith(';') and has_omath(p) and not formula_expression(p, text).rstrip().endswith(';'):
                     report.add_warning(f'Строка {idx}: между последовательными формулами требуется запятая (СТО п. 7.5.8); точка с запятой внутри OMML сохранена, проверьте математический объект вручную')

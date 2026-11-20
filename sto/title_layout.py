@@ -10,8 +10,20 @@ from docx.text.run import Run
 
 from . import config as cfg
 from .title_data import RE_CITY_YEAR
-from .xml_helpers import set_run_fonts, sort_ppr_elements
+from .xml_helpers import has_significant_content, set_run_fonts, sort_ppr_elements
 from .validation_helpers import read_visible_text
+
+UNIVERSITY_NAME = re.compile(r'сибирский\s+государственный\s+университет', re.I)
+UNIVERSITY_NAME_END = re.compile(r'^[«"“„]?имени\s+академика\b', re.I)
+
+
+def university_name_continuation(paragraph):
+    node = paragraph._p.getnext()
+    if node is not None and node.tag == qn('w:p'):
+        following = Paragraph(node, paragraph._parent)
+        if UNIVERSITY_NAME_END.match(read_visible_text(following).strip()):
+            return following
+    return None
 
 
 def _title_indicator(text):
@@ -163,9 +175,11 @@ def pin_title_city_year(paragraph, section, reserve_pt=None):
 
 def ensure_title_anchor(paragraph):
     """Даёт рамке собственный 1 пт anchor перед разрывом основной части."""
+    section = paragraph._p.find('./' + qn('w:pPr') + '/' + qn('w:sectPr'))
     following = paragraph._p.getnext()
-    if following is not None and following.tag == qn('w:p') and not following.xpath(
-            './/w:t | .//w:drawing | .//w:pict | .//w:br | .//w:sectPr | ./w:pPr/w:framePr | ./w:pPr/w:pageBreakBefore[not(@w:val="0")]'):
+    if section is None and following is not None and following.tag == qn('w:p') and (
+            is_title_anchor(following) or (not has_significant_content(following)
+            and not following.xpath('.//w:t | .//w:br | ./w:pPr/w:framePr'))):
         anchor = Paragraph(following, paragraph._parent)
     else:
         node = OxmlElement('w:p')
@@ -179,6 +193,9 @@ def ensure_title_anchor(paragraph):
     pf.keep_with_next = pf.keep_together = False
     pf.page_break_before = None
     props = anchor._p.get_or_add_pPr()
+    if section is not None:
+        # Рамка и граница секции должны находиться в разных абзацах.
+        props.append(section)
     spacing = props.find(qn('w:spacing'))
     for name in ('beforeLines', 'afterLines', 'beforeAutospacing', 'afterAutospacing'):
         spacing.set(qn('w:' + name), '0')
@@ -199,8 +216,8 @@ def ensure_title_anchor(paragraph):
 def is_title_anchor(paragraph):
     """Распознаёт пустой 1 пт anchor по его прямым свойствам без новых стилей."""
     node = getattr(paragraph, '_p', paragraph)
-    return not ''.join(node.xpath('.//w:t/text()')).strip() and not node.xpath(
-        './/w:drawing | .//w:pict | .//w:br | .//w:sectPr | .//w:fldSimple | .//w:fldChar') and bool(
+    return not ''.join(node.xpath('.//w:t/text()')).strip() and not has_significant_content(
+        node, include_breaks=False) and not node.xpath('.//w:br | ./w:pPr/w:framePr | ./w:pPr/w:pageBreakBefore') and bool(
         node.xpath('./w:pPr[w:spacing[@w:line="20" and @w:lineRule="exact"] and w:rPr/w:sz[@w:val="2"] and w:rPr/w:szCs[@w:val="2"]]'))
 
 

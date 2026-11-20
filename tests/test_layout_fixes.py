@@ -163,6 +163,30 @@ class LayoutFixTests(unittest.TestCase):
         for row in out.tables[0].rows[:2]:
             self.assertTrue(all(p.paragraph_format.keep_with_next for c in row.cells for p in c.paragraphs))
 
+    def test_empty_merge_does_not_make_data_a_repeating_header(self):
+        doc = self.doc()
+        table = doc.add_table(rows=5, cols=4)
+        table.cell(0, 0).merge(table.cell(3, 0))
+        table.cell(4, 0).text = 'Сумма:'
+        for col, width in zip(table.columns, (20, 12, 12, 126)):
+            col.width = Mm(width)
+        symbol = table.cell(0, 1).paragraphs[0]
+        symbol.add_run('t')
+        symbol.add_run('i').font.subscript = True
+        table.cell(0, 2).text = 'lnX'
+        table.cell(0, 3).text = 'Xрасч'
+        table.cell(1, 2).text = '−1,386'
+        table.cell(3, 1).text = '3'
+        out, _ = self.format(doc)
+        table = out.tables[0]
+        self.assertEqual([cell.text for cell in table.rows[0].cells], ['', 'ti', 'lnX', 'Xрасч'])
+        self.assertEqual(table.cell(1, 2).text, '−1,386')
+        self.assertEqual(table.cell(3, 1).text, '3')
+        self.assertEqual(table.cell(4, 0).text, 'Сумма:')
+        self.assertFalse(table._tbl.xpath('.//w:vMerge'))
+        self.assertEqual([i for i, r in enumerate(table.rows) if r._tr.xpath('./w:trPr/w:tblHeader')], [0])
+        self.assertLess(int(table.cell(1, 2)._tc.xpath('./w:tcPr/w:tcMar/w:left/@w:w')[0]), 120)
+
     def test_cyrillic_substitution_is_fixed_across_runs_without_stray_italic(self):
         doc = self.doc()
         p = doc.add_paragraph('В ходе оптимизации выполнен п')

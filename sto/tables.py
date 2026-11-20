@@ -30,14 +30,20 @@ def nested_header_tables(row):
     return result
 
 
-def fit_numeric_cell_padding(cell, font_size):
-    """Поля узкой графы не должны разбивать целое число на отдельные цифры."""
+def fit_cell_padding(cell, font_size):
+    """Уменьшает поля узкой ячейки с числом или коротким текстом на одной строке."""
     text = cell.text.strip()
-    if cell.width is None or not re.fullmatch(r'[0-9]+', text):
+    if cell.width is None:
+        return
+    if re.fullmatch(r'[+−-]?[0-9]+(?:[.,][0-9]+)?', text):
+        width = sum(0.5 if char.isdigit() else 0.25 if char in '.,' else 0.6 for char in text)
+    elif re.fullmatch(r'[А-Яа-яЁёA-Za-z]{2,8}:', text):
+        width = 0.65 * (len(text) - 1) + 0.3
+    else:
         return
     # Табличные цифры Liberation/Astra Serif занимают половину кегля.
-    # Оставляем ещё 1 пт запаса; ширина графы и размер шрифта сохраняются.
-    padding = max(0, int((cell.width.twips - len(text) * font_size * 10 - 20) // 2))
+    # Оставляем ещё 1 пт запаса под границы и разницу в метриках шрифта.
+    padding = max(0, int((cell.width.twips - width * font_size * 20 - 20) // 2))
     if padding >= 120:
         return
     props = cell._tc.get_or_add_tcPr()
@@ -55,6 +61,43 @@ def fit_numeric_cell_padding(cell, font_size):
             margins.append(node)
         node.set(qn('w:w'), str(padding))
         node.set(qn('w:type'), 'dxa')
+
+
+def unmerge_empty_header_columns(table):
+    """Разделяет пустые ячейки, объединённые из шапки в строки данных."""
+    def grid_cells(row):
+        start = row._tr.grid_before
+        for cell in row._tr.tc_lst:
+            span = cell.grid_span
+            yield (start, span), cell
+            start += span
+
+    def is_empty(cell):
+        return (not any((node.text or '').strip() for node in cell.iter(qn('w:t')))
+                and all(child.tag in (qn('w:tcPr'), qn('w:p')) for child in cell)
+                and not cell.xpath('./w:tcPr/w:cellMerge | ./w:tcPr/w:tcPrChange')
+                and all(not has_significant_content(p) for p in cell.findall(qn('w:p'))))
+
+    from .xml_helpers import has_significant_content
+    if len(table.rows) < 3:
+        return
+    active = {key: [cell] for key, cell in grid_cells(table.rows[0])
+              if cell.vMerge == 'restart' and is_empty(cell)}
+    groups = list(active.values())
+    for row in table.rows[1:]:
+        if not active:
+            break
+        cells = dict(grid_cells(row))
+        for key, group in list(active.items()):
+            cell = cells.get(key)
+            if cell is None or cell.vMerge != 'continue':
+                del active[key]
+            else:
+                group.append(cell)
+    for group in groups:
+        if len(group) >= 3 and all(is_empty(cell) for cell in group):
+            for cell in group:
+                cell.tcPr.remove(cell.tcPr.find(qn('w:vMerge')))
 
 
 def document_tables(doc):

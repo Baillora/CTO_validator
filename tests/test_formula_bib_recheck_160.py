@@ -11,6 +11,8 @@ from lxml.etree import tostring
 from sto.bibliography import create_bibliography_docx
 from sto.formula_checks import symbol_text
 from sto.formatter import process_docx_document
+from sto.typography import clean_run_text
+from sto.validation_helpers import bibliography_issues
 from tests.test_formulas_appendix_recheck import equation
 
 
@@ -65,6 +67,15 @@ class FormulaBibliographyRecheck160Tests(unittest.TestCase):
                                  (section.left_margin.mm, 25), (section.right_margin.mm, 15),
                                  (section.top_margin.mm, 20), (section.bottom_margin.mm, 20)):
             self.assertAlmostEqual(actual, expected, delta=0.05)
+
+    def test_colon_spacing_changes_publication_data_and_preserves_title_and_url(self):
+        source = ('Книга: как работать. – Красноярск:Мир, 2020. – Текст: электронный. – '
+                  'URL: https://example.org/a:b (дата обращения: 16.11.2026).')
+        formatted = clean_run_text(source, is_references=True)
+        for part in ('Книга: как работать', 'Красноярск\xa0: Мир, 2020', 'Текст\xa0: электронный',
+                     'URL: https://example.org/a:b', 'дата обращения: 16.11.2026'):
+            self.assertIn(part, formatted)
+        self.assertFalse(bibliography_issues(formatted))
 
 
 if __name__ == '__main__':

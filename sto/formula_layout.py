@@ -1,4 +1,5 @@
 """Номера формул и явные переносы без пересоздания OMML."""
+from copy import deepcopy
 import re
 from types import SimpleNamespace
 from docx.oxml import OxmlElement
@@ -6,11 +7,109 @@ from docx.oxml.ns import qn
 from .object_numbering import ObjectNumbering, normalize_number
 from .safe_text import replace_text
 from .validation_helpers import read_visible_text
-from .formula_checks import formula_expression, formula_number, formula_number_match, last_math_child, symbol_text
+from .formula_checks import (MATH_FUNCTION_END, calculation_step_nodes, formula_expression, formula_label,
+                             formula_number, formula_number_match, last_math_child, symbol_text)
 from .xml_helpers import has_drawing, has_omath
 
 OPERATORS = '+−-=≈≠≤≥×·⋅*/→↔'
 PROTECTED = './/w:fldSimple | .//w:fldChar | .//w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sdt'
+PADDING = ' \t\u00a0\u202f'
+
+
+def _inline_math_object(node):
+    """Одиночная формула, которую можно поставить в общую строку с номером."""
+    if node.tag == qn('m:oMath'):
+        return node
+    if node.tag == qn('m:oMathPara'):
+        expressions = node.findall(qn('m:oMath'))
+        props = node.find(qn('m:oMathParaPr'))
+        if len(expressions) == 1 and (props is None or all(n.tag == qn('m:jc') for n in props)):
+            return expressions[0]
+    return None
+
+
+def _append_formula_number(paragraph, label):
+    child = last_math_child(paragraph)
+    math = _inline_math_object(child) if child is not None else None
+    if math is not None and math is not child:
+        paragraph._p.replace(child, math)
+    paragraph.add_run('\t' + label)
+
+
+def _trim_math_padding(math, *, from_end):
+    edits, spaces = [], 0
+    runs = reversed(math) if from_end else iter(math)
+    for run in runs:
+        if run.tag != qn('m:r') or run.find('./' + qn('m:rPr') + '/' + qn('m:brk')) is not None:
+            break
+        text = run.find(qn('m:t'))
+        if text is None:
+            break
+        value = text.text or ''
+        trimmed = value.rstrip(PADDING) if from_end else value.lstrip(PADDING)
+        spaces += len(value) - len(trimmed)
+        if value != trimmed:
+            edits.append((text, trimmed))
+        if trimmed:
+            break
+    if spaces >= 4:
+        for text, value in edits:
+            text.text = value
+        return True
+    return False
+
+
+def normalize_omml_layout(items, report):
+    """Сохраняет выражение Word и заменяет ручное выравнивание номера табуляцией."""
+    changed = 0
+    for paragraph, zone, kind, _ in items:
+        if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or paragraph._p.xpath(PROTECTED):
+            continue
+        child = last_math_child(paragraph)
+        if child is None:
+            continue
+        number = formula_label(paragraph)
+        math_nodes = paragraph._p.xpath('./m:oMath | ./m:oMathPara/m:oMath')
+        math = _inline_math_object(child) if len(math_nodes) == 1 else None
+        if number is None and math is not None and math is not child and not read_visible_text(paragraph).strip():
+            last_text = math[-1].find(qn('m:t')) if len(math) and math[-1].tag == qn('m:r') else None
+            local = formula_number_match(last_text.text or '') if last_text is not None else None
+            expression = symbol_text(paragraph)
+            match = formula_number_match(expression)
+            if (local is not None and local.start() == 0 and len(local['space']) >= 4
+                    and match is not None and expression[:match.start()].strip()
+                    and not MATH_FUNCTION_END.search(expression[:match.start()].rstrip())):
+                last_text.text = ''
+                _append_formula_number(paragraph, local['label'])
+                child = math
+                number = formula_label(paragraph)
+                changed += 1
+        if math is not None and number is not None:
+            trimmed_start = _trim_math_padding(math, from_end=False)
+            trimmed_end = _trim_math_padding(math, from_end=True)
+            changed += trimmed_start or trimmed_end
+            if math is not child:
+                paragraph._p.replace(child, math)
+                child = math
+                changed += 1
+        if number is None:
+            continue
+        suffix = list(child.itersiblings())
+        tail = ''.join(read_visible_text(SimpleNamespace(_element=node)) for node in suffix)
+        aligned = tail[:number.start()].rstrip(PADDING) + '\t' + number['label']
+        if tail == aligned:
+            continue
+        # Правка только после OMML. Например, «a = » перед объектом должно
+        # остаться на месте, даже когда его пробелы совпадают с пробелами номера.
+        clone = OxmlElement('w:p')
+        clone.extend(deepcopy(node) for node in suffix)
+        if replace_text(SimpleNamespace(_element=clone, part=paragraph.part), aligned):
+            for node in suffix:
+                paragraph._p.remove(node)
+            paragraph._p.extend(list(clone))
+            changed += 1
+    if changed:
+        report.add_auto_fixed('Пробельное выравнивание номеров формул Word заменено правой табуляцией (СТО п. 7.5.2)')
 
 
 def figure_explanation(items, index):
@@ -25,10 +124,12 @@ def ensure_formula_numbers(doc, items, report):
                                 for number in [formula_number(p)] if number])
     section = None
     changed = False
+    steps = calculation_step_nodes(items)
     for index, (paragraph, zone, kind, meta) in enumerate(items):
         if kind.value == 'HEADING_1':
             section = meta.get('number')
-        if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or formula_number(paragraph) or figure_explanation(items, index):
+        if (kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or paragraph._p in steps
+                or formula_number(paragraph) or figure_explanation(items, index)):
             continue
         if paragraph._p.xpath(PROTECTED) or (has_omath(paragraph) and formula_number_match(symbol_text(paragraph))):
             report.add_warning('Номер формулы не добавлен: защищённое поле/правка или номер внутри математического объекта требует проверки (СТО п. 7.5.2)')
@@ -53,10 +154,7 @@ def ensure_formula_numbers(doc, items, report):
             debug_exception()
             report.add_warning(f'Номер формулы не добавлен: {error} (СТО п. 7.5.2)')
             continue
-        run, tab, text = OxmlElement('w:r'), OxmlElement('w:tab'), OxmlElement('w:t')
-        text.text = f'({number})'
-        run.extend((tab, text))
-        paragraph._p.append(run)
+        _append_formula_number(paragraph, f'({number})')
         report.add_auto_fixed(f'Формуле добавлен номер ({number}) без замены математического объекта (СТО п. 7.5.2)')
         changed = True
     return changed
@@ -107,6 +205,7 @@ def normalize_formula_breaks(items, report):
 
 def check_formula_layout(items, report):
     explicit = uncertain = total = missing = numbered_explanations = inline_text = 0
+    steps = calculation_step_nodes(items)
     for index, (paragraph, zone, kind, _) in enumerate(items):
         if zone.value in ('BODY', 'APPENDIX') and kind.value == 'NORMAL_TEXT':
             from .formula_checks import is_inline_math
@@ -116,7 +215,7 @@ def check_formula_layout(items, report):
                 if complex_math or re.search(r'[=+−*/≈≠≤≥×]', math_text):
                     inline_text += 1
                     report.add_warning('Математический объект находится в абзаце с обычным текстом: выделите формулу в отдельную строку (СТО п. 7.5.1); границы переноса текста требуют проверки автора')
-        if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX'):
+        if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or paragraph._p in steps:
             continue
         total += 1
         number = formula_number(paragraph)
@@ -145,8 +244,10 @@ def check_formula_layout(items, report):
 
 
 def normalize_math_separators(items, report):
+    steps = calculation_step_nodes(items)
     for index, (paragraph, zone, kind, _) in enumerate(items):
-        if kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or not paragraph._p.xpath('.//m:oMath'):
+        if (kind.value != 'FORMULA' or zone.value not in ('BODY', 'APPENDIX') or paragraph._p in steps
+                or not paragraph._p.xpath('.//m:oMath')):
             continue
         following = next((other.value for _, _, other, _ in items[index + 1:] if other.value != 'EMPTY'), None)
         value = formula_expression(paragraph, symbol_text(paragraph)).rstrip()

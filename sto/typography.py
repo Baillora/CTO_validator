@@ -154,6 +154,11 @@ def clean_run_text(text: str, is_code: bool = False, in_quotes_state: list = Non
     # угловые градусы/минуты/секунды пишутся без пробела (ГОСТ 8.417).
     text = normalize_unit_spacing(text)
 
+    if is_references:
+        from .bibliography_checks import colon_separators
+        for start, end in reversed(colon_separators(text)):
+            text = text[:start] + NBSP + ': ' + text[end:]
+
     # Возвращаем защищенные токены обратно
     for idx, tok in enumerate(saved_tokens):
         text = text.replace(f"__TOKEN_PLACEHOLDER_{idx}__", tok)

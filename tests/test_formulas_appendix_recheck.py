@@ -13,6 +13,7 @@ from docx.shared import Mm
 from lxml.etree import tostring
 
 from sto.classifier import analyze_document_zones
+from sto.formula_checks import formula_number
 from sto.formatter import process_docx_document
 from sto.page_layout import section_for_block
 from sto.validator import validate_document
@@ -47,6 +48,36 @@ class FormulasAppendixRecheckTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             report = process_docx_document(str(source), str(target), work_type='kr', update_word=False)
         return Document(target), report
+
+    def test_numbers_padded_inside_and_outside_omml_keep_the_calculation(self):
+        doc = self.doc()
+        paragraph = doc.add_paragraph('a = ')
+        equation(paragraph, '4')
+        for text in ('\t   ', '       ', '(', '1', ')'):
+            paragraph.add_run(text)
+        doc.add_paragraph('Вычислим значение:')
+        for expression in ('4b=8', '2b=4', 'b=2'):
+            paragraph = doc.add_paragraph()
+            math = equation(paragraph, expression)
+            block = OxmlElement('m:oMathPara')
+            block.append(math)
+            paragraph._p.append(block)
+        label_run, text = OxmlElement('m:r'), OxmlElement('m:t')
+        text.text = '        (2)'
+        label_run.append(text)
+        math.append(label_run)
+
+        for index in range(2):
+            doc, report = self.format(doc, f'math-{index}')
+            paragraphs = [p for p in doc.paragraphs if p._p.xpath('.//m:oMath')]
+            self.assertEqual([formula_number(p) for p in paragraphs], ['1', None, None, '2'])
+            self.assertEqual([p.text for p in paragraphs], ['a = \t(1)', '', '', '\t(2)'])
+            self.assertEqual([''.join(p._p.xpath('.//m:t/text()')) for p in paragraphs],
+                             ['4', '4b=8', '2b=4', 'b=2'])
+            self.assertIs(paragraphs[1]._p.getnext(), paragraphs[2]._p)
+            self.assertIs(paragraphs[2]._p.getnext(), paragraphs[3]._p)
+            self.assertEqual(paragraphs[1]._p.xpath('./m:oMathPara/m:oMathParaPr/m:jc/@m:val'), ['left'])
+            self.assertEqual(report.checks['Формулы: нумерация']['status'], 'checked')
 
     def test_text_formulas_require_comma_instead_of_semicolon(self):
         doc = self.doc()
