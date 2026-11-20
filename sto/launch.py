@@ -50,7 +50,7 @@ def has_private_console():
 
 
 def start_desktop_gui():
-    """Отпускает консоль Проводника, не меняя состояние окна Windows Terminal."""
+    """Запускает GUI без видимой консоли и отпускает консоль Проводника."""
     command = [sys.executable]
     if not getattr(sys, 'frozen', False):
         command.append(str(Path(__file__).resolve().parent.parent / 'main.py'))
@@ -58,6 +58,6 @@ def start_desktop_gui():
     # который выйдет сразу после запуска графического процесса.
     environment = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT='1')
     subprocess.Popen(
-        command + ['--gui'], env=environment, creationflags=subprocess.DETACHED_PROCESS,
+        command + ['--gui'], env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )

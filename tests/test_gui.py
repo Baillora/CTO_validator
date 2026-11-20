@@ -37,19 +37,25 @@ class LaunchTests(unittest.TestCase):
                 main.main([])
                 detached.assert_called_once()
                 gui.run_gui.assert_not_called()
-            with patch.object(launch, 'has_private_console', return_value=False):
-                with self.assertRaises(SystemExit) as exit_status:
-                    main.main(['--gui'])
-                self.assertEqual(exit_status.exception.code, 0)
-                gui.run_gui.assert_called_once()
+            # Дочерний загрузчик onefile тоже может получить собственную консоль.
+            for private_console in (True, False):
+                with self.subTest(private_console=private_console), patch.object(
+                        launch, 'has_private_console', return_value=private_console) as detect:
+                    with self.assertRaises(SystemExit) as exit_status:
+                        main.main(['--gui'])
+                    self.assertEqual(exit_status.exception.code, 0)
+                    detect.assert_not_called()
+            self.assertEqual(gui.run_gui.call_count, 2)
+            detached.assert_called_once()
             cli.assert_not_called()
 
     def test_desktop_relaunch_uses_independent_onefile_process_without_console(self):
-        with patch.object(sys, 'frozen', True, create=True), (
-                patch.object(subprocess, 'DETACHED_PROCESS', 8, create=True)), patch.object(subprocess, 'Popen') as popen:
+        no_window = 0x08000000
+        with patch.object(sys, 'frozen', True, create=True), patch.object(
+                subprocess, 'CREATE_NO_WINDOW', no_window, create=True), patch.object(subprocess, 'Popen') as popen:
             launch.start_desktop_gui()
         self.assertEqual(popen.call_args.args[0], [sys.executable, '--gui'])
-        self.assertEqual(popen.call_args.kwargs['creationflags'], 8)
+        self.assertEqual(popen.call_args.kwargs['creationflags'], no_window)
         self.assertEqual(popen.call_args.kwargs['env']['PYINSTALLER_RESET_ENVIRONMENT'], '1')
 
     def test_windows_process_list_distinguishes_shell_and_onefile_bootloader(self):

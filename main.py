@@ -990,7 +990,9 @@ def main(argv=None):
         return
 
     from sto.launch import has_private_console, start_desktop_gui
-    if (not argv or argv == ['--gui']) and has_private_console():
+    # --gui также получает дочерний EXE. Повторная проверка его консоли
+    # могла запустить бесконечную цепочку загрузчиков onefile.
+    if not argv and has_private_console():
         try:
             start_desktop_gui()
         except OSError as error:

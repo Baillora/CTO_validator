@@ -179,6 +179,10 @@ jobs:
           Remove-Item "samples\sample_unformatted_СТО.docx", "samples\sample_unformatted_СТО_report.txt" -ErrorAction SilentlyContinue
           Write-Host "Smoke-тесты успешно пройдены!"
 
+      - name: Проверка запуска окна из собственной консоли
+        if: env.SHOULD_RELEASE == 'true'
+        run: python -m tests.smoke_gui_exe dist/sto.exe
+
       - name: Проверка встроенной рамки в sto.exe
         if: env.SHOULD_RELEASE == 'true'
         shell: pwsh
