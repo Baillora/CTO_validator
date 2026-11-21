@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 import pywintypes
 import win32api
@@ -44,7 +45,8 @@ def process_counts(job):
 
 def check_desktop_launch(path):
     executable = Path(path).resolve(strict=True)
-    job = win32job.CreateJobObject(None, None)
+    # Обёртка pywin32 ожидает строку в аргументе имени.
+    job = win32job.CreateJobObject(None, f'sto-gui-smoke-{uuid4().hex}')
     launcher = thread = None
     assigned = False
     try:
