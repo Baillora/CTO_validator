@@ -1,4 +1,5 @@
 """Проверка запуска собранного Windows EXE как из Проводника."""
+from ctypes import windll
 import os
 from pathlib import Path
 import subprocess
@@ -15,6 +16,7 @@ import win32job
 import win32process
 
 from sto import __version__
+from sto.launch import _process_image
 
 
 def find_windows(job):
@@ -29,7 +31,7 @@ def find_windows(job):
                 return True
             try:
                 if win32job.IsProcessInJob(process, job):
-                    windows.append(hwnd)
+                    windows.append((hwnd, pid))
             finally:
                 process.Close()
         return True
@@ -38,9 +40,9 @@ def find_windows(job):
     return windows
 
 
-def process_counts(job):
+def active_processes(job):
     statistics = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicAccountingInformation)
-    return statistics['ActiveProcesses'], statistics['TotalProcesses']
+    return statistics['ActiveProcesses']
 
 
 def check_desktop_launch(path):
@@ -53,7 +55,9 @@ def check_desktop_launch(path):
         limits = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
         basic = limits['BasicLimitInformation']
         basic['LimitFlags'] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | win32job.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
-        basic['ActiveProcessLimit'] = 4  # Загрузчик и Python для каждого из двух запусков onefile.
+        # Job учитывает и вспомогательные процессы. Лимит ограничивает
+        # разрастание дерева при сбое и оставляет запас для Windows.
+        basic['ActiveProcessLimit'] = 16
         win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, limits)
 
         startup = win32process.STARTUPINFO()
@@ -70,9 +74,6 @@ def check_desktop_launch(path):
 
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
-            active, total = process_counts(job)
-            if total > 4:
-                raise RuntimeError('Обнаружен повторный перезапуск sto.exe')
             if win32event.WaitForSingleObject(launcher, 0) == win32event.WAIT_OBJECT_0:
                 code = win32process.GetExitCodeProcess(launcher)
                 if code:
@@ -81,18 +82,32 @@ def check_desktop_launch(path):
                 if len(windows) > 1:
                     raise RuntimeError('Открыто несколько окон СТО-валидатора')
                 if windows:
-                    win32gui.PostMessage(windows[0], win32con.WM_CLOSE, 0, 0)
+                    hwnd, pid = windows[0]
                     break
-                if not active:
+                if not active_processes(job):
                     raise RuntimeError('Все процессы sto.exe завершились до появления окна')
             time.sleep(0.2)
         else:
             raise TimeoutError('sto.exe без аргументов не открыл окно после выхода начального процесса')
 
-        deadline = time.monotonic() + 10
-        while process_counts(job)[0]:
-            if time.monotonic() >= deadline:
+        gui_process = win32api.OpenProcess(win32con.SYNCHRONIZE | win32con.PROCESS_QUERY_INFORMATION, False, pid)
+        try:
+            win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+            if win32event.WaitForSingleObject(gui_process, 10_000) != win32event.WAIT_OBJECT_0:
                 raise TimeoutError('GUI не завершился после закрытия окна')
+            code = win32process.GetExitCodeProcess(gui_process)
+            if code:
+                raise RuntimeError(f'GUI завершился с кодом {code}')
+        finally:
+            gui_process.Close()
+
+        # После выхода Python загрузчик onefile ещё удаляет временные файлы.
+        image = os.path.normcase(str(executable))
+        deadline = time.monotonic() + 10
+        while any(os.path.normcase(_process_image(windll.kernel32, pid)) == image
+                  for pid in win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList)):
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Загрузчик sto.exe не завершился после закрытия окна')
             time.sleep(0.2)
     finally:
         if launcher is not None and not assigned:
