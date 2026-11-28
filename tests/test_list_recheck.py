@@ -5,6 +5,7 @@ import unittest
 
 from docx import Document
 from docx.oxml.ns import qn
+from docx.shared import Mm
 
 from sto.formatter import process_docx_document
 from sto.xml_helpers import normalize_numbering_bullet_markers
@@ -68,6 +69,33 @@ class WordListIndentTests(unittest.TestCase):
             self.assertEqual(self.assert_bullet_indent(again), expected)
             for document in (output, again):
                 self.assertEqual([p.text for p in document.paragraphs if p.style.name == 'List Bullet'], texts)
+
+    def test_only_numeric_items_under_lettered_item_get_extra_indent(self):
+        doc = Document()
+        doc.add_paragraph('ВВЕДЕНИЕ')
+        doc.add_paragraph('2) Проверили захват сетевого трафика.').paragraph_format.left_indent = Mm(8)
+        doc.add_paragraph('а) Для проверки соединения выполнили:')
+        doc.add_paragraph()
+        doc.add_paragraph('1) Подготовку параметров;')
+        doc.add_paragraph('2) Проверку результата.')
+        doc.add_paragraph('Между этапами сохранили журнал.')
+        doc.add_paragraph('3) Проанализировали результат.')
+        doc.add_paragraph('б) Параметры описаны в таблице.')
+        doc.add_table(rows=1, cols=1).cell(0, 0).text = 'Значение'
+        doc.add_paragraph('4) Сопоставили полученные данные.')
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'source.docx'
+            doc.save(source)
+            for name in ('first.docx', 'second.docx'):
+                output = Path(folder) / name
+                process_docx_document(str(source), str(output), update_word=False)
+                items = [p for p in Document(output).paragraphs if p.text.startswith(('1)', '2)', '3)', '4)'))]
+                self.assertEqual([p.text[:3] for p in items], ['2)\xa0', '1)\xa0', '2)\xa0', '3)\xa0', '4)\xa0'])
+                self.assertEqual([p.paragraph_format.left_indent.twips for p in items],
+                                 [0, Mm(8).twips, Mm(8).twips, 0, 0])
+                self.assertTrue(all(p.paragraph_format.first_line_indent.twips == Mm(12.5).twips for p in items))
+                source = output
 
 
 if __name__ == '__main__':

@@ -1257,6 +1257,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 sz.set(qn('w:val'), '28')
 
     current_structural_name = ""
+    lettered_list_tail = None
     for idx, (p, zone, p_type, meta) in enumerate(classified_items):
         try:
             if getattr(p, '_element', None) is None or p._element.getparent() is None:
@@ -1884,11 +1885,6 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
             is_list_p = is_list_paragraph(p)
-            if not is_list_p:
-                # У пунктов списка отступы задаёт нумерация: left=0 при сохранившемся hanging
-                # вынес бы первую строку левее поля.
-                p.paragraph_format.left_indent = Mm(0)
-                p.paragraph_format.right_indent = Mm(0)
 
             # СТО п. 7.4.12: нормализация перечислений (– ...)
             # Заменяем ^[-–—•*][	\s]+ на '– ', сбрасываем <w:numPr>,
@@ -1911,37 +1907,22 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 apply_latin_italics(p)
                 continue
 
-            # СТО п. 7.4.12: набранные перечисления а) и вложенные 1)
+            # По п. 7.4.12 смещаются только цифры со скобкой внутри буквенного перечня.
             m_alpha_list = re.match(r'^[ \t]*([а-яё]\))[ \t\u00a0]*', list_text)
             m_num_list = re.match(r'^[ \t]*(\d+[.)])[ \t\u00a0]+', list_text)
-            if m_alpha_list or m_num_list:
-                marker = m_alpha_list or m_num_list
+            marker = m_alpha_list or m_num_list
+            nested = False
+            if marker:
                 replace_text(p, marker.group(1) + '\u00a0' + list_text[marker.end():])
+                nested = (m_num_list is not None and marker.group(1).endswith(')')
+                          and lettered_list_tail == (p._p.getprevious(), zone))
+                if m_alpha_list or nested:
+                    lettered_list_tail = (p._p, zone)
 
-                if m_alpha_list or (m_num_list and m_num_list.group(1).endswith('.')):
-                    p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                    p.paragraph_format.left_indent = Mm(0)
-                    p.paragraph_format.right_indent = Mm(0)
-                    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                    for run in p.runs:
-                        set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
-                    apply_latin_italics(p)
-                    continue
-                else:
-                    # Вложенные 1) смещаются на 3–4 знака вправо (~8 мм)
-                    p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                    p.paragraph_format.left_indent = Mm(8.0)
-                    p.paragraph_format.right_indent = Mm(0)
-                    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                    for run in p.runs:
-                        set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
-                    apply_latin_italics(p)
-                    continue
-
-
-            if not is_list_p:
+            if marker or not is_list_p:
                 p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                p.paragraph_format.left_indent = p.paragraph_format.right_indent = Mm(0)
+                p.paragraph_format.left_indent = Mm(8 if nested else 0)
+                p.paragraph_format.right_indent = Mm(0)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
             for run in p.runs:
