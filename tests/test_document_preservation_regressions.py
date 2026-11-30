@@ -1,4 +1,4 @@
-"""Регрессии повторного аудита: содержимое DOCX и требования СТО 6–7."""
+"""Сохранность содержимого DOCX при форматировании."""
 from io import BytesIO
 from pathlib import Path
 import struct
@@ -72,7 +72,7 @@ def auto_heading(doc, text, level=0):
     return p
 
 
-class AuditRecheckTests(unittest.TestCase):
+class DocumentPreservationTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

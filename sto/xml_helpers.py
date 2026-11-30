@@ -1004,6 +1004,16 @@ def is_list_paragraph(paragraph) -> bool:
     return False
 
 
+def _list_level_definition(level, index):
+    def value(name, default=None):
+        node = level.find(qn('w:' + name))
+        return node.get(qn('w:val'), default) if node is not None else default
+
+    return {'fmt': value('numFmt', 'decimal'), 'lvlText': value('lvlText'),
+            'start': int(value('start', '1')), 'restart': int(value('lvlRestart', index)),
+            'style': value('pStyle')}
+
+
 def parse_numbering_definitions(doc):
     """
     Парсит word/numbering.xml и возвращает отображение:
@@ -1026,24 +1036,11 @@ def parse_numbering_definitions(doc):
             levels = {}
             for lvl in abs_elm.findall('.//' + qn('w:lvl')):
                 ilvl = lvl.get(qn('w:ilvl'), '0')
-                fmt_elm = lvl.find(qn('w:numFmt'))
-                fmt_val = fmt_elm.get(qn('w:val')) if fmt_elm is not None else 'decimal'
-                txt_elm = lvl.find(qn('w:lvlText'))
-                txt_val = txt_elm.get(qn('w:val')) if txt_elm is not None else None
-                start_elm = lvl.find(qn('w:start'))
                 try:
-                    start_val = int(start_elm.get(qn('w:val'), '1')) if start_elm is not None else 1
-                except (ValueError, TypeError):
-                    debug_exception()
-                    start_val = 1
-                try:
-                    ilvl_int = int(ilvl)
+                    index = int(ilvl)
+                    levels[index] = _list_level_definition(lvl, index)
                 except ValueError:
                     debug_exception()
-                    ilvl_int = 0
-                restart = lvl.find(qn('w:lvlRestart'))
-                levels[ilvl_int] = {'fmt': fmt_val, 'lvlText': txt_val, 'start': start_val,
-                                   'restart': int(restart.get(qn('w:val'))) if restart is not None else ilvl_int}
             abstract_nums[abs_id] = levels
 
         for num in num_elm.findall('.//' + qn('w:num')):
@@ -1055,6 +1052,9 @@ def parse_numbering_definitions(doc):
                     definitions[num_id] = copy.deepcopy(abstract_nums[abs_val])
                     for override in num.findall(qn('w:lvlOverride')):
                         level = int(override.get(qn('w:ilvl'), '0'))
+                        replacement = override.find(qn('w:lvl'))
+                        if replacement is not None:
+                            definitions[num_id][level] = _list_level_definition(replacement, level)
                         start = override.find(qn('w:startOverride'))
                         if start is not None and level in definitions[num_id]:
                             definitions[num_id][level]['start'] = int(start.get(qn('w:val'), '1'))
@@ -1064,39 +1064,43 @@ def parse_numbering_definitions(doc):
     return definitions
 
 
-def get_paragraph_numpr_info(p):
+def get_paragraph_numpr_info(p, definitions=None):
     """
     Извлекает (numId, ilvl) из <w:numPr> абзаца или его стиля.
     """
-    p_elm = getattr(p, '_p', None)
-    if p_elm is not None:
-        pPr = p_elm.find(qn('w:pPr'))
-        if pPr is not None:
-            numPr = pPr.find(qn('w:numPr'))
-            if numPr is not None:
-                numId_elm = numPr.find(qn('w:numId'))
-                ilvl_elm = numPr.find(qn('w:ilvl'))
-                numId = numId_elm.get(qn('w:val')) if numId_elm is not None else None
-                ilvl = int(ilvl_elm.get(qn('w:val'), '0')) if ilvl_elm is not None else 0
-                if numId is not None:
-                    return (numId, ilvl) if numId != '0' else (None, None)
-
+    paragraph = getattr(p, '_p', None)
+    elements, style_ids = [paragraph], []
     style = getattr(p, 'style', None)
-    seen = 0
-    while style is not None and seen < 10:
-        s_el = getattr(style, 'element', None)
-        s_pPr = s_el.find(qn('w:pPr')) if s_el is not None else None
-        if s_pPr is not None:
-            numPr = s_pPr.find(qn('w:numPr'))
-            if numPr is not None:
-                numId_elm = numPr.find(qn('w:numId'))
-                ilvl_elm = numPr.find(qn('w:ilvl'))
-                numId = numId_elm.get(qn('w:val')) if numId_elm is not None else None
-                ilvl = int(ilvl_elm.get(qn('w:val'), '0')) if ilvl_elm is not None else 0
-                if numId is not None:
-                    return (numId, ilvl) if numId != '0' else (None, None)
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        style_ids.append(style.style_id)
+        elements.append(style.element)
         style = getattr(style, 'base_style', None)
-        seen += 1
+    level, explicit_level = None, False
+    for element in elements:
+        if element is None:
+            continue
+        num_pr = element.find('./' + qn('w:pPr') + '/' + qn('w:numPr'))
+        if num_pr is None:
+            continue
+        ilvl = num_pr.find(qn('w:ilvl'))
+        if level is None and ilvl is not None:
+            try:
+                level = int(ilvl.get(qn('w:val'), '0'))
+                explicit_level = element is paragraph
+            except ValueError:
+                debug_exception()
+        num_id_node = num_pr.find(qn('w:numId'))
+        if num_id_node is not None:
+            num_id = num_id_node.get(qn('w:val'))
+            if not num_id or num_id == '0':
+                return None, None
+            if definitions and not explicit_level:
+                by_style = {properties['style']: index for index, properties in definitions.get(num_id, {}).items()
+                            if properties.get('style')}
+                level = next((by_style[style_id] for style_id in style_ids if style_id in by_style), level)
+            return num_id, level or 0
     return None, None
 
 

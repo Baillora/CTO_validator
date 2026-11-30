@@ -524,14 +524,15 @@ def detect_work_type_from_title(doc):
     курсовой работы тип не меняют.
     """
     for p in doc.paragraphs[:20]:
-        t = p.text.strip().splitlines()[0] if p.text.strip() else ''
-        title_case = bool(re.match(r'^(?:ЛАБОРАТОРНАЯ|ПРАКТИЧЕСКАЯ)\s+РАБОТА\b', t, re.I))
-        if t and (t.isupper() or t.startswith('ОТЧЕТ') or t.startswith('Отчет') or title_case) and len(t) < 90:
-            t_upper = t.upper()
-            if 'ЛАБОРАТОРН' in t_upper:
-                return 'lab'
-            if 'ПРАКТИЧЕСК' in t_upper and 'РАБОТ' in t_upper:
-                return 'prac'
+        if structural_title(p):
+            break
+        lines = figure_caption_text(p, drop_extra_sequences=False).splitlines()
+        if not lines:
+            continue
+        match = re.match(r'^(?:отч[её]т\s+(?:о|по)\s+)?(лабораторн|практическ)(?:ая|ой)\s+работ(?:а|е)\b',
+                         lines[0], re.I)
+        if match:
+            return 'lab' if match[1].lower() == 'лабораторн' else 'prac'
     return None
 
 

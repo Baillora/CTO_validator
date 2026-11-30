@@ -1,4 +1,4 @@
-"""Регрессии аудита СТО: проверяем сохраненный DOCX, а не только настройки."""
+"""Геометрия страниц, номера объектов и рамки в сохранённом DOCX."""
 import json
 import base64
 from pathlib import Path
@@ -26,7 +26,7 @@ def equation(paragraph):
     paragraph._p.append(math)
 
 
-class AuditRegressionTests(unittest.TestCase):
+class LayoutComplianceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

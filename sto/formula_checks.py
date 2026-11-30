@@ -1,11 +1,13 @@
-"""Консервативная сверка символов и пояснений (СТО 7.5.5–7.5.7)."""
+"""Проверка символов и пояснений (СТО 7.5.5–7.5.7)."""
 import re
 from types import SimpleNamespace
 from docx.oxml.ns import qn
 from .validation_helpers import read_visible_text
 
 SYMBOL = r'[A-Za-zΑ-Ωα-ω](?:_[A-Za-z0-9]+|[₀-₉]+)?'
-KNOWN = {'sin', 'cos', 'tan', 'tg', 'ctg', 'ln', 'log', 'exp', 'lim', 'max', 'min', 'sqrt', 'pi'}
+KNOWN = {'sin', 'cos', 'tan', 'tg', 'cot', 'ctg', 'sec', 'csc',
+         'arcsin', 'arccos', 'arctan', 'arctg', 'arccot', 'arcctg', 'asin', 'acos', 'atan', 'atan2',
+         'sinh', 'cosh', 'tanh', 'ln', 'log', 'exp', 'lim', 'max', 'min', 'sqrt', 'pi'}
 TRAILING_LABEL = re.compile(r'(?P<space>[ \t\u00a0\u202f]*)(?P<label>\(\s*(?P<number>\d+(?:\.\d+)?|[А-ЯA-Z]\.\d+)\s*\))\s*$')
 MATH_FUNCTION_END = re.compile(r'\b(?:' + '|'.join(sorted(KNOWN)) + r')$', re.I)
 PROSE_WORDS = {'let', 'if', 'for', 'be', 'is', 'are', 'was', 'the', 'and', 'or', 'not',

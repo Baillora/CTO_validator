@@ -198,7 +198,7 @@ class CourseworkRegressionTests(unittest.TestCase):
         self.assertEqual(p.paragraph_format.first_line_indent, 0)
 
     def test_sql_triggers_policies_and_backup_commands_are_code(self):
-        for text in ('CREATE TRIGGER tr_items\nAFTER UPDATE ON items\nFOR EACH ROW EXECUTE FUNCTION audit_item();',
+        for text in ('CREATE TRIGGER tr_items\nAFTER UPDATE ON items\nFOR EACH ROW EXECUTE FUNCTION log_item_change();',
                      "ALTER TABLE items ENABLE ROW LEVEL SECURITY;\nCREATE POLICY own_items ON items\nUSING (owner_id = current_setting('app.user_id')::INT);",
                      'pg_dump --username=test --format=c sample > sample.dump',
                      'pg_restore --username=test --dbname=sample -1 sample.dump'):

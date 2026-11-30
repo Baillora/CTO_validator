@@ -1,4 +1,4 @@
-"""Регрессии сверки библиографии и сносок с предоставленным СТО."""
+"""Порядок источников и сохранность отсылок в сносках."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +21,7 @@ from sto.formatter import process_docx_document
 from sto.validator import NormocontrolReport
 
 
-class BibliographySortRecheckTests(unittest.TestCase):
+class BibliographySortTests(unittest.TestCase):
     def test_chronology_uses_described_translation_not_original_edition(self):
         translation = ('Брёкерс, М. Мы хорошие / М. Брёкерс, П. Шрайер. – Москва : '
                        'РОССПЭН, 2017. – 134 с. – Перевод изд.: Wir sind die guten / '

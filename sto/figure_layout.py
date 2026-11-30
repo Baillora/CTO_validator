@@ -262,14 +262,16 @@ def apply_figure_layout(doc, plan, report=None):
                     owner = Paragraph(caption, doc._body)
                     if number is None:
                         number = numbering.next(section, appendix if zone == 'APPENDIX' else None)
-                    write_figure_caption(owner, number, group['captions'][0])
+                    if not write_figure_caption(owner, number, group['captions'][0]):
+                        raise ValueError('Наименование по плану затрагивает защищённое содержимое подписи')
                     changes[old_caption._p] = [caption]
                 continue
             caption = copy.deepcopy(old_caption._p) if index == 0 and old_caption is not None else OxmlElement('w:p')
             caption_number = number if index == 0 and number else numbering.next(section, appendix if zone == 'APPENDIX' else None)
             title = group['captions'][index] if group['captions'] else (match.group(3) or '') if index == 0 and match else ''
             owner = _format_paragraph(caption, doc)
-            write_figure_caption(owner, caption_number, title)
+            if not write_figure_caption(owner, caption_number, title):
+                raise ValueError('Наименование по плану затрагивает защищённое содержимое подписи')
             blocks.append(caption)
             if not title:
                 messages.append(f'Рисунок {caption_number}: заполните наименование, распознавание содержимого не выполняется')

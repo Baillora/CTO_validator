@@ -20,7 +20,7 @@ from sto.config import PRIMARY_FONT
 from sto.formatter import process_docx_document
 from sto.safe_text import is_inline_code_run
 from sto.templates_generator import build_title_page_doc, TITLE_DEFINITIONS
-from tests.test_audit_recheck import equation, picture_bytes
+from tests.test_document_preservation_regressions import equation, picture_bytes
 
 
 def report_document():
@@ -61,7 +61,7 @@ def wrap_control(paragraph, name, *, locked=False):
     return control
 
 
-class ReportFormattingRecheckTests(unittest.TestCase):
+class ReportFormattingTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

@@ -1,4 +1,4 @@
-"""Проверки по повторной сверке с СТО: пункты 6.3.6, 7.1–7.4, 7.6, 7.9."""
+"""Форматирование текста, таблиц, аннотации и перечня сокращений."""
 import base64
 from io import BytesIO
 from pathlib import Path
@@ -32,7 +32,7 @@ def simple_field(paragraph, code, cached):
     return run
 
 
-class StandardReauditTests(unittest.TestCase):
+class FormattingComplianceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

@@ -10,7 +10,7 @@ from sto.classifier import analyze_document_zones
 from sto.validator import NormocontrolReport
 
 
-class BibliographyCompletenessRecheckTests(unittest.TestCase):
+class BibliographyCompletenessTests(unittest.TestCase):
     def dissertation(self, city='Санкт-Петербург'):
         return format_dissertation(
             title='Публичная библиотека в системе непрерывного образования',

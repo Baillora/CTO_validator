@@ -84,7 +84,7 @@ class ImprovementsTests(unittest.TestCase):
         doc = self.bibliography_doc()
         report = NormocontrolReport()
         self.assertTrue(reorder_bibliography(doc, analyze_document_zones(doc), 'alpha', report))
-        self.assertIn('[2, 1, с. 47] и [1]', doc.paragraphs[1].text)
+        self.assertIn('[2; 1, с. 47] и [1]', doc.paragraphs[1].text)
         self.assertTrue(doc.paragraphs[-2].text.startswith('1. Андреев'))
         self.assertTrue(doc.paragraphs[-1].text.startswith('2. Яковлев'))
 

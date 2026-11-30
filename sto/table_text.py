@@ -3,6 +3,7 @@ import re
 from .safe_text import visible_text
 
 _SYMBOL_START = re.compile(r'^[A-Za-zА-Яа-яЁёΑ-Ωα-ω](?:\d+|_[\w]+|[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹]+)?(?=\s*(?:[,/=(+*^−–-]|\n|$))')
+_MIXED_CASE_SYMBOL = re.compile(r'^[a-z][A-Za-z]*[A-Z][A-Za-z0-9_]*\b')
 _UNIT_ONLY = re.compile(r'^(?:мм|см|дм|км|м|мг|кг|г|мкс|мс|с|мин|ч|кПа|МПа|Па|кГц|МГц|Гц|кВт|Вт|кН|Н|кДж|Дж|К|°[CС]|%|‰)(?:[²³])?$')
 _CYR_ATOM = r'(?:мк|[кМГТмдснп])?(?:моль|кат|рад|Гц|Па|Дж|Кл|Ом|См|Вб|Тл|Гн|Бк|Гр|Зв|Вт|[мгсАКНВФ])(?:\^?\d+|[²³])?'
 
@@ -16,7 +17,8 @@ def unit_heading(value):
 def column_heading_text(paragraph, row_index):
     from .classifier import is_code_block
     value = visible_text(paragraph).strip().rstrip('.')
-    if not value or _SYMBOL_START.match(value) or unit_heading(value) or is_code_block(paragraph):
+    if (not value or _SYMBOL_START.match(value) or _MIXED_CASE_SYMBOL.match(value)
+            or unit_heading(value) or is_code_block(paragraph)):
         return value
     runs = [run for run in paragraph.runs if run.text.strip()]
     if len(runs) > 1 and re.fullmatch(r'[A-Za-zА-Яа-яЁёΑ-Ωα-ω]', runs[0].text.strip()) and (

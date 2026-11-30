@@ -235,7 +235,7 @@ def test_formula_tab_protection():
     print("✓ Защита табуляций в формулах и удаление в обычном тексте подтверждены!")
 
 
-def test_audit_fixes():
+def test_classification_and_xml_preservation():
     print("\n=== ТЕСТ 7: ПРОВЕРКА ИСПРАВЛЕНИЙ ТЕХНИЧЕСКИХ ОШИБОК ===")
     from sto.classifier import structural_title, classify_paragraph, ParagraphType, DocumentZone, analyze_document_zones
     from sto.typography import clean_run_text
@@ -754,7 +754,7 @@ def test_fresh_5_bugs_and_part2_improvements():
     assert any("НЕСУЩЕСТВУЮЩИЙ РАЗДЕЛ" in w and "не найден среди заголовков" in w for w in rep_toc.warnings), (
         f"Extra section warning in TOC check failed! Warnings: {rep_toc.warnings}"
     )
-    print("  ✓ Сверка ручного оглавления с заголовками проверена")
+    print("  ✓ Ручное оглавление совпадает с заголовками")
 
 
 def test_lab_report_fixes_and_table_spacers():
@@ -1389,7 +1389,7 @@ if __name__ == "__main__":
     test_footer_cleanup()
     test_tabs_and_figure_spacers()
     test_formula_tab_protection()
-    test_audit_fixes()
+    test_classification_and_xml_preservation()
     test_regressions_and_fixes()
     test_part2_features()
     test_fresh_5_bugs_and_part2_improvements()

@@ -30,7 +30,7 @@ from sto.safe_text import replace_text
 from sto.title_layout import frontmatter_end_index
 from sto.validator import NormocontrolReport
 from sto.xml_helpers import remove_paragraph
-from tests.test_audit_recheck import equation, picture_bytes
+from tests.test_document_preservation_regressions import equation, picture_bytes
 
 
 def add_note(doc, name, text):
@@ -82,7 +82,7 @@ def add_workbook(doc):
     return obj, part, relationship, preview
 
 
-class PreservationRecheckTests(unittest.TestCase):
+class PreservationTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -368,7 +368,7 @@ class PreservationRecheckTests(unittest.TestCase):
         self.assertEqual(out.tables[0].cell(0, 0).paragraphs[0].runs[0].font.size.pt, 12)
 
 
-class BatchPreservationRecheckTests(unittest.TestCase):
+class BatchPreservationTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

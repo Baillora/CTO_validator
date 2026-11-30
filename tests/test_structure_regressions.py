@@ -1,4 +1,4 @@
-"""Повторная сверка структуры, аннотации и содержания с пп. 5–6 СТО."""
+"""Структура, аннотация и содержание по пп. 5–6 СТО."""
 import unittest
 import tempfile
 from io import StringIO
@@ -13,7 +13,7 @@ from sto.formatter import replace_title_page
 from sto.validator import NormocontrolReport, validate_document
 
 
-class StructureRecheckTests(unittest.TestCase):
+class StructureTests(unittest.TestCase):
     def validate(self, doc, work_type=None):
         return validate_document(doc, analyze_document_zones(doc, work_type), work_type)
 

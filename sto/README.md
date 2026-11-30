@@ -98,7 +98,8 @@ flowchart TD
 | [validator.py](validator.py) | `validate_document()` и `NormocontrolReport`: проверки, замечания, предложения и подтверждение исправлений. |
 | [validation_helpers.py](validation_helpers.py) | Видимый текст для проверок, обход отсылок, извлечение ссылок на приложения и формулы, вспомогательные проверки. |
 | [document_stats.py](document_stats.py) | `collect_output_stats()`: итоговые счётчики абзацев, таблиц, рисунков, приложений и источников. |
-| [toc_checks.py](toc_checks.py) | Оформление ручных записей содержания, логические названия разделов и сверка с заголовками документа. |
+| [toc_checks.py](toc_checks.py) | Оформление ручных записей содержания и сопоставление с заголовками документа. |
+| [object_references.py](object_references.py) | Номера, диапазоны и формы отсылок к таблицам и рисункам. |
 | [appendix_reorder.py](appendix_reorder.py) | `renumber_appendices()`: предварительная проверка и согласованная перенумерация приложений и отсылок. |
 
 ### Текст, стили и XML
@@ -490,15 +491,15 @@ DOCX, записанный до этого прохода, остаётся до
 
 | Область изменения | Основные наборы в `tests/` |
 | --- | --- |
-| Классификация, структура и содержание | `test_structure_recheck`, `test_coursework_regressions`, `test_sto_reaudit`. |
-| XML, текст и сохранность объектов | `test_v140`, `test_v141`, `test_page_typography_recheck`, `test_layout_fixes`. |
-| Двенадцать случаев повторного аудита и повторное оформление | `test_audit_recheck`. |
-| Таблицы и Word | `test_word_com_regressions`, `test_complex_table_splitting`, `test_objects_recheck`. |
+| Классификация, структура и содержание | `test_structure_regressions`, `test_coursework_regressions`, `test_formatting_compliance_regressions`. |
+| XML, текст и сохранность объектов | `test_v140`, `test_v141`, `test_page_typography_regressions`, `test_layout_fixes`. |
+| Сохранность содержимого при повторном оформлении | `test_document_preservation_regressions`, `test_document_formatting_regressions`. |
+| Таблицы и Word | `test_word_com_regressions`, `test_complex_table_splitting`, `test_object_preservation_regressions`. |
 | Титулы и JSON | `test_templates_layout`, `test_title_layout`, `test_title_info`, `test_title_info_integration`, `test_title_fit`. |
-| Формулы и приложения | `test_formulas_appendix_recheck`, `test_formula_bib_recheck_160`, `test_appendix_reorder`. |
-| Сохранность и пакетный режим | `test_preservation_recheck`: OLE/SDT, авторские разрывы, код после повторного прохода, подпапки, коллизии и коды завершения CLI. |
-| Готовый отчёт и оставшиеся места | `test_ready_document_recheck`: наследование шрифтов, поля титула, смешанные формулы, автоматические режимы Word, краткий отчёт и два прохода комплексного примера. |
-| Библиография | `test_bibliography_recheck`, `test_bibliography_completeness_recheck`, `test_bibliography_sort_recheck`, `test_next_improvements`. |
+| Формулы и приложения | `test_formulas_and_appendices_regressions`, `test_formula_and_bibliography_regressions`, `test_appendix_reorder`. |
+| Сохранность и пакетный режим | `test_batch_and_docx_regressions`: OLE/SDT, авторские разрывы, код после повторного прохода, подпапки, коллизии и коды завершения CLI. |
+| Готовый отчёт и оставшиеся места | `test_document_pipeline_regressions`: наследование шрифтов, поля титула, смешанные формулы, автоматические режимы Word, краткий отчёт и два прохода комплексного примера. |
+| Библиография | `test_bibliography_citation_regressions`, `test_bibliography_completeness_regressions`, `test_bibliography_sort_regressions`, `test_next_improvements`. |
 | План рисунков и CLI режимов | `test_figure_layout`, `test_formatting_automation`. |
 | Фактическая вёрстка | `test_word_integration` через `scripts/run_word_tests.py` на Windows. |
 

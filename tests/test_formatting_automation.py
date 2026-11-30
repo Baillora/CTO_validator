@@ -19,7 +19,7 @@ from docx.shared import Mm
 
 from sto.formatter import process_docx_document, update_document_via_word_com
 from sto.validator import NormocontrolReport
-from tests.test_objects_recheck import PIXEL
+from tests.test_object_preservation_regressions import PIXEL
 
 
 ROOT = Path(__file__).resolve().parents[1]

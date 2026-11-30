@@ -8,70 +8,45 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 from lxml.etree import tostring
 
-from .classifier import (analyze_document_zones, classify_paragraph, DocumentZone,
-                         ParagraphType, LATIN_TO_CYRILLIC_LOOKALIKES)
+from .classifier import analyze_document_zones, classify_paragraph, DocumentZone, ParagraphType
 from .config import VALID_APPENDIX_LETTERS
 from .safe_text import is_inline_code_run
+from .validation_helpers import (APPENDIX_LETTER, appendix_range_letters, appendix_reference_items,
+                                 normalize_appendix_letter)
 
 
-LETTER = r'[А-ЯЁA-Z]'
-ITEM = rf'{LETTER}(?:\s*[-–—]\s*{LETTER})?'
-REFERENCES = re.compile(
-    rf'(?i:\bприложени(?:е|я|ю|и|ем|ям|ях|ями)|(?<!\w)прил\.)\s+'
-    rf'(?P<labels>{ITEM}(?:\s*(?:,|;|\bи\b)\s*{ITEM})*)(?!\w)')
-NUMBER = re.compile(rf'(?<![\w.])(?P<letter>{LETTER})(?=\.\d+(?:\.\d+)*(?!\w))')
+NUMBER = re.compile(rf'(?<![\w.])(?P<letter>{APPENDIX_LETTER})(?=\.\d+(?:\.\d+)*(?!\w))')
 LITERALS = re.compile(r'(?:https?://|www\.)\S+|`[^`\n]+`')
-CYRILLIC = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'
 RULE = 'Перенумерация приложений'
 PART_NAMES = re.compile(r'^/word/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$')
 FIELD = re.compile(r'^\s*(REF|PAGEREF|TOC|SEQ|STYLEREF)\b', re.I)
 REF_TARGET = re.compile(r'^\s*(?:REF|PAGEREF)\s+(?:"([^"]+)"|(\S+))', re.I)
 
 
-def _letter(value):
-    value = value.upper()
-    return LATIN_TO_CYRILLIC_LOOKALIKES.get(value, value)
-
-
 def _mapped(value, mapping):
-    key = _letter(value)
+    key = normalize_appendix_letter(value)
     if key not in mapping:
         raise ValueError(f'не определено приложение {value}')
     return mapping[key]
-
-
-def _range(first, last, mapping):
-    alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' if first.isascii() and last.isascii() else CYRILLIC
-    first, last = first.upper(), last.upper()
-    if first not in alphabet or last not in alphabet or alphabet.index(last) < alphabet.index(first):
-        raise ValueError(f'неоднозначный диапазон приложений {first}–{last}')
-    values = [_mapped(value, mapping) for value in alphabet[alphabet.index(first):alphabet.index(last) + 1]]
-    positions = [VALID_APPENDIX_LETTERS.index(value) for value in values]
-    if positions == list(range(positions[0], positions[0] + len(positions))):
-        return values[0], values[-1], None
-    return values[0], values[-1], ', '.join(values)
 
 
 def remap_appendix_text(text, mapping):
     """Меняет явные отсылки и буквенные номера; URL и inline-код сохраняет."""
     literals = [match.span() for match in LITERALS.finditer(text)]
     changes = []
-    for match in REFERENCES.finditer(text):
-        if any(start <= match.start() < end for start, end in literals):
+    for item in appendix_reference_items(text):
+        if any(start <= item.start() < end for start, end in literals):
             continue
-        labels = match.group('labels')
-        offset = match.start('labels')
-        for token in re.finditer(ITEM, labels):
-            letters = list(re.finditer(LETTER, token.group()))
-            if len(letters) == 1:
-                changes.append((offset + token.start(), offset + token.end(), _mapped(token.group(), mapping)))
+        if item['last']:
+            values = [_mapped(letter, mapping) for letter in appendix_range_letters(item['first'], item['last'], mapping)]
+            positions = [VALID_APPENDIX_LETTERS.index(letter) for letter in values]
+            if positions == list(range(positions[0], positions[0] + len(positions))):
+                value = values[0] + text[item.end('first'):item.start('last')] + values[-1]
             else:
-                first, last, expanded = _range(letters[0].group(), letters[-1].group(), mapping)
-                if expanded is not None:
-                    value = expanded
-                else:
-                    value = first + token.group()[letters[0].end():letters[-1].start()] + last
-                changes.append((offset + token.start(), offset + token.end(), value))
+                value = ', '.join(values)
+        else:
+            value = _mapped(item['first'], mapping)
+        changes.append((item.start(), item.end(), value))
     for match in NUMBER.finditer(text):
         if any(start <= match.start() < end for start, end in literals):
             continue
@@ -191,7 +166,7 @@ def renumber_appendices(doc, report):
     """
     try:
         probe = copy.deepcopy(doc)
-        items = analyze_document_zones(probe)
+        items = analyze_document_zones(probe, work_type=report.work_type)
         original_paragraphs, probe_paragraphs = doc.paragraphs, probe.paragraphs
         indices = {p._p: index for index, p in enumerate(probe_paragraphs)}
         headings = [(indices[p._p], meta['letter']) for p, zone, kind, meta in items
@@ -251,8 +226,8 @@ def renumber_appendices(doc, report):
                 bare = []
                 for values in scopes.values():
                     content = ''.join(value for _, value, _ in values)
-                    match = re.fullmatch(r'\s*(' + LETTER + r')\s*', content)
-                    if match and _letter(match.group(1)) == values[0][2]:
+                    match = re.fullmatch(rf'\s*({APPENDIX_LETTER})\s*', content)
+                    if match and normalize_appendix_letter(match.group(1)) == values[0][2]:
                         position = values[0][0] + match.start(1)
                         bare.append((position, _mapped(match.group(1), mapping)))
                 # В большинстве отсылок длина не меняется; смещения bare-полей

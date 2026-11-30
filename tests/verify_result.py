@@ -34,7 +34,7 @@ def run_tests():
     report_obj = process_docx_document(
         unformatted_path,
         formatted_path,
-        work_type="kr",  # Обычные листы без рамки; КП/ДП проверяет test_sto_audit.
+        work_type="kr",  # Обычные листы без рамки; КП/ДП проверяет test_layout_compliance_regressions.
         update_word=False
     )
     report_obj.save_to_file(report_path)

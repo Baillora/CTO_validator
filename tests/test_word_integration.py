@@ -24,10 +24,43 @@ from tests.word_test_helpers import find_word_paragraph, word_paragraph_text_ran
 @unittest.skipUnless(sys.platform == 'win32' and os.environ.get('STO_WORD_INTEGRATION') == '1',
                      'Нужен Microsoft Word на Windows и STO_WORD_INTEGRATION=1')
 class WordIntegrationTests(unittest.TestCase):
+    def test_a4_bullets_and_a3_table_on_following_page(self):
+        with self.document_folder() as folder:
+            source, output = Path(folder) / 'mixed-pages.docx', Path(folder) / 'mixed-pages-out.docx'
+            doc = Document()
+            doc.sections[0].page_width, doc.sections[0].page_height = Mm(297), Mm(420)
+            doc.add_paragraph('Измерения приведены в таблице 1.')
+            item = doc.add_paragraph('Снятие показаний', style='List Bullet')
+            item.paragraph_format.left_indent = Mm(8)
+            item.paragraph_format.first_line_indent = Mm(-3)
+            doc.add_paragraph('– Запись результата', style='List Bullet')
+            doc.add_page_break()
+            doc.add_paragraph('Таблица 1 – Результаты')
+            table = doc.add_table(rows=2, cols=1)
+            table.cell(0, 0).text = 'Показатель'
+            table.cell(1, 0).text = '24,5'
+            doc.save(source)
+            process_docx_document(str(source), str(output), update_word=False)
+            with self.open_in_word(output) as opened:
+                opened.Repaginate()
+                self.assertEqual(int(opened.Sections.Count), 2)
+                for index, (width, height) in enumerate(((210, 297), (297, 420)), 1):
+                    page = opened.Sections(index).PageSetup
+                    self.assertAlmostEqual(float(page.PageWidth) * 25.4 / 72, width, delta=1)
+                    self.assertAlmostEqual(float(page.PageHeight) * 25.4 / 72, height, delta=1)
+                for text in ('Снятие показаний', 'Запись результата'):
+                    paragraph = find_word_paragraph(opened, text)
+                    self.assertEqual(paragraph.Range.ListFormat.ListString.strip(), '–')
+                    self.assertAlmostEqual(float(paragraph.Format.LeftIndent), 0, delta=.25)
+                    self.assertAlmostEqual(float(paragraph.Format.FirstLineIndent), Mm(12.5).pt, delta=.25)
+                caption = find_word_paragraph(opened, 'Таблица 1')
+                self.assertEqual(int(caption.Range.Information(3)), 2)
+                self.assertEqual(int(opened.Tables(1).Range.Information(3)), 2)
+
     def test_field_title_inherited_code_and_mixed_formula_in_word(self):
         from docx.enum.style import WD_STYLE_TYPE
-        from tests.test_audit_recheck import equation
-        from tests.test_ready_document_recheck import content_control
+        from tests.test_document_preservation_regressions import equation
+        from tests.test_document_pipeline_regressions import content_control
         with self.document_folder() as folder:
             source, output = Path(folder) / 'fields-source.docx', Path(folder) / 'fields-output.docx'
             doc = Document()
@@ -94,9 +127,9 @@ class WordIntegrationTests(unittest.TestCase):
                     after = find_word_paragraph(opened, 'Текст после авторского')
                     self.assertEqual(int(after.Range.Information(3)), int(before.Range.Information(3)) + 1)
 
-    def test_audit_tall_picture_and_caption_fit_same_physical_page(self):
+    def test_tall_picture_and_caption_fit_same_physical_page(self):
         from io import BytesIO
-        from tests.test_audit_recheck import picture_bytes
+        from tests.test_document_preservation_regressions import picture_bytes
         with self.document_folder() as folder:
             source, output = Path(folder) / 'tall-source.docx', Path(folder) / 'tall-fitted.docx'
             doc = Document()
@@ -116,12 +149,12 @@ class WordIntegrationTests(unittest.TestCase):
                 self.assertAlmostEqual(float(image.Width) / float(image.Height), 40 / 300, places=4)
                 self.assertLessEqual(int(opened.ComputeStatistics(2)), 2)
 
-    def test_audit_body_symbols_pictures_and_heading_numbers_survive_word(self):
+    def test_body_symbols_pictures_and_heading_numbers_survive_word(self):
         from io import BytesIO
-        from tests.test_audit_recheck import picture_bytes, equation, heading_numbering, auto_heading
+        from tests.test_document_preservation_regressions import picture_bytes, equation, heading_numbering, auto_heading
         from sto.templates_generator import build_title_page_doc, TITLE_DEFINITIONS
         with self.document_folder() as folder:
-            source, output = Path(folder) / 'audit-source.docx', Path(folder) / 'audit-output.docx'
+            source, output = Path(folder) / 'body-structure.docx', Path(folder) / 'body-structure-out.docx'
             doc = build_title_page_doc('lab', TITLE_DEFINITIONS['lab'])
             body = doc.add_paragraph('Описание проведенного эксперимента.')
             body.runs[0].font.size = Pt(22)
@@ -367,7 +400,7 @@ class WordIntegrationTests(unittest.TestCase):
                                                      repr(content.Text))
 
     def test_standard_examples_keep_units_explanations_headers_and_page_geometry(self):
-        from tests.test_objects_recheck import picture
+        from tests.test_object_preservation_regressions import picture
         from sto.classifier import analyze_document_zones
         with self.document_folder() as folder:
             source, output = Path(folder) / 'standard.docx', Path(folder) / 'standard-out.docx'
@@ -756,7 +789,7 @@ class WordIntegrationTests(unittest.TestCase):
         return nullcontext(tempfile.mkdtemp(prefix=self._testMethodName + '-', dir=folder))
 
     def test_short_table_row_expands_after_font_change_in_word(self):
-        from tests.test_report_formatting_recheck import report_document, add_short_table
+        from tests.test_report_formatting_regressions import report_document, add_short_table
 
         with self.document_folder() as folder:
             source, output = Path(folder) / 'table-source.docx', Path(folder) / 'table-out.docx'

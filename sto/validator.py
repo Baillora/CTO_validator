@@ -13,13 +13,16 @@
 """
 from sto.colors import debug_exception
 from sto.captions import figure_caption_text, figure_caption_label
+from .object_references import check_number_in_tokens, check_reference_in_text, number_key, object_references
 from .validation_helpers import (read_visible_text, reference_paragraphs,
                                  extract_appendix_references, extract_formula_references,
                                  bibliography_issues, has_unit_spacing_issue, has_structured_toc, effective_run_flag)
 from .title_layout import UNIVERSITY_NAME, UNIVERSITY_NAME_END, university_name_continuation
 import os
 import re
-from typing import List, Dict, Any, Optional, Tuple
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from typing import List, Dict, Any, Optional
 from docx.oxml.ns import qn
 
 try:
@@ -261,82 +264,59 @@ class NormocontrolReport:
             f.write(self.generate_report_text() + "\n")
 
 
-def check_number_in_tokens(num: str, text_seg: str) -> bool:
-    """Проверяет, входит ли номер (например '3' или 'А.1') в перечисление/диапазон."""
-    # Разбиваем по запятым, точке с запятой и союзу 'и'
-    parts = [p.strip() for p in re.split(r'[,;]|\bи\b', text_seg, flags=re.IGNORECASE)]
-    for part in parts:
-        if not part:
+def _check_object_references(report, paragraphs, item_type, labels):
+    """Сопоставляет отсылки с номерами подписей в обоих направлениях."""
+    known = defaultdict(set)
+    keys = {}
+    for label in labels:
+        key = number_key(label)
+        if key is None:
             continue
-        # Проверяем диапазон N–M или N-M
-        m_rng = re.match(r'^(\d+)\s*[-–—]\s*(\d+)$', part)
-        if m_rng:
-            try:
-                s, e = int(m_rng.group(1)), int(m_rng.group(2))
-                if num.isdigit() and s <= int(num) <= e:
-                    return True
-            except ValueError:
-                debug_exception()
-                pass
-        # Одиночный токен
-        tok = part.split()[0].rstrip('.,;()[]') if part.split() else ''
-        tok_num = re.sub(r'-[а-яА-Я]+$', '', tok)
-        clean_part = re.sub(r'-[а-яА-Я]+$', '', part.rstrip('.,;()[]'))
-        if tok == num or tok_num == num or clean_part == num:
-            return True
-    return False
-
-
-def check_reference_in_text(item_type: str, num: str, text: str) -> Tuple[str, Optional[str]]:
-    """
-    Проверяет наличие ссылки на рисунок/таблицу в тексте по п. 7.6.7, 7.7.7 СТО.
-    Возвращает (статус, найденный_фрагмент):
-    - ('VALID', None): ссылка оформлена по стандарту (в т.ч. в перечислениях или диапазонах с союзом 'и')
-    - ('ABBREVIATION', match): найдено сокращение 'рис. N' или 'табл. N' (включая перечисления)
-    - ('INVERTED', match): найдена инверсия 'N рисунке' или 'N таблице' (включая перечисления)
-    - ('NOT_FOUND', None): ссылка не найдена вообще
-    """
-    num_pat = r'(?:\d+(?:\.\d+)?(?:-[а-яА-Я]{1,2})?|[А-ЯA-Z]\.\d+)'
-    sep_all = r'(?:\s*[,;]\s*|\s+и\s+|\s*[-–—]\s*)'
-    sep_singular = r'(?:\s+и\s+|\s*[-–—]\s*)'
-
+        keys[label] = key
+        known[key[0]].add(key[1])
+    ordered = {prefix: sorted(numbers) for prefix, numbers in known.items()}
+    priority = {'VALID': 0, 'ABBREVIATION': 1, 'INVERTED': 2, 'NOT_FOUND': 3}
+    found, reported = {}, set()
     if item_type == 'fig':
-        plural_word = r'рисунк(?:ах|ами|ам|ов|и)'
-        any_word = r'(?:рисунок|рисунк[а-я]*)'
-        abbr = 'рис'
+        accusative, adjective, reference, clause = 'рисунок', 'несуществующий', 'на рисунке', '7.7.7'
     else:
-        plural_word = r'таблиц(?:ах|ами|ам)?'
-        any_word = r'таблиц[а-я]*'
-        abbr = 'табл'
+        accusative, adjective, reference, clause = 'таблицу', 'несуществующую', 'в таблице', '7.6.7'
 
-    # 1. Множественное число слова (рисунках, таблицах...): разрешены запятые, союз 'и', тире
-    pat_plural = rf'\b{plural_word}\s+({num_pat}(?:{sep_all}{num_pat})*)\b'
-    for m in re.finditer(pat_plural, text, re.I):
-        if check_number_in_tokens(num, m.group(1)):
-            return 'VALID', None
+    for location, text in paragraphs:
+        for status, fragment, spans in object_references(item_type, text):
+            for span in spans:
+                numbers = ordered.get(span.prefix, ())
+                left = bisect_left(numbers, span.start)
+                right = bisect_right(numbers, span.end)
+                cursor = span.start
+                missing = []
+                for number in numbers[left:right]:
+                    key = (span.prefix, number)
+                    if priority[status] < priority[found.get(key, ('NOT_FOUND', None))[0]]:
+                        found[key] = (status, fragment)
+                    if number > cursor:
+                        missing.append((cursor, number - 1))
+                    cursor = number + 1
+                if cursor <= span.end:
+                    missing.append((cursor, span.end))
+                for first, last in missing:
+                    key = (location, span.prefix, first, last)
+                    if key in reported:
+                        continue
+                    reported.add(key)
+                    number = span.label(first) if first == last else f'{span.label(first)}–{span.label(last)}'
+                    report.add_error(f'{location} Ссылка на {adjective} {accusative} {number} '
+                                     f'«{fragment[:100]}» (СТО п. {clause}).')
 
-    # 2. Единственное число слова (рисунке, таблице...):
-    # разрешен одиночный номер, союз 'и' (на рисунке 2 и 3) или диапазон (на рисунке 2-4),
-    # но НЕ запятая (на рисунке 2,3 строка -> относится только к 2)!
-    pat_singular = rf'\b{any_word}\s+({num_pat}(?:{sep_singular}{num_pat})*)\b'
-    for m in re.finditer(pat_singular, text, re.I):
-        if check_number_in_tokens(num, m.group(1)):
-            return 'VALID', None
-
-    # 3. Сокращения (включая перечисления через запятую, 'и', тире): (рис. 2, 3), (табл. 1 и 2)
-    abbr_pat = rf'\(?\b{abbr}(?:\.\s*|\s+)({num_pat}(?:{sep_all}{num_pat})*)\)?'
-    for m in re.finditer(abbr_pat, text, re.I):
-        if check_number_in_tokens(num, m.group(1)):
-            return 'ABBREVIATION', m.group(0)
-
-    # 4. Инверсия (номер перед словом): '4 рисунке', '2 и 3 рисунках', 'во 2 таблице'
-    inv_pat = rf'\b({num_pat}(?:{sep_all}{num_pat})*\s+{any_word})\b'
-    for m in re.finditer(inv_pat, text, re.I):
-        num_part = re.sub(rf'\s+{any_word}$', '', m.group(1), flags=re.I).strip()
-        if check_number_in_tokens(num, num_part):
-            return 'INVERTED', m.group(1)
-
-    return 'NOT_FOUND', None
+    for label, key in keys.items():
+        status, fragment = found.get(key, ('NOT_FOUND', None))
+        if status == 'NOT_FOUND':
+            report.add_warning(f'На {accusative.capitalize()} {label} не найдена ссылка в тексте документа '
+                               f'(СТО п. {clause}).')
+        elif status in ('ABBREVIATION', 'INVERTED'):
+            issue = 'неформатная' if status == 'ABBREVIATION' else 'инвертированная'
+            report.add_warning(f'Найдена {issue} ссылка «{fragment}» на {accusative.capitalize()} {label}. '
+                               f'Используйте «{reference} {label}» (СТО п. {clause}).')
 
 
 def extract_citation_sources(text: str) -> set:
@@ -460,6 +440,9 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     """
     from .formula_checks import calculation_step_nodes, formula_expression, formula_number, symbol_text
 
+    if work_type is None:
+        from .classifier import detect_work_type_from_title
+        work_type = detect_work_type_from_title(doc)
     report = NormocontrolReport(work_type=work_type)
     from .reference_lists import resolve_reference_labels
     source_labels = {id(p._p): number for _, p, number, _, _ in resolve_reference_labels(doc, classified_items)}
@@ -467,10 +450,10 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
 
     from docx.opc.constants import RELATIONSHIP_TYPE as RT
-    from .page_layout import allows_a3, large_page_status, paper_format, section_contents
+    from .page_layout import a3_status, large_page_status, paper_format, section_contents
     from .page_numbers import has_page_number
 
-    contexts, materials = section_contents(doc, classified_items)
+    contents = section_contents(doc, classified_items)
     if work_type not in ('kp', 'dp') and any(
             rel.reltype == RT.HEADER and has_page_number(rel.target_part.element) for rel in doc.part.rels.values()):
         report._scope = doc.sections[0]._sectPr
@@ -494,15 +477,20 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         # СТО допускает А3, альбомную ориентацию и большие форматы приложений.
         dims = sorted([sec.page_width.mm, sec.page_height.mm]) if (
             sec.page_width is not None and sec.page_height is not None) else None
-        large_status = large_page_status(sec, contexts)
+        blocks = contents[sec._sectPr]
+        large_status = large_page_status(sec, blocks)
         page_format = paper_format(sec)
         if large_status in ('body', 'mixed'):
             report.propose_fix('page_size', f'Секция {i + 1}: A2/A1 допустим для приложений, но содержит основной текст (СТО п. 7.1.1, 7.10.4)')
             if large_status == 'mixed':
                 report.add_warning(f'Секция {i + 1}: разделите основной текст и приложение A2/A1 на отдельные секции (СТО п. 7.10.4)')
-        elif page_format == 'A3' and not allows_a3(sec, contexts, materials):
-            report.propose_fix('page_size',
-                f'Секция {i + 1}: текст на A3 приведён к A4 (СТО п. 7.1.1)')
+        elif page_format == 'A3':
+            status = a3_status(doc, blocks)
+            if status == 'text':
+                report.propose_fix('page_size', f'Секция {i + 1}: текст на A3 приведён к A4 (СТО п. 7.1.1)')
+            elif status == 'mixed':
+                report.add_warning(f'Секция {i + 1}: обычный текст и материалы находятся в одной секции A3. '
+                                   'Отделите листы текста формата A4 отдельным разрывом секции (СТО п. 7.1.1).')
         elif page_format is None:
             report.propose_fix('page_size', f'Секция {i + 1}: отсутствовали размеры страницы; установлен формат A4 (СТО п. 7.1.1)')
         elif page_format == 'custom':
@@ -642,23 +630,12 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
         report.stats['paragraphs_count'] += 1
         full_text_corpus.append(text)
 
-        # 1. Проверка местоимений (СТО п. 5.9: исключать 'я', 'мой' и т.д.)
-        if zone.value == "BODY":
-            found_pronouns = BANNED_PRONOUNS_PATTERN.findall(text)
-            if found_pronouns:
-                unique_pr = set(pr.lower() for pr in found_pronouns)
-                if work_type in ('esse', 'referat'):
-                    # Для эссе и рефератов допускается личная позиция автора
-                    report.add_warning(
-                        f"Абзац {idx}: обнаружены местоимения {unique_pr} "
-                        f"(допустимо в жанре «{REQUIRED_STRUCTURE_BY_WORK_TYPE.get(work_type, {}).get('name', work_type)}» "
-                        f"для выражения авторской позиции, но в академических разделах рекомендуется страдательный залог)"
-                    )
-                else:
-                    report.add_warning(
-                        f"Абзац {idx}: обнаружены личные местоимения {unique_pr} "
-                        f"(СТО п. 5.9 запрещает «я», «мой», требуется страдательный залог: «было установлено», «предложен подход»)"
-                    )
+        if zone.value == 'BODY':
+            if (p_type.value != 'CODE_BLOCK' and work_type in cfg.FIRST_PERSON_RESTRICTED_WORK_TYPES
+                    and BANNED_PRONOUNS_PATTERN.search(text)):
+                profile = REQUIRED_STRUCTURE_BY_WORK_TYPE[work_type]['name']
+                report.add_warning(f'Абзац {idx}: местоимение «я» в профиле «{profile}» (СТО п. 5.9). '
+                                   'Изложите авторскую позицию от третьего лица или в страдательном залоге.')
 
             # Проверка гомоглифов (смешивание кириллицы и латиницы внутри одного слова)
             from .typography import homoglyph_replacements
@@ -960,51 +937,20 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
 
     # 4. Проверка обязательных ссылок в тексте (п. 7.6.7, 7.7.7)
     # Исключаем сами подписи таблиц/рисунков и титульный лист, чтобы исключить самосрабатывание
-    text_corpus_for_refs = [read_visible_text(p) for p in reference_paragraphs(doc, classified_items)]
-    ref_search_text = " ".join(text_corpus_for_refs)
+    paragraph_numbers = {p._p: index for index, (p, _, _, _) in enumerate(classified_items, 1)}
+    reference_texts = []
+    for paragraph in reference_paragraphs(doc, classified_items):
+        value = read_visible_text(paragraph, omit_inline_code=True)
+        index = paragraph_numbers.get(paragraph._p)
+        location = f'Абзац {index}.' if index is not None else f'Фрагмент «{value.strip()[:70]}».'
+        reference_texts.append((location, value))
+    ref_search_text = " ".join(text for _, text in reference_texts)
     from .validation_helpers import citation_paragraphs
     cited_sources = set().union(*(extract_citation_sources(read_visible_text(p, omit_inline_code=True))
                                   for p in citation_paragraphs(doc, classified_items)))
 
-    for t_num in table_numbers:
-        status, match_text = check_reference_in_text('tab', t_num, ref_search_text)
-        if status == 'VALID':
-            pass
-        elif status == 'ABBREVIATION':
-            report.add_warning(
-                f"Найдена неформатная ссылка «{match_text}» на Таблицу {t_num} — "
-                f"по п. 7.6.7 СТО следует писать полностью: «в соответствии с таблицей {t_num}» "
-                f"или «в таблице {t_num}» без сокращения «табл.»"
-            )
-        elif status == 'INVERTED':
-            report.add_warning(
-                f"Найдена инвертированная ссылка «{match_text}» на Таблицу {t_num} — "
-                f"по п. 7.6.7 СТО слово должно предшествовать номеру (например: «в таблице {t_num}»)"
-            )
-        else:
-            report.add_warning(
-                f"На Таблицу {t_num} не найдена ссылка в тексте документа (СТО п. 7.6.7 требует: «...представлены в таблице {t_num}»)"
-            )
-
-    for f_num in figure_numbers:
-        status, match_text = check_reference_in_text('fig', f_num, ref_search_text)
-        if status == 'VALID':
-            pass
-        elif status == 'ABBREVIATION':
-            report.add_warning(
-                f"Найдена неформатная ссылка «{match_text}» на Рисунок {f_num} — "
-                f"по п. 7.7.7 СТО следует писать полностью: «в соответствии с рисунком {f_num}» "
-                f"или «на рисунке {f_num}» без сокращения «рис.»"
-            )
-        elif status == 'INVERTED':
-            report.add_warning(
-                f"Найдена инвертированная ссылка «{match_text}» на Рисунок {f_num} — "
-                f"по п. 7.7.7 СТО слово должно предшествовать номеру (например: «на рисунке {f_num}»)"
-            )
-        else:
-            report.add_warning(
-                f"На Рисунок {f_num} не найдена ссылка в тексте документа (СТО п. 7.7.7 требует: «...в соответствии с рисунком {f_num}»)"
-            )
+    _check_object_references(report, reference_texts, 'tab', table_numbers)
+    _check_object_references(report, reference_texts, 'fig', figure_numbers)
 
     # Проверка непрерывности и отсутствия дубликатов в нумерации (п. 7.4.11, 7.5.2, 7.6.5, 7.7.2 СТО)
     check_numbering_continuity(section_numbers, "Заголовок", "7.4.11", report, hierarchical=True)
@@ -1060,7 +1006,7 @@ def validate_document(doc, classified_items: list, work_type: Optional[str] = No
     # обозначения приложений, но не требует ссылок или порядка упоминания.
     body_paragraphs_text = [read_visible_text(p) for p in reference_paragraphs(doc, classified_items, include_appendix=False)]
     body_text_for_apps = " ".join(body_paragraphs_text)
-    app_refs = extract_appendix_references(body_text_for_apps)
+    app_refs = extract_appendix_references(body_text_for_apps, appendix_letters)
     for app_let in sorted(set(app_refs) - set(appendix_letters)):
         report.add_error(f'Ссылка на несуществующее приложение {app_let}: проверьте обозначение и наличие приложения')
     if len(appendix_letters) != len(set(appendix_letters)):

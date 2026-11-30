@@ -23,20 +23,16 @@ python -m sto.templates_generator
 Основной набор регрессий запускается одной командой:
 
 ```console
-python -m unittest tests.test_coursework_regressions tests.test_remaining_compliance tests.test_sto_reaudit tests.test_next_improvements tests.test_word_com_regressions tests.test_layout_fixes tests.test_project_frame tests.test_v142 tests.test_v141 tests.test_v140 tests.test_word_integration tests.test_debug_updater tests.test_sto_audit tests.test_figure_captions -v
-python -m unittest discover -s tests -p "test_*recheck.py" -v
-python -m unittest tests.test_templates_layout tests.test_title_layout tests.test_title_info tests.test_title_info_integration tests.test_sto_recheck_160 tests.test_formula_bib_recheck_160 -v
-python -m unittest tests.test_complex_table_splitting tests.test_title_fit tests.test_appendix_reorder tests.test_figure_layout tests.test_formatting_automation -v
+python -m unittest discover -s tests -v
 ```
 
 Без включённого режима интеграции реальные проверки Word пропускаются.
 Остальные тесты проверяют XML и алгоритмы: сохранность полей, ссылок, объектов,
 нумерацию, интервалы, рамки, библиографию, CLI и повторную обработку.
-`test_preservation_recheck` отдельно проверяет вложенный XLSX с VML-превью,
+`test_batch_and_docx_regressions` отдельно проверяет вложенный XLSX с VML-превью,
 пустые контролы Word, разрывы страниц/колонок, короткий код после двух сортировок
 библиографии, одноимённые документы в подпапках и коды завершения пакетного CLI.
-Он входит в поиск `test_*recheck.py` выше и в оба workflow CI/релиза.
-`test_ready_document_recheck` проверяет наследуемые и тематические шрифты кода,
+`test_document_pipeline_regressions` проверяет наследуемые и тематические шрифты кода,
 поля SDT/Word на титуле, смешанные формулы `Re = …`, автоматический выбор режимов
 Word и список оставшихся замечаний. Комплексный пример проверяет два прохода
 по отчёту с плохими интервалами, рисунком, формулой и кодом в таблице.
@@ -55,19 +51,20 @@ Word и список оставшихся замечаний. Комплексн
 Это поведение описано в [документации Microsoft](https://learn.microsoft.com/en-us/office/vba/api/word.range.computestatistics#remarks).
 Контрольный перенос внутри числа должен давать две строки; это изменение
 открытого тестового документа не сохраняется в результирующий DOCX.
-Наборы `test_*recheck.py` проверяют повторную сверку с СТО: разные профили НКР,
-групповые приложения в содержании, многострочные шапки, общую единицу над
-таблицей, пояснения рисунка, формулы, библиографию, сноски и скрытые настройки
-полей и номера страницы. Основания перечислены в [материалах повторной сверки](sto_recheck_1_5_6.md).
+Регрессионные тесты охватывают профили НКР, групповые приложения в содержании,
+многострочные шапки, общую единицу над таблицей, пояснения рисунка, формулы,
+библиографию, сноски и скрытые настройки полей и номеров страниц.
 `test_templates_layout` проверяет геометрию всех титульных бланков и полей,
 `test_title_layout` — сохранность шапки, исходного года и границы основной части
 после вставки титула и повторной обработки.
 Наборы `test_title_info` и `test_title_info_integration` проверяют JSON,
-подстановку реквизитов, одиночный и пакетный CLI. Дополнительные исправления
-сверки 1.6.0 проверяют `test_sto_recheck_160` и `test_formula_bib_recheck_160`.
-`test_audit_recheck` проверяет 28 сценариев сохранности данных, начальных
+подстановку реквизитов, одиночный и пакетный CLI.
+`test_document_preservation_regressions` проверяет 28 сценариев сохранности данных, начальных
 номеров Word, границ титула, встроенных математических символов, ручного
-содержания и размеров рисунков. Изменения описаны в [сверке 1.6.1](sto_recheck_1_6_1.md).
+содержания и размеров рисунков.
+`test_document_formatting_regressions` проверяет таблицы с записанными
+исправлениями Word, составные подписи, уровни списков, смешанные секции A4 и A3,
+отсылки и распознавание типа работы.
 
 Дополнительные проверки CI используют функции и сценарии, которые нужно
 запускать отдельно, а не только через поиск `unittest`:
@@ -90,7 +87,7 @@ python -m tests.test_new_features
 к нужной команде. Для одного набора:
 
 ```console
-python -m unittest tests.test_sto_reaudit -v > tests-unit.log 2>&1
+python -m unittest tests.test_formatting_compliance_regressions -v > tests-unit.log 2>&1
 ```
 
 ## Тесты Microsoft Word
@@ -257,5 +254,4 @@ CTO_validator/
 
 Для начала работы с кодом смотрите `process_docx_document` в
 [formatter.py](../sto/formatter.py), для требований и проверок —
-[config.py](../sto/config.py), [validator.py](../sto/validator.py) и
-[материалы сверки СТО](sto_reaudit.md).
+[config.py](../sto/config.py) и [validator.py](../sto/validator.py).

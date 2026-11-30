@@ -12,6 +12,16 @@ from .page_layout import content_width_mm
 PROTECTED = {qn('w:' + name) for name in ('ins', 'del', 'moveFrom', 'moveTo', 'sdt')}
 
 
+def table_has_content(table):
+    from .xml_helpers import has_significant_content
+
+    root = table._tbl
+    return (any((node.text or '').strip() for node in root.iter(qn('w:t')))
+            or has_significant_content(root)
+            or bool(root.xpath('.//w:tbl | .//w:cellIns | .//w:cellDel | .//w:cellMerge | '
+                               './/w:trPrChange | .//w:tcPrChange | .//w:tblPrChange')))
+
+
 def nested_header_tables(row):
     """Содержимое вложенных таблиц по физическим ячейкам, без меток пересохранения Word."""
     result = []

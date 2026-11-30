@@ -1,4 +1,4 @@
-"""Повторная сверка формул и приложений с пп. 7.5 и 7.10 СТО."""
+"""Формулы и приложения по пп. 7.5 и 7.10 СТО."""
 import base64
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
@@ -28,7 +28,7 @@ def equation(paragraph, value='a=b'):
     return math
 
 
-class FormulasAppendixRecheckTests(unittest.TestCase):
+class FormulasAndAppendicesTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

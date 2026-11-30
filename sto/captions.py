@@ -4,18 +4,33 @@ Paragraph.text не включает результат fldSimple. Переза�
 оставляет старое поле в конце подписи, где Word снова показывает его номер.
 """
 import copy
+from itertools import accumulate
 import re
+from typing import NamedTuple
 
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.text.run import Run
 
 from . import config as cfg
+from .safe_text import replace_text
 from .xml_helpers import set_run_fonts
 
 
+SEQ = re.compile(r'^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))', re.I)
+FIGURE_SEQUENCES = {'рисунок', 'рис', 'figure'}
+
+
+class SequenceField(NamedTuple):
+    start: int
+    end: int
+    name: str
+    value: str
+
+
 def _visible(element):
-    if element.tag in {qn('w:pPr'), qn('w:rPr'), qn('w:drawing'), qn('w:pict'), qn('w:object'), qn('w:instrText'), qn('w:del')}:
+    if element.tag in {qn('w:pPr'), qn('w:rPr'), qn('w:drawing'), qn('w:pict'), qn('w:object'),
+                       qn('w:instrText'), qn('w:del'), qn('w:moveFrom'), qn('m:oMath'), qn('m:oMathPara')}:
         return ''
     if element.tag == qn('w:t'):
         return element.text or ''
@@ -37,6 +52,7 @@ def _parts(paragraph):
             if item.tag == qn('w:rPr'):
                 continue
             run = OxmlElement('w:r')
+            run.attrib.update(child.attrib)
             if child.rPr is not None:
                 run.append(copy.deepcopy(child.rPr))
             run.append(copy.deepcopy(item))
@@ -48,42 +64,96 @@ def _sequence_fields(parts):
     fields, stack = [], []
     for index, part in enumerate(parts):
         if part.tag == qn('w:fldSimple'):
-            if re.match(r'^\s*SEQ\s+', part.get(qn('w:instr'), ''), re.IGNORECASE):
-                fields.append((index, index, _visible(part)))
+            if not stack and (match := SEQ.match(part.get(qn('w:instr'), ''))):
+                name = (match[1] or match[2]).casefold()
+                fields.append(SequenceField(index, index, name, _visible(part).strip()))
             continue
-        for node in part.iter():
-            if node.tag == qn('w:fldChar'):
-                kind = node.get(qn('w:fldCharType'))
-                if kind == 'begin':
-                    stack.append([index, []])
-                elif kind == 'end' and stack:
-                    start, code = stack.pop()
-                    if re.match(r'^\s*SEQ\s+', ''.join(code), re.IGNORECASE):
-                        fields.append((start, index, ''.join(_visible(p) for p in parts[start:index + 1])))
-            elif node.tag == qn('w:instrText') and stack:
-                stack[-1][1].append(node.text or '')
-    return sorted(fields)
+        node = part.find(qn('w:fldChar'))
+        if node is not None:
+            kind = node.get(qn('w:fldCharType'))
+            if kind == 'begin':
+                stack.append((index, []))
+            elif kind == 'end' and stack:
+                start, code = stack.pop()
+                if not stack and (match := SEQ.match(''.join(code))):
+                    name = (match[1] or match[2]).casefold()
+                    value = ''.join(_visible(p) for p in parts[start:index + 1]).strip()
+                    fields.append(SequenceField(start, index, name, value))
+        elif stack:
+            code = part.find(qn('w:instrText'))
+            if code is not None:
+                stack[-1][1].append(code.text or '')
+    return fields
+
+
+def _trailing_duplicate(paragraph, source):
+    """SEQ с тем же номером, приклеенный к концу уже пронумерованной подписи."""
+    match = cfg.RE_FIGURE_CAPTION.match(source.strip())
+    if not match or not paragraph._p.xpath('./w:fldSimple | ./w:r/w:fldChar'):
+        return None
+    parts = _parts(paragraph)
+    offsets = list(accumulate((len(_visible(part)) for part in parts), initial=0))
+    fields = _sequence_fields(parts)
+    number_end = len(source) - len(source.lstrip()) + match.end(2)
+    value = match[2].rsplit('.', 1)[-1]
+    number_start = number_end - len(value)
+    primary = next((field for field in fields if field.value == value
+                    and offsets[field.start] == number_start and offsets[field.end + 1] == number_end), None)
+    for field in fields:
+        start = offsets[field.start]
+        if (start > number_end and field.value == value
+                and (field.name in FIGURE_SEQUENCES or (primary and field.name == primary.name))
+                and not source[start - 1].isspace() and not source[offsets[field.end + 1]:].strip(' .')):
+            return parts, offsets, field, primary, number_start, number_end
+    return None
+
+
+def _recover_caption_sequence(paragraph, duplicate):
+    parts, offsets, field, primary, number_start, number_end = duplicate
+    first, last = field.start, field.end
+    # Переносим вместе с полем диапазон перекрёстной ссылки на его номер.
+    marker_pairs = {(qn('w:bookmarkStart'), qn('w:bookmarkEnd')),
+                    (qn('w:commentRangeStart'), qn('w:commentRangeEnd'))}
+    while first > 0 and last + 1 < len(parts):
+        opening, closing = parts[first - 1], parts[last + 1]
+        if ((opening.tag, closing.tag) not in marker_pairs
+                or opening.get(qn('w:id')) != closing.get(qn('w:id'))):
+            break
+        first -= 1
+        last += 1
+    if primary:
+        prefix, suffix = parts[first:field.start], parts[field.end + 1:last + 1]
+        replacement = (parts[:primary.start] + prefix + parts[primary.start:primary.end + 1]
+                       + suffix + parts[primary.end + 1:first] + parts[last + 1:])
+    else:
+        index = next((i for i in range(first) if offsets[i] <= number_start < number_end <= offsets[i + 1]), None)
+        text = parts[index].find(qn('w:t')) if index is not None and parts[index].tag == qn('w:r') else None
+        if text is None:
+            return False
+        value = text.text or ''
+        head = value[:number_start - offsets[index]]
+        tail = value[number_end - offsets[index]:]
+        tail_run = copy.deepcopy(parts[index])
+        for node, content in ((text, head), (tail_run.find(qn('w:t')), tail)):
+            node.text = content
+            node.set(qn('xml:space'), 'preserve')
+        replacement = (parts[:index] + ([parts[index]] if head else []) + parts[first:last + 1]
+                       + ([tail_run] if tail else []) + parts[index + 1:first] + parts[last + 1:])
+    for child in list(paragraph._p):
+        if child.tag != qn('w:pPr'):
+            paragraph._p.remove(child)
+    paragraph._p.extend(replacement)
+    return True
 
 
 def figure_caption_text(paragraph, drop_extra_sequences=True):
     """Считывает cached-номер SEQ, убирая только поля, дублирующие его в названии."""
     raw = _visible(paragraph._p)
-    if not drop_extra_sequences:
-        return raw.strip()
-    match = cfg.RE_FIGURE_CAPTION.match(raw.strip())
-    if match is None:
-        return raw.strip()
-    parts = _parts(paragraph)
-    number_end = len(raw) - len(raw.lstrip()) + match.end(2)
-    offsets, offset = [], 0
-    for part in parts:
-        offsets.append(offset)
-        offset += len(_visible(part))
-    drop = set()
-    for start, end, _ in _sequence_fields(parts):
-        if offsets[start] >= number_end:
-            drop.update(range(start, end + 1))
-    return ''.join(_visible(part) for i, part in enumerate(parts) if i not in drop).strip()
+    duplicate = _trailing_duplicate(paragraph, raw) if drop_extra_sequences else None
+    if duplicate:
+        _, offsets, field, _, _, _ = duplicate
+        raw = raw[:offsets[field.start]] + raw[offsets[field.end + 1]:]
+    return raw.strip()
 
 
 def normalize_figure_title(title):
@@ -117,74 +187,15 @@ def figure_caption_label(number, title, sheet=None):
 
 
 def write_figure_caption(paragraph, number, title, sheet=None):
-    """Сохраняет номер SEQ перед названием, рисунки и закладки перекрестных ссылок.
-
-    Повторный запуск не размножает поля. Поле с отсутствующим/несовпадающим
-    cached-значением заменяется явным распознанным номером.
-    """
-    title, parsed_sheet = split_figure_sheet(title)
-    sheet = parsed_sheet if sheet is None else sheet
+    """Исправляет подпись с сохранением полей, формул и свойств фрагментов текста."""
     label = figure_caption_label(number, title, sheet)
-    structured = paragraph._p.xpath('.//w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | .//w:sdt | .//w:hyperlink | .//w:customXml | .//w:smartTag')
-    other_fields = any(not re.match(r'\s*SEQ\b', n.text or '', re.IGNORECASE)
-                       for n in paragraph._p.xpath('.//w:instrText')) or any(
-                           not re.match(r'\s*SEQ\b', n.get(qn('w:instr'), ''), re.IGNORECASE)
-                           for n in paragraph._p.xpath('.//w:fldSimple'))
-    if structured or other_fields:
-        from .safe_text import replace_text
-        return replace_text(paragraph, label)
-    parts = _parts(paragraph)
-    source = ''.join(_visible(part) for part in parts)
-    raw_match = cfg.RE_FIGURE_CAPTION.match(source.strip())
-    number_start = (len(source) - len(source.lstrip()) + raw_match.start(2)) if raw_match else 0
-    number_end = number_start + len(number)
-    primary = next(((start, end, value.strip()) for start, end, value in _sequence_fields(parts)
-                    if value.strip() and (value.strip() == number or number.endswith('.' + value.strip()))), None)
-    sequence_indices = set(range(primary[0], primary[1] + 1)) if primary else set()
-    field_end = sum(len(_visible(p)) for p in parts[:primary[1] + 1]) if primary else None
-    markers = {'before_label': [], 'before_number': [], 'after_number': [], 'after_title': []}
-    graphics, notes, offset = [], [], 0
-    for index, part in enumerate(parts):
-        if any(node.tag in {qn('w:drawing'), qn('w:pict'), qn('w:object')} for node in part.iter()):
-            graphics.append(part)
-        if any(node.tag in {qn('w:footnoteReference'), qn('w:endnoteReference'), qn('w:commentReference')} for node in part.iter()):
-            notes.append(part)
-        if index not in sequence_indices and part.tag in {
-            qn('w:bookmarkStart'), qn('w:bookmarkEnd'), qn('w:commentRangeStart'), qn('w:commentRangeEnd')
-        }:
-            is_start = part.tag in (qn('w:bookmarkStart'), qn('w:commentRangeStart'))
-            region = ('before_label' if offset == 0 else 'before_number') if is_start else (
-                'after_number' if offset <= number_end or offset == field_end else 'after_title')
-            markers[region].append(part)
-        offset += len(_visible(part))
-
-    for child in list(paragraph._p):
-        if child.tag != qn('w:pPr'):
-            paragraph._p.remove(child)
-    for graphic in graphics:
-        paragraph._p.append(graphic)
-    if graphics:
-        paragraph.add_run().add_break()
-    for marker in markers['before_label']:
-        paragraph._p.append(marker)
-    paragraph.add_run('Рисунок ')
-    for marker in markers['before_number']:
-        paragraph._p.append(marker)
-    if primary:
-        start, end, cached = primary
-        prefix = number[:-len(cached)]
-        if prefix:
-            paragraph.add_run(prefix)
-        for part in parts[start:end + 1]:
-            paragraph._p.append(part)
-    else:
-        paragraph.add_run(number)
-    for marker in markers['after_number']:
-        paragraph._p.append(marker)
-    paragraph.add_run(label[len(f'Рисунок {number}'):])
-    for marker in markers['after_title']:
-        paragraph._p.append(marker)
-    for note in notes:
-        paragraph._p.append(note)
-    for node in paragraph._p.xpath('.//w:r[not(ancestor::w:drawing) and not(ancestor::w:pict)]'):
+    duplicate = _trailing_duplicate(paragraph, _visible(paragraph._p))
+    if duplicate and not _recover_caption_sequence(paragraph, duplicate):
+        return False
+    if paragraph._p.xpath('./w:r/w:drawing | ./w:r/w:pict | ./w:r/w:object'):
+        label = '\n' + label
+    if not replace_text(paragraph, label):
+        return False
+    for node in paragraph._p.xpath('.//w:r[not(ancestor::w:drawing or ancestor::w:pict or ancestor::m:oMath)]'):
         set_run_fonts(Run(node, paragraph), font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_FIGURE_TITLE, bold=False)
+    return True

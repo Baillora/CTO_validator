@@ -42,9 +42,6 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt ".[gui]"
 
-      - name: Проверка графической оболочки и запуска из консоли
-        run: python -m unittest tests.test_gui -v
-
       - name: Генерация шаблонов титульных листов
         shell: pwsh
         run: |
@@ -86,62 +83,6 @@ jobs:
         run: |
           python tests/test_new_features.py
 
-      - name: Регрессии аудита СТО (формулы, нумерация, рамки ЕСКД)
+      - name: Модульные и регрессионные тесты
         shell: pwsh
-        run: python -m unittest tests.test_sto_audit -v
-
-      - name: Отладка и проверка обновлений (без сетевых запросов)
-        shell: pwsh
-        run: python -m unittest tests.test_debug_updater -v
-
-      - name: Подписи рисунков (поля Word, регистр, повторная обработка)
-        shell: pwsh
-        run: python -m unittest tests.test_figure_captions -v
-
-      - name: Регрессии 1.4.0 (сохранность XML, сноски, литература, рисунки и таблицы)
-        shell: pwsh
-        run: python -m unittest tests.test_v140 tests.test_word_integration -v
-
-      - name: Регрессии 1.4.1 (единицы, латиница, чётные страницы и ширина секций)
-        shell: pwsh
-        run: python -m unittest tests.test_v141 -v
-
-      - name: Регрессии 1.4.2 (отчёт, ссылки, продолжения рисунков и вёрстка)
-        shell: pwsh
-        run: python -m unittest tests.test_v142 -v
-
-      - name: Пользовательская рамка (реквизиты, поля Word, секции и CLI)
-        shell: pwsh
-        run: python -m unittest tests.test_project_frame -v
-
-      - name: Регрессии вёрстки (шапка таблицы, подмены букв, формулы и рисунки)
-        shell: pwsh
-        run: python -m unittest tests.test_layout_fixes -v
-
-      - name: Регрессии Word COM (пагинация, объединённые ячейки и поля NUMPAGES)
-        shell: pwsh
-        run: python -m unittest tests.test_word_com_regressions -v
-
-      - name: JSON, библиография, очистка оформления, формулы и СПДС
-        shell: pwsh
-        run: python -m unittest tests.test_next_improvements -v
-
-      - name: Повторная сверка СТО (заголовки, таблицы, интервалы, аннотация и сокращения)
-        shell: pwsh
-        run: python -m unittest tests.test_sto_reaudit -v
-
-      - name: Дополнительные правила СТО (схемы номеров, аннотация, вложенные таблицы и поля рисунков)
-        shell: pwsh
-        run: python -m unittest tests.test_remaining_compliance -v
-
-      - name: Курсовая с оглавлением SDT, смешанной нумерацией и SQL
-        shell: pwsh
-        run: python -m unittest tests.test_coursework_regressions -v
-
-      - name: Повторная сверка СТО (структура, объекты, формулы, источники и поля)
-        shell: pwsh
-        run: python -m unittest discover -s tests -p "test_*recheck.py" -v
-
-      - name: Титульные бланки (геометрия, вставка, шапка, город и год)
-        shell: pwsh
-        run: python -m unittest tests.test_templates_layout tests.test_title_layout tests.test_title_info tests.test_title_info_integration tests.test_sto_recheck_160 tests.test_formula_bib_recheck_160 tests.test_complex_table_splitting tests.test_title_fit tests.test_appendix_reorder tests.test_figure_layout tests.test_formatting_automation -v
+        run: python -m unittest discover -s tests -v

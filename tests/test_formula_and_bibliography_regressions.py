@@ -1,4 +1,4 @@
-"""Регрессии повторной сверки: формулы 7.5.8 и формат списка 7.1.1."""
+"""Разделители формул и параметры страниц списка источников."""
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -13,10 +13,10 @@ from sto.formula_checks import symbol_text
 from sto.formatter import process_docx_document
 from sto.typography import clean_run_text
 from sto.validation_helpers import bibliography_issues
-from tests.test_formulas_appendix_recheck import equation
+from tests.test_formulas_and_appendices_regressions import equation
 
 
-class FormulaBibliographyRecheck160Tests(unittest.TestCase):
+class FormulaAndBibliographyTests(unittest.TestCase):
     def format_formula(self, prefix='', suffix=''):
         doc = Document()
         doc.add_paragraph('ВВЕДЕНИЕ')

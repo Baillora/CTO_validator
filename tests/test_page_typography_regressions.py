@@ -1,4 +1,4 @@
-"""Поля, номера страниц и сохранность названий при повторной сверке СТО."""
+"""Поля, номера страниц и сохранность названий при форматировании."""
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,7 +16,7 @@ from sto.typography import clean_run_text, process_paragraph_typography
 from sto.validator import validate_document
 
 
-class PageTypographyRecheckTests(unittest.TestCase):
+class PageTypographyTests(unittest.TestCase):
     def test_binding_and_mirrored_margins_do_not_override_standard_page_fields(self):
         doc = Document()
         doc.add_paragraph('ВВЕДЕНИЕ')

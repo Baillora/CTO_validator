@@ -22,7 +22,7 @@ from sto.title_layout import frontmatter_end_index
 from sto.validation_helpers import read_visible_text
 from sto.validator import NormocontrolReport
 from sto.word_layout import automatic_word_options
-from tests.test_audit_recheck import equation, picture_bytes
+from tests.test_document_preservation_regressions import equation, picture_bytes
 from tests.test_word_com_regressions import simple_field, complex_field
 
 
@@ -39,7 +39,7 @@ def content_control(paragraph, text):
     return control
 
 
-class ReadyDocumentRecheckTests(unittest.TestCase):
+class DocumentPipelineTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

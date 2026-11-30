@@ -4,7 +4,8 @@ import re
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
-_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'
+_CYRILLIC_ALPHABET = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'
+_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ' + _CYRILLIC_ALPHABET
 _ALPHABET_RANK = {char: index for index, char in enumerate(_ALPHABET)}
 
 
@@ -138,11 +139,53 @@ def has_unit_spacing_issue(text):
     return text.translate(equivalent_spaces) != normalize_unit_spacing(text).translate(equivalent_spaces)
 
 
-def extract_appendix_references(text):
+APPENDIX_LETTER = r'[А-ЯЁA-Z]'
+_APPENDIX_LETTER_TOKEN = APPENDIX_LETTER + r'(?!\w)'
+_APPENDIX_ITEM = re.compile(rf'(?P<first>{_APPENDIX_LETTER_TOKEN})(?:\s*[-–—]\s*(?P<last>{_APPENDIX_LETTER_TOKEN}))?')
+_APPENDIX_TOKEN = rf'{_APPENDIX_LETTER_TOKEN}(?:\s*[-–—]\s*{_APPENDIX_LETTER_TOKEN})?'
+_APPENDIX_REFERENCES = re.compile(
+    rf'(?i:\bприложени(?:е|я|ю|и|й|ем|ям|ях|ями)|(?<!\w)прил\.)\s+'
+    rf'(?P<labels>{_APPENDIX_TOKEN}(?:\s*(?:,|;|(?i:\bи\b))\s*{_APPENDIX_TOKEN})*)')
+
+
+def appendix_reference_items(text):
+    for match in _APPENDIX_REFERENCES.finditer(text):
+        yield from _APPENDIX_ITEM.finditer(text, match.start('labels'), match.end('labels'))
+
+
+def normalize_appendix_letter(letter):
     from .classifier import LATIN_TO_CYRILLIC_LOOKALIKES
-    pattern = r'(?i:\bприложени[еяию](?:х|м|ми)?|(?<!\w)прил\.)\s+([А-ЯЁA-Z]\b(?:\s*(?:,|\bи\b)\s*[А-ЯЁA-Z]\b)*)'
-    return [LATIN_TO_CYRILLIC_LOOKALIKES.get(letter.strip(), letter.strip()) for m in re.finditer(pattern, text)
-            for letter in re.split(r'\s*(?:,|\bи\b)\s*', m.group(1))]
+    letter = letter.upper()
+    return LATIN_TO_CYRILLIC_LOOKALIKES.get(letter, letter)
+
+
+def appendix_range_letters(first, last, existing=()):
+    from .config import VALID_APPENDIX_LETTERS
+
+    if first.isascii() and last.isascii():
+        alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    else:
+        first, last = normalize_appendix_letter(first), normalize_appendix_letter(last)
+        # Пропускаем исключённые СТО буквы. Если такая буква явно есть в
+        # старом документе, учитываем её для сохранения состава отсылки.
+        allowed = set(VALID_APPENDIX_LETTERS) | set(existing) | {first, last}
+        alphabet = ''.join(letter for letter in _CYRILLIC_ALPHABET if letter in allowed)
+    if first not in alphabet or last not in alphabet or alphabet.index(last) < alphabet.index(first):
+        raise ValueError(f'неоднозначный диапазон приложений {first}–{last}')
+    return [normalize_appendix_letter(letter) for letter in alphabet[alphabet.index(first):alphabet.index(last) + 1]]
+
+
+def extract_appendix_references(text, existing=()):
+    references = []
+    for item in appendix_reference_items(text):
+        letters = [normalize_appendix_letter(item['first'])]
+        if item['last']:
+            try:
+                letters = appendix_range_letters(item['first'], item['last'], existing)
+            except ValueError:
+                letters.append(normalize_appendix_letter(item['last']))
+        references.extend(letters)
+    return references
 
 
 def extract_formula_references(text):

@@ -315,11 +315,12 @@ CODE_FONTS = {
     'menlo', 'cascadia code', 'cascadia mono'
 }
 
-# Запрещенные личные местоимения по СТО п. 5.9
-BANNED_PRONOUNS_PATTERN = re.compile(
-    r'\b(я|мне|мной|мною|мой|моя|моё|мое|мои|наш|наша|наше|наши)\b',
-    re.IGNORECASE
-)
+# Область применения п. 5.9 СТО и названное в нём местоимение.
+FIRST_PERSON_RESTRICTED_WORK_TYPES = {
+    'bachelor', 'master', 'specialist', 'spo', 'spo_project', 'spo_work', 'dp',
+    'kr', 'kp', 'nkr', 'nkr_dissertation',
+}
+BANNED_PRONOUNS_PATTERN = re.compile(r'\bя\b', re.IGNORECASE)
 
 # Недопустимые сокращения в заголовках разделов, таблиц и рисунков (п. 7.3.3)
 FORBIDDEN_TITLE_ABBREVIATIONS = [

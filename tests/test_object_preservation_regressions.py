@@ -1,4 +1,4 @@
-"""Повторная сверка 7.6–7.7: корректные объекты сохраняют свою структуру."""
+"""Сохранность структуры таблиц и рисунков по пп. 7.6–7.7."""
 import base64
 from io import BytesIO
 from pathlib import Path
@@ -39,7 +39,7 @@ def seq(paragraph, value):
     paragraph._p.append(field)
 
 
-class ObjectRecheckTests(unittest.TestCase):
+class ObjectPreservationTests(unittest.TestCase):
     def format(self, doc):
         with tempfile.TemporaryDirectory() as directory:
             source, target = Path(directory) / 'source.docx', Path(directory) / 'output.docx'

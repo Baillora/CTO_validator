@@ -39,7 +39,10 @@ def remap_citations(text, mapping, *, code_ranges=()):
                     if number not in mapping:
                         raise ValueError(f'не определён источник [{number}]')
                     result.append(str(mapping[number]))
-            chunks.append(', '.join(result) + tail)
+            # Уточнение относится к непосредственно предшествующему номеру.
+            if tail:
+                result[-1] += ', ' + tail.lstrip(' ,\t\u00a0\u202f')
+            chunks.extend(result)
         updated = '[' + '; '.join(chunks) + ']'
         if updated != match.group() and any(start < match.end() and match.start() < end for start, end in code_ranges):
             raise ValueError('отсылка пересекает фрагмент кода: ' + match.group())

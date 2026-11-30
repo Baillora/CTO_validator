@@ -1,4 +1,4 @@
-"""Повторная сверка с СТО: подписи титула, шапки таблиц и объём разделов."""
+"""Подписи титула, шапки таблиц и объём разделов."""
 import unittest
 
 from docx import Document
@@ -9,7 +9,7 @@ from sto.validator import NormocontrolReport, validate_document
 from sto.word_checks import check_layout_records
 
 
-class Recheck160Tests(unittest.TestCase):
+class TitleAndTableTests(unittest.TestCase):
     def test_standalone_title_signature_tables_do_not_enter_annotation_counts(self):
         from sto.templates_generator import TITLE_DEFINITIONS, build_title_page_doc
         for kind in ('lab', 'bachelor', 'nir', 'practice'):

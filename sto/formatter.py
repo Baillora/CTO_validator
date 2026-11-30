@@ -31,7 +31,6 @@ from docx.text.paragraph import Paragraph
 try:
     from . import config as cfg
     from .xml_helpers import (
-        is_list_paragraph,
         set_run_fonts,
         suppress_hyphens,
         add_right_tab_stop,
@@ -62,7 +61,6 @@ except ImportError:
     debug_exception()
     from sto import config as cfg
     from sto.xml_helpers import (
-        is_list_paragraph,
         set_run_fonts,
         suppress_hyphens,
         add_right_tab_stop,
@@ -292,10 +290,14 @@ def setup_page_geometry_and_footers(doc: Document, work_type=None):
     и нижний колонтитул со сквозным номером страницы 12 pt (скрыт на 1-й странице).
     Сохраняет альбомную ориентацию и A3 для объектов, листингов и приложений.
     """
-    from .page_layout import allows_a3, large_page_status, paper_format, section_contents
+    from .page_layout import a3_status, large_page_status, paper_format, section_contents, split_mixed_a3_sections
     from .page_numbers import normalize_page_numbers
 
-    contexts, materials = section_contents(doc, analyze_document_zones(doc, work_type))
+    items = analyze_document_zones(doc, work_type)
+    contents = section_contents(doc, items)
+    split_count = split_mixed_a3_sections(doc, contents)
+    if split_count:
+        contents = section_contents(doc, items)
     # Односторонние листы с полями 25/15 мм не используют зеркальные поля.
     for mirror in list(doc.settings.element.findall(qn('w:mirrorMargins'))):
         doc.settings.element.remove(mirror)
@@ -308,16 +310,16 @@ def setup_page_geometry_and_footers(doc: Document, work_type=None):
         original_size = (section.page_width, section.page_height)
         is_landscape = (section.orientation == WD_ORIENT.LANDSCAPE) or (section.page_width > section.page_height)
         page_format = paper_format(section)
-        large_status = large_page_status(section, contexts)
-        a3_allowed = allows_a3(section, contexts, materials)
+        blocks = contents[section._sectPr]
+        large_status = large_page_status(section, blocks)
+        wide_body = page_format == 'A3' or (page_format == 'custom' and max(section.page_width.mm, section.page_height.mm) > 350)
         section.orientation = WD_ORIENT.LANDSCAPE if is_landscape else WD_ORIENT.PORTRAIT
         if large_status == 'mixed':
             doc.part._layout_warnings = getattr(doc.part, '_layout_warnings', []) + [
                 f'Секция {s_idx + 1}: A2/A1 содержит основной текст и приложение; отделите приложение отдельной секцией (СТО п. 7.1.1, 7.10.4). Формат сохранён, чтобы не обрезать приложение']
         elif large_status == 'appendix':
             pass
-        elif a3_allowed and (page_format == 'A3' or (
-                page_format == 'custom' and max(section.page_width.mm, section.page_height.mm) > 350)):
+        elif wide_body and a3_status(doc, blocks) != 'text':
             section.page_width = Mm(420 if is_landscape else 297)
             section.page_height = Mm(297 if is_landscape else 420)
         else:
@@ -360,6 +362,7 @@ def setup_page_geometry_and_footers(doc: Document, work_type=None):
             sectPr.append(vAlign)
 
     normalize_page_numbers(doc)
+    return split_count
 
 
 
@@ -840,9 +843,9 @@ def ensure_captions_for_tables_and_figures(doc: Document, work_type: str = None)
         elif elem.tag.endswith('}tbl'):
             if body_elm.index(elem) >= first_body_idx:
                 from docx.table import Table
+                from .tables import table_has_content
                 tbl_obj = Table(elem, doc)
-                full_tbl_text = "".join(c.text.strip() for r in tbl_obj.rows for c in r.cells)
-                if not full_tbl_text:
+                if not table_has_content(tbl_obj):
                     continue
 
                 from .table_text import table_caption_context
@@ -916,7 +919,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
 
     tables_to_remove = []
     from .tables import (available_table_width, body_block, document_tables, fit_cell_padding,
-                         unmerge_empty_header_columns)
+                         table_has_content, unmerge_empty_header_columns)
     for table in list(document_tables(doc)):
         try:
             # Пропускаем таблицы на титульном листе и бланке задания (п. 5.9, 7.1 СТО)
@@ -929,11 +932,7 @@ def format_tables(doc: Document, shrink_tables: bool = False, keep_table_header_
                     continue
 
             # 1. Проверяем, не является ли таблица пустой / разделителем
-            all_cells_text = "".join(cell.text.strip() for row in table.rows for cell in row.cells)
-            has_objects = bool(table._element.xpath(
-                './/m:oMath | .//w:drawing | .//w:pict | .//w:object | '
-                './/w:fldSimple | .//w:fldChar | .//w:sdt | .//w:tbl'))
-            if not all_cells_text and not has_objects:
+            if not table_has_content(table):
                 tables_to_remove.append(table)
                 continue
 
@@ -1049,6 +1048,9 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
     """
     from .figures import figure_caption_chain, figure_height_limit, is_single_inline_picture
     from .table_text import table_caption_context
+    from .xml_helpers import get_paragraph_numpr_info, parse_numbering_definitions
+
+    numbering = parse_numbering_definitions(doc)
     title_boundary = getattr(doc.part, '_title_page_boundary', None)
     if title_boundary is None:
         from .title_layout import frontmatter_end_index
@@ -1884,45 +1886,39 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
             p.paragraph_format.line_spacing = 1.0
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
-            is_list_p = is_list_paragraph(p)
-
-            # СТО п. 7.4.12: нормализация перечислений (– ...)
-            # Заменяем ^[-–—•*][	\s]+ на '– ', сбрасываем <w:numPr>,
-            # выставляем first_line_indent = 1.25 см и left_indent = 0
+            num_id, level = get_paragraph_numpr_info(p, numbering)
             list_text = visible_text(p)
             m_dash_list = re.match(r'^[ \t]*[-–—•*][ \t\u00a0]+', list_text)
-            if m_dash_list:
-                pPr = getattr(p._p, 'pPr', None)
-                if pPr is not None:
-                    numPr = pPr.find(qn('w:numPr'))
-                    if numPr is not None:
-                        pPr.remove(numPr)
-                replace_text(p, '–\u00a0' + list_text[m_dash_list.end():])
-                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                p.paragraph_format.left_indent = Mm(0)
-                p.paragraph_format.right_indent = Mm(0)
-                p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                for run in p.runs:
-                    set_run_fonts(run, font_name=cfg.PRIMARY_FONT, size_pt=cfg.FONT_SIZE_MAIN, bold=run.bold, italic=run.italic)
-                apply_latin_italics(p)
-                continue
-
-            # По п. 7.4.12 смещаются только цифры со скобкой внутри буквенного перечня.
-            m_alpha_list = re.match(r'^[ \t]*([а-яё]\))[ \t\u00a0]*', list_text)
-            m_num_list = re.match(r'^[ \t]*(\d+[.)])[ \t\u00a0]+', list_text)
-            marker = m_alpha_list or m_num_list
             nested = False
-            if marker:
-                replace_text(p, marker.group(1) + '\u00a0' + list_text[marker.end():])
-                nested = (m_num_list is not None and marker.group(1).endswith(')')
-                          and lettered_list_tail == (p._p.getprevious(), zone))
-                if m_alpha_list or nested:
-                    lettered_list_tail = (p._p, zone)
-
-            if marker or not is_list_p:
-                p.paragraph_format.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
-                p.paragraph_format.left_indent = Mm(8 if nested else 0)
-                p.paragraph_format.right_indent = Mm(0)
+            if num_id is not None:
+                definition = numbering.get(num_id, {}).get(level)
+                if m_dash_list and definition and definition['fmt'] == 'bullet':
+                    replace_text(p, list_text[m_dash_list.end():])
+            elif m_dash_list:
+                props = p._p.get_or_add_pPr()
+                num_pr = props.find(qn('w:numPr'))
+                if num_pr is not None and not len(num_pr):
+                    props.remove(num_pr)
+                replace_text(p, '–\u00a0' + list_text[m_dash_list.end():])
+            else:
+                # По п. 7.4.12 смещаются цифры со скобкой внутри буквенного перечня.
+                m_alpha_list = re.match(r'^[ \t]*([а-яё]\))[ \t\u00a0]*', list_text)
+                m_num_list = re.match(r'^[ \t]*(\d+[.)])[ \t\u00a0]+', list_text)
+                marker = m_alpha_list or m_num_list
+                if marker:
+                    replace_text(p, marker[1] + '\u00a0' + list_text[marker.end():])
+                    nested = (m_num_list is not None and marker[1].endswith(')')
+                              and lettered_list_tail == (p._p.getprevious(), zone))
+                    if m_alpha_list or nested:
+                        lettered_list_tail = (p._p, zone)
+            if num_id is None or level == 0:
+                pf = p.paragraph_format
+                pf.first_line_indent = Mm(cfg.FIRST_LINE_INDENT_MM)
+                pf.left_indent = Mm(8 if nested else 0)
+                pf.right_indent = Mm(0)
+                for name in ('leftChars', 'rightChars', 'firstLineChars', 'hangingChars',
+                             'start', 'end', 'startChars', 'endChars'):
+                    p._p.pPr.ind.attrib.pop(qn('w:' + name), None)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
             for run in p.runs:
@@ -2308,6 +2304,9 @@ def process_docx_document(
     if project_frame != 'standard' and work_type not in ('kp', 'dp'):
         raise ValueError('project_frame uploaded применяется только к КП/ДП')
     doc = Document(input_path)
+    if work_type is None:
+        from .classifier import detect_work_type_from_title
+        work_type = replace_title if replace_title in ('lab', 'prac') else detect_work_type_from_title(doc)
     from .decorations import decoration_nodes
     decorations_before = sum(1 for _ in decoration_nodes(doc))
     debug(f'Обработка DOCX: {input_path} -> {output_path}; тип={work_type}, Word COM={update_word}')
@@ -2339,7 +2338,10 @@ def process_docx_document(
         apply_figure_layout(doc, figure_layout, report)
 
     # 2. Настройка геометрии полей и нижнего колонтитула (12 pt)
-    setup_page_geometry_and_footers(doc, work_type)
+    split_count = setup_page_geometry_and_footers(doc, work_type)
+    if split_count:
+        report.add_auto_fixed(f'Листы текста A4 отделены от материалов A3 по существующим разрывам страниц. '
+                              f'Границ секций создано: {split_count} (СТО п. 7.1.1)')
 
     # 2b. Сшивание ранее разорванных таблиц
     merge_split_tables(doc)

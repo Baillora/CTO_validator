@@ -17,7 +17,7 @@ from sto.figure_layout import (apply_figure_layout, export_figure_layout,
                                load_figure_layout, validate_figure_layout)
 from sto.formatter import ensure_captions_for_tables_and_figures
 from sto.validator import NormocontrolReport
-from tests.test_objects_recheck import PIXEL, seq
+from tests.test_object_preservation_regressions import PIXEL, seq
 
 
 def picture(paragraph, floating=False):

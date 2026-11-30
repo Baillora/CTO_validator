@@ -1,4 +1,4 @@
-"""Повторная сверка отсылок и пунктуации с 7.8–7.9 и приложением Т."""
+"""Отсылки и пунктуация по пп. 7.8–7.9 и приложению Т."""
 import contextlib
 import io
 import json
@@ -19,7 +19,7 @@ from sto.validation_helpers import bibliography_issues
 from sto.validator import NormocontrolReport, extract_citation_sources, validate_document
 
 
-class BibliographyRecheckTests(unittest.TestCase):
+class BibliographyCitationTests(unittest.TestCase):
     def document(self, source_count=31):
         doc = Document()
         doc.add_paragraph('ВВЕДЕНИЕ')

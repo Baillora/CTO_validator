@@ -1,14 +1,17 @@
 """Регрессии отступов стандартных списков Word по п. 7.4.12 СТО."""
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
 
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm
 
 from sto.formatter import process_docx_document
-from sto.xml_helpers import normalize_numbering_bullet_markers
+from sto.xml_helpers import get_paragraph_numpr_info, normalize_numbering_bullet_markers, parse_numbering_definitions
 
 
 def bullet_level(doc):
@@ -51,6 +54,32 @@ class WordListIndentTests(unittest.TestCase):
             indent.set(qn('w:' + attr), '100')
         normalize_numbering_bullet_markers(doc)
         self.assert_bullet_indent(doc)
+
+    def test_numbering_style_selects_nested_level(self):
+        doc = Document()
+        style = doc.styles.add_style('Вложенный пункт', WD_STYLE_TYPE.PARAGRAPH)
+        style.base_style = doc.styles['List Bullet']
+        root_level = bullet_level(doc)
+        nested = deepcopy(root_level)
+        nested.set(qn('w:ilvl'), '1')
+        style_link = nested.find(qn('w:pStyle'))
+        if style_link is None:
+            style_link = OxmlElement('w:pStyle')
+            nested.insert(2, style_link)
+        style_link.set(qn('w:val'), style.style_id)
+        root_level.getparent().append(nested)
+        paragraph = doc.add_paragraph('Вложенный элемент.', style=style)
+        paragraph.paragraph_format.left_indent = Mm(8)
+        paragraph.paragraph_format.first_line_indent = Mm(-3)
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / 'source.docx', Path(folder) / 'out.docx'
+            doc.save(source)
+            process_docx_document(str(source), str(output), update_word=False)
+            saved = Document(output)
+            item = saved.paragraphs[0]
+            self.assertEqual(get_paragraph_numpr_info(item, parse_numbering_definitions(saved))[1], 1)
+            self.assertEqual(item.paragraph_format.left_indent.twips, Mm(8).twips)
+            self.assertEqual(item.paragraph_format.first_line_indent.twips, Mm(-3).twips)
 
     def test_full_formatting_preserves_bullets_and_indent_on_second_pass(self):
         doc = Document()
