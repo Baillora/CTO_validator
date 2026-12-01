@@ -41,20 +41,23 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Анализ триггера и проверка необходимости релиза
         id: check_trigger
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $isTag = "${{ github.ref_type }}" -eq "tag"
-          $isDispatch = "${{ github.event_name }}" -eq "workflow_dispatch"
-          $force = "${{ github.event.inputs.force_release }}" -eq "true"
+          $isTag = $env:GITHUB_REF_TYPE -eq "tag"
+          $isDispatch = $env:GITHUB_EVENT_NAME -eq "workflow_dispatch"
+          $force = $env:FORCE_RELEASE -eq "true"
 
           if ($isTag) {
-              $tag = "${{ github.ref_name }}"
+              $tag = $env:GITHUB_REF_NAME
               $ver = $tag.TrimStart("v")
               $shouldBuild = $true
           } else {
@@ -65,11 +68,11 @@ jobs:
                   $shouldBuild = $true
               } else {
                   # Проверяем изменение .version во всем диапазоне коммитов пуша (включая merge-коммиты)
-                  $beforeSha = "${{ github.event.before }}"
+                  $beforeSha = $env:BEFORE_SHA
                   if ($beforeSha -and $beforeSha -ne "0000000000000000000000000000000000000000") {
-                      $changed = git diff --name-only $beforeSha ${{ github.sha }}
+                      $changed = git diff --name-only $beforeSha $env:GITHUB_SHA
                   } else {
-                      $changed = git diff-tree --no-commit-id --name-only -r -m ${{ github.sha }}
+                      $changed = git diff-tree --no-commit-id --name-only -r -m $env:GITHUB_SHA
                   }
                   $shouldBuild = ($changed -contains ".version")
               }
@@ -192,7 +195,7 @@ jobs:
         shell: pwsh
         run: |
           $zipName = "sto-v$($env:RELEASE_VERSION)-windows-x64.zip"
-          Compress-Archive -Path "dist\sto.exe", "README.md", "bib_input.json.example", "project_info.json.example", "title_info.json.example", "figure_layout.json.example", "docs", "install_cli.bat", "scripts" -DestinationPath $zipName -Force
+          Compress-Archive -Path "dist\sto.exe", "LICENSE", "README.md", "bib_input.json.example", "project_info.json.example", "title_info.json.example", "figure_layout.json.example", "docs", "install_cli.bat", "scripts" -DestinationPath $zipName -Force
           Write-Host "Создан портативный архив: $zipName"
 
       - name: Публикация GitHub Release
@@ -200,11 +203,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           name: "${{ env.RELEASE_TAG }}"
           generate_release_notes: true
           draft: ${{ github.event.inputs.draft == 'true' }}
           prerelease: ${{ github.event.inputs.prerelease == 'true' }}
           files: |
+            LICENSE
             dist/sto.exe
             sto-*.zip
         env:

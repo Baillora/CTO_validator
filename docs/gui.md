@@ -72,4 +72,6 @@
 Используется PySide6 Essentials (Qt Widgets). Графика подключается по запросу,
 поэтому для обычной работы CLI достаточно базовых зависимостей.
 Сборка Windows и запуск GUI-тестов описаны в [руководстве разработчика](development.md#сборка-exe).
-Исходники библиотеки и сведения о её лицензии доступны в проекте [Qt for Python](https://code.qt.io/cgit/pyside/pyside-setup.git/).
+Готовый EXE включает PySide6 Essentials, Shiboken6 и библиотеки Qt. Условия их
+распространения описаны отдельно от лицензии исходного кода СТО-валидатора.
+[Лицензии Qt for Python](https://doc.qt.io/qtforpython-6/licenses.html) · [Исходники Qt for Python](https://code.qt.io/cgit/pyside/pyside-setup.git/) · [Архив исходников Qt](https://download.qt.io/archive/qt/)

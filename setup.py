@@ -9,7 +9,7 @@ setup(
     version=version,
     description="Автоматический нормоконтроль и форматирование DOCX по СТО 7.5.04–2019 (СибГУ)",
     author="Baillora",
-    packages=find_packages(),
+    packages=find_packages(include=["sto", "sto.*"]),
     package_data={"sto": ["assets/*.docx"]},
     py_modules=["main"],
     install_requires=[
