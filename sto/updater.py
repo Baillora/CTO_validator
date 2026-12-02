@@ -12,8 +12,10 @@ from . import config as cfg
 from .colors import debug, debug_exception
 
 API_URL = 'https://api.github.com/repos/Baillora/CTO_validator/releases/latest'
-RELEASE_URL = 'https://github.com/Baillora/CTO_validator/releases/latest'
-TIMEOUT = 1.5
+RELEASES_URL = 'https://github.com/Baillora/CTO_validator/releases'
+RELEASE_URL = f'{RELEASES_URL}/latest'
+TAG_URL = f'{RELEASES_URL}/tag/'
+TIMEOUT = 4
 
 
 def parse_version_tuple(v_str: str) -> Tuple[int, ...]:
@@ -42,27 +44,37 @@ class UpdateInfo:
 
 def check_for_updates(current_version: Optional[str] = None) -> Optional[UpdateInfo]:
     """None означает недоступность проверки, а не актуальную версию."""
-    started = time.monotonic()
-    debug(f'Проверка обновлений: GET {API_URL}, timeout={TIMEOUT} с')
-    try:
-        request = Request(API_URL, headers={'User-Agent': 'CTO-Validator-CLI',
-                                           'Accept': 'application/vnd.github+json'})
-        with urlopen(request, timeout=TIMEOUT) as response:
-            debug(f'GitHub API: HTTP {response.status}')
-            release = json.loads(response.read(1024 * 1024).decode('utf-8'))
-        tag = release['tag_name']
-        newer = is_newer_version(tag, current_version or cfg.VERSION)
-        url = release.get('html_url', RELEASE_URL)
-        if not isinstance(url, str) or not url.startswith('https://github.com/Baillora/CTO_validator/releases/') or any(ord(c) < 32 for c in url):
-            url = RELEASE_URL
-        return UpdateInfo(tag, url, newer)
-    except HTTPError as error:
-        debug(f'GitHub API: HTTP {error.code}')
-        debug_exception()
-    except (URLError, OSError, ValueError, KeyError, TypeError):
-        debug_exception()
-    finally:
-        debug(f'GitHub API: время отклика {time.monotonic() - started:.3f} с')
+    for endpoint, label, accept in (
+        (API_URL, 'GitHub API', 'application/vnd.github+json'),
+        (RELEASE_URL, 'Страница релиза GitHub', 'text/html'),
+    ):
+        started = time.monotonic()
+        debug(f'Проверка обновлений: GET {endpoint}, timeout={TIMEOUT} с')
+        try:
+            request = Request(endpoint, headers={'User-Agent': 'CTO-Validator-CLI', 'Accept': accept})
+            with urlopen(request, timeout=TIMEOUT) as response:
+                debug(f'{label}: HTTP {response.status}')
+                if endpoint == API_URL:
+                    release = json.loads(response.read(1024 * 1024).decode('utf-8'))
+                    tag = release['tag_name']
+                    url = release.get('html_url')
+                else:
+                    url = response.geturl()
+                    if not isinstance(url, str) or not url.startswith(TAG_URL):
+                        raise ValueError('GitHub не перенаправил запрос на страницу тега')
+                    tag = url[len(TAG_URL):]
+            newer = is_newer_version(tag, current_version or cfg.VERSION)
+            if url != TAG_URL + tag:
+                url = RELEASE_URL
+            return UpdateInfo(tag, url, newer)
+        except HTTPError as error:
+            debug(f'{label}: HTTP {error.code}')
+            debug_exception()
+        except (URLError, OSError, ValueError, KeyError, TypeError) as error:
+            debug(f'{label}: {type(error).__name__}: {error}')
+            debug_exception()
+        finally:
+            debug(f'{label}: время отклика {time.monotonic() - started:.3f} с')
     return None
 
 

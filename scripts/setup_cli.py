@@ -3,6 +3,7 @@
 Позволяет вызывать утилиту из любой папки в терминале (как curl, git, python).
 """
 import os
+import shutil
 import sys
 
 if hasattr(sys.stdout, 'reconfigure'):
@@ -33,23 +34,23 @@ def install():
     # Содержимое для PowerShell (sto.ps1)
     ps1_content = f'& python "{MAIN_PY}" @args\n'
 
-    dist_exe = os.path.join(PROJECT_DIR, "dist", "sto.exe")
+    names = ("dist/sto.exe", "dist/sto-cli.exe", "sto.exe", "sto-cli.exe")
+    candidates = (os.path.join(PROJECT_DIR, name) for name in names)
+    executable = next((path for path in candidates if os.path.isfile(path)), None)
     installed_paths = []
 
     for target_dir in TARGET_DIRS:
         if os.path.exists(target_dir):
             try:
-                # 1. Если скомпилирован sto.exe — копируем его и cto.exe напрямую
-                if os.path.exists(dist_exe):
-                    import shutil
-                    shutil.copy2(dist_exe, os.path.join(target_dir, "sto.exe"))
-                    shutil.copy2(dist_exe, os.path.join(target_dir, "cto.exe"))
+                if executable:
+                    shutil.copy2(executable, os.path.join(target_dir, "sto.exe"))
+                    shutil.copy2(executable, os.path.join(target_dir, "cto.exe"))
                     print(f"[+] Установлен бинарный EXE (sto.exe / cto.exe) в: {target_dir}")
 
                 # 2. Запись скриптов sto.cmd, cto.cmd (в cp1251)
                 for alias in ["sto.cmd", "cto.cmd", "сто.cmd", "СТО.cmd"]:
                     with open(os.path.join(target_dir, alias), "w", encoding="cp1251", errors="replace") as f:
-                        if os.path.exists(dist_exe):
+                        if executable:
                             f.write("@echo off\nsto.exe %*\n")
                         else:
                             f.write(cmd_content)
@@ -57,7 +58,7 @@ def install():
                 # 3. Запись sto.ps1 и cto.ps1 (в utf-8)
                 for alias_ps1 in ["sto.ps1", "cto.ps1"]:
                     with open(os.path.join(target_dir, alias_ps1), "w", encoding="utf-8") as f:
-                        if os.path.exists(dist_exe):
+                        if executable:
                             f.write("& sto.exe @args\n")
                         else:
                             f.write(ps1_content)

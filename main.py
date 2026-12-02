@@ -645,9 +645,9 @@ def interactive_mode():
         pass
 
 
-def create_parser():
+def create_parser(*, console_only=False):
     parser = argparse.ArgumentParser(
-        prog="sto",
+        prog="sto-cli" if console_only else "sto",
         description=f"Автоматическое форматирование DOCX документов по стандарту СТО 7.5.04–2019 v{__version__} (СибГУ им. М.Ф. Решетнева)",
         add_help=False
     )
@@ -659,10 +659,11 @@ def create_parser():
     parser.add_argument(
         "--version", "-v",
         action="version",
-        version=f"sto {__version__} (СТО 7.5.04–2019 СибГУ)",
+        version=f"{parser.prog} {__version__} (СТО 7.5.04–2019 СибГУ)",
         help="Показать версию программы и выйти"
     )
-    parser.add_argument('--gui', action='store_true', help='Открыть графическое окно')
+    parser.add_argument('--gui', action='store_true',
+                        help=argparse.SUPPRESS if console_only else 'Открыть графическое окно')
     parser.add_argument('--interactive', action='store_true',
                         help='Открыть консольное меню при запуске без исходного файла')
     parser.add_argument("input_path", nargs="?", default=None, help="Путь к исходному DOCX файлу или папке для пакетной обработки")
@@ -755,7 +756,7 @@ def create_parser():
     return parser
 
 
-def run_cli(argv, *, outputs=None):
+def run_cli(argv, *, outputs=None, console_only=False):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             try:
@@ -763,9 +764,11 @@ def run_cli(argv, *, outputs=None):
                                    line_buffering=outputs is not None or getattr(stream, 'line_buffering', False))
             except (AttributeError, OSError, ValueError):
                 debug_exception()
-    parser = create_parser()
+    parser = create_parser(console_only=console_only)
     args = parser.parse_args(argv)
     if args.gui:
+        if console_only:
+            parser.error('Для графического окна запустите sto.exe --gui')
         parser.error('--gui запускается отдельно, без аргументов обработки')
     cfg.DEBUG_MODE = args.debug
     if cfg.DEBUG_MODE:
@@ -773,7 +776,8 @@ def run_cli(argv, *, outputs=None):
     if args.check_update:
         info = check_for_updates()
         if info is None:
-            print(yellow('Не удалось проверить обновления. Проверьте подключение к GitHub.'))
+            print(yellow('Не удалось проверить обновления. Откройте страницу релизов в браузере '
+                         'или повторите проверку с -d для диагностики.'))
         elif info.newer:
             print_update_notice(info)
         else:

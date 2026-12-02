@@ -1,9 +1,11 @@
 """Запуск оболочки и обработка настоящих файлов из Qt без дисплея."""
+from contextlib import redirect_stderr
 from importlib.util import find_spec
 from io import StringIO
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -20,6 +22,21 @@ from sto import launch
 
 
 class LaunchTests(unittest.TestCase):
+    def test_console_entry_without_arguments_uses_console_even_from_explorer(self):
+        with patch.object(sys, 'argv', ['sto-cli.exe']), patch.object(main, 'run_cli') as cli, (
+                patch.object(launch, 'has_private_console', return_value=True)) as detect:
+            runpy.run_module('main_cli', run_name='__main__')
+        cli.assert_called_once_with([], console_only=True)
+        detect.assert_not_called()
+
+    def test_console_edition_guides_gui_flag_to_full_edition(self):
+        output = StringIO()
+        with redirect_stderr(output), self.assertRaises(SystemExit) as status:
+            main.run_cli(['--gui'], console_only=True)
+        self.assertEqual(status.exception.code, 2)
+        self.assertIn('запустите sto.exe --gui', output.getvalue())
+        self.assertNotIn('--gui', main.create_parser(console_only=True).format_help())
+
     def test_no_arguments_in_existing_console_and_any_cli_flags(self):
         with patch.object(main, 'run_cli') as cli, patch.object(launch, 'start_desktop_gui') as detached:
             for arguments, private_console in (([], False), (['--version'], True),

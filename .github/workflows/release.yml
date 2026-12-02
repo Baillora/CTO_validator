@@ -8,6 +8,11 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      build_only:
+        description: 'Собрать и проверить оба варианта, сохранить их в Actions'
+        required: false
+        type: boolean
+        default: false
       force_release:
         description: 'Принудительно пересобрать и обновить релиз (перезаписать ассеты)'
         required: false
@@ -33,7 +38,7 @@ permissions:
 
 jobs:
   release:
-    name: Сборка sto.exe и публикация релиза
+    name: Сборка Windows EXE и публикация релиза
     runs-on: windows-latest
 
     steps:
@@ -50,11 +55,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BEFORE_SHA: ${{ github.event.before }}
           FORCE_RELEASE: ${{ inputs.force_release }}
+          BUILD_ONLY: ${{ inputs.build_only }}
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $isTag = $env:GITHUB_REF_TYPE -eq "tag"
           $isDispatch = $env:GITHUB_EVENT_NAME -eq "workflow_dispatch"
           $force = $env:FORCE_RELEASE -eq "true"
+          $buildOnly = $env:BUILD_ONLY -eq "true"
 
           if ($isTag) {
               $tag = $env:GITHUB_REF_NAME
@@ -82,53 +89,52 @@ jobs:
 
           if (-not $shouldBuild) {
               Write-Host "Пропуск: файл .version не изменялся в этом пуше. Сборка релиза не требуется."
-              "SHOULD_RELEASE=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              "SHOULD_BUILD=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
               exit 0
           }
 
           # Проверяем, существует ли уже данный релиз на GitHub
-          $exists = $false
-          try {
-              $view = gh release view $tag --json tagName 2>$null
-              if ($LASTEXITCODE -eq 0 -and $view) {
-                  $exists = $true
-              }
-          } catch {
+          if (-not $buildOnly -and -not $force) {
               $exists = $false
+              try {
+                  $view = gh release view $tag --json tagName 2>$null
+                  $exists = $LASTEXITCODE -eq 0 -and $view
+              } catch {
+                  $exists = $false
+              }
+              if ($exists) {
+                  Write-Host "Релиз $tag уже существует на GitHub. Пропускаем повторную публикацию."
+                  "SHOULD_BUILD=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+                  exit 0
+              }
           }
 
-          if ($exists -and -not $force) {
-              Write-Host "Релиз $tag уже существует на GitHub. Пропускаем повторную публикацию."
-              "SHOULD_RELEASE=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-              exit 0
-          }
-
-          "SHOULD_RELEASE=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SHOULD_BUILD=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Настройка Python 3.12
-        if: env.SHOULD_RELEASE == 'true'
+        if: env.SHOULD_BUILD == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: 'pip'
 
       - name: Установка зависимостей и PyInstaller
-        if: env.SHOULD_RELEASE == 'true'
+        if: env.SHOULD_BUILD == 'true'
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt ".[gui]"
 
       - name: Прегенерация эталонных титульных листов
-        if: env.SHOULD_RELEASE == 'true'
+        if: env.SHOULD_BUILD == 'true'
         shell: pwsh
         run: |
           python -m sto.templates_generator
 
       - name: Валидация кода перед сборкой (verify_result и тесты)
-        if: env.SHOULD_RELEASE == 'true'
+        if: env.SHOULD_BUILD == 'true'
         shell: pwsh
         run: |
           python -m tests.verify_result
@@ -140,78 +146,75 @@ jobs:
           python -m unittest discover -s tests -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Компиляция sto.exe через PyInstaller
-        if: env.SHOULD_RELEASE == 'true'
-        shell: pwsh
-        run: |
-          python -m PyInstaller --noconfirm --onefile --console --name sto `
-            --icon "sto/assets/sto.ico" `
-            --collect-all docx `
-            --collect-submodules sto `
-            --copy-metadata PySide6-Essentials `
-            --copy-metadata shiboken6 `
-            --hidden-import win32com.client `
-            --hidden-import pythoncom `
-            --add-data "templates;templates" `
-            --add-data "sto/assets;sto/assets" `
-            --add-data ".version;." `
-            main.py
+      - name: Компиляция и упаковка консольного и графического вариантов
+        if: env.SHOULD_BUILD == 'true'
+        run: python scripts/build_exe.py both
 
-      - name: Smoke-тест скомпилированного бинарника sto.exe
-        if: env.SHOULD_RELEASE == 'true'
+      - name: Проверка версии и обработки DOCX в обоих EXE
+        if: env.SHOULD_BUILD == 'true'
         shell: pwsh
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          Write-Host "=== 1. Проверка версии в бинарнике ==="
-          $out = & .\dist\sto.exe --version
-          Write-Host "Вывод: $out"
-          if (-not ($out -like "*$($env:RELEASE_VERSION)*")) {
-              throw "Ошибка: в dist\sto.exe не обнаружена версия $($env:RELEASE_VERSION)"
-          }
+          foreach ($name in @("sto", "sto-cli")) {
+              $executable = ".\dist\$name.exe"
+              $out = & $executable --version
+              if ($LASTEXITCODE -ne 0 -or $out -notlike "$name $($env:RELEASE_VERSION) (*") {
+                  throw "Ошибка версии в ${name}.exe. Вывод: $out"
+              }
 
-          Write-Host "=== 2. Прогон на неформатированном документе (--no-word-update) ==="
-          & .\dist\sto.exe samples\sample_unformatted.docx --no-word-update
-          if (-not (Test-Path "samples\sample_unformatted_СТО.docx")) {
-              throw "Ошибка: sto.exe не создал файл samples\sample_unformatted_СТО.docx"
+              $output = Join-Path $env:RUNNER_TEMP "$name-smoke.docx"
+              $report = Join-Path $env:RUNNER_TEMP "$name-smoke-report.txt"
+              & $executable samples\sample_unformatted.docx $output --report $report --no-word-update
+              if ($LASTEXITCODE -ne 0 -or -not (Test-Path $output) -or -not (Test-Path $report)) {
+                  throw "$name.exe не создал DOCX и отчёт"
+              }
           }
-          Remove-Item "samples\sample_unformatted_СТО.docx", "samples\sample_unformatted_СТО_report.txt" -ErrorAction SilentlyContinue
-          Write-Host "Smoke-тесты успешно пройдены!"
+          $menu = ('0' | & .\dist\sto-cli.exe) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $menu -notlike "*Выберите режим работы*") {
+              throw "sto-cli.exe не открыл консольное меню"
+          }
 
       - name: Проверка запуска окна из собственной консоли
-        if: env.SHOULD_RELEASE == 'true'
+        if: env.SHOULD_BUILD == 'true'
         run: python -m tests.smoke_gui_exe dist/sto.exe
 
-      - name: Проверка встроенной рамки в sto.exe
-        if: env.SHOULD_RELEASE == 'true'
+      - name: Проверка встроенной рамки в обоих EXE
+        if: env.SHOULD_BUILD == 'true'
         shell: pwsh
         run: |
-          $frameOutput = Join-Path $env:RUNNER_TEMP 'project-frame-smoke.docx'
-          & .\dist\sto.exe samples\sample_unformatted.docx $frameOutput --type kp --project-frame uploaded --no-word-update
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import sys; from docx import Document; d=Document(sys.argv[1]); assert any(s.header._element.xpath('.//wp:anchor') for s in d.sections), 'Нет встроенной рамки'; assert any(s.first_page_header._element.xpath('.//w:fldSimple') for s in d.sections), 'Нет полей первого листа'" $frameOutput
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in @("sto", "sto-cli")) {
+              $frameOutput = Join-Path $env:RUNNER_TEMP "$name-frame-smoke.docx"
+              & ".\dist\$name.exe" samples\sample_unformatted.docx $frameOutput --type kp --project-frame uploaded --no-word-update
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              python -c "import sys; from docx import Document; d=Document(sys.argv[1]); assert any(s.header._element.xpath('.//wp:anchor') for s in d.sections), 'Нет встроенной рамки'; assert any(s.first_page_header._element.xpath('.//w:fldSimple') for s in d.sections), 'Нет полей первого листа'" $frameOutput
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
-      - name: Создание портативного ZIP-архива
-        if: env.SHOULD_RELEASE == 'true'
-        shell: pwsh
-        run: |
-          $zipName = "sto-v$($env:RELEASE_VERSION)-windows-x64.zip"
-          Compress-Archive -Path "dist\sto.exe", "LICENSE", "README.md", "bib_input.json.example", "project_info.json.example", "title_info.json.example", "figure_layout.json.example", "docs", "install_cli.bat", "scripts" -DestinationPath $zipName -Force
-          Write-Host "Создан портативный архив: $zipName"
+      - name: Сохранение тестовых Windows-сборок
+        if: env.SHOULD_BUILD == 'true' && inputs.build_only == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: sto-v${{ env.RELEASE_VERSION }}-windows-x64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
 
       - name: Публикация GitHub Release
-        if: env.SHOULD_RELEASE == 'true'
+        if: env.SHOULD_BUILD == 'true' && inputs.build_only != true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
           name: "${{ env.RELEASE_TAG }}"
           generate_release_notes: true
+          fail_on_unmatched_files: true
           draft: ${{ github.event.inputs.draft == 'true' }}
           prerelease: ${{ github.event.inputs.prerelease == 'true' }}
           files: |
             LICENSE
             dist/sto.exe
-            sto-*.zip
+            dist/sto-cli.exe
+            dist/sto-v${{ env.RELEASE_VERSION }}-windows-x64.zip
+            dist/sto-cli-v${{ env.RELEASE_VERSION }}-windows-x64.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

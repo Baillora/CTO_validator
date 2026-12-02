@@ -65,7 +65,24 @@ class DebugUpdaterTests(unittest.TestCase):
         req = request.call_args.args[0]
         self.assertEqual(req.full_url, updater.API_URL)
         self.assertEqual(req.get_header('User-agent'), 'CTO-Validator-CLI')
-        self.assertEqual(request.call_args.kwargs, {'timeout': 1.5})
+        self.assertEqual(request.call_args.kwargs, {'timeout': updater.TIMEOUT})
+
+    def test_api_failure_falls_back_to_public_release_redirect(self):
+        response = self.response({})
+        response.geturl.return_value = updater.TAG_URL + 'v2.0.0'
+        limited = HTTPError(updater.API_URL, 403, 'Forbidden', {}, None)
+        with patch.object(updater, 'urlopen', side_effect=[limited, response]) as request:
+            result = updater.check_for_updates('1.8.2')
+        self.assertEqual(result, updater.UpdateInfo('v2.0.0', response.geturl.return_value, True))
+        self.assertEqual([call.args[0].full_url for call in request.call_args_list],
+                         [updater.API_URL, updater.RELEASE_URL])
+        response.read.assert_not_called()
+
+    def test_fallback_does_not_use_redirect_outside_the_project(self):
+        response = self.response({})
+        response.geturl.return_value = 'https://github.com/other/project/releases/tag/v2.0.0'
+        with patch.object(updater, 'urlopen', side_effect=[TimeoutError(), response]):
+            self.assertIsNone(updater.check_for_updates())
 
     def test_offline_timeout_http_and_invalid_json_are_not_current_version(self):
         for error in (URLError('offline'), TimeoutError('timeout'),
