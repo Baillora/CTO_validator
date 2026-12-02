@@ -145,6 +145,7 @@ jobs:
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --onefile --console --name sto `
+            --icon "sto/assets/sto.ico" `
             --collect-all docx `
             --collect-submodules sto `
             --copy-metadata PySide6-Essentials `

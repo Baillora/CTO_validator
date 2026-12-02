@@ -19,6 +19,7 @@ if %ERRORLEVEL% neq 0 (
 
 echo [>] Сборка автономного sto.exe через PyInstaller...
 python -m PyInstaller --noconfirm --onefile --console --name sto ^
+    --icon "sto/assets/sto.ico" ^
     --collect-all docx --collect-submodules sto --copy-metadata PySide6-Essentials ^
     --copy-metadata shiboken6 --hidden-import win32com.client --hidden-import pythoncom ^
     --add-data "templates;templates" --add-data "sto/assets;sto/assets" --add-data ".version;." main.py
