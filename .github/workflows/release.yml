@@ -81,6 +81,7 @@ jobs:
                   } else {
                       $changed = git diff-tree --no-commit-id --name-only -r -m $env:GITHUB_SHA
                   }
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                   $shouldBuild = ($changed -contains ".version")
               }
           }
@@ -112,6 +113,8 @@ jobs:
           "SHOULD_BUILD=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # gh release view возвращает ненулевой код для ещё не опубликованного релиза.
+          exit 0
 
       - name: Настройка Python 3.12
         if: env.SHOULD_BUILD == 'true'
