@@ -16,6 +16,7 @@ DIST = ROOT / 'dist'
 PORTABLE_FILES = (
     'LICENSE',
     'README.md',
+    'docs/images/sto-main-window.png',
     'bib_input.json.example',
     'project_info.json.example',
     'title_info.json.example',
