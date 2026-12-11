@@ -1120,6 +1120,13 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
     preserved_empty_spacers = set()
     insert_empty_before = set()
     insert_empty_after = set()
+    # У заголовков 3-го и 4-го уровней верхний интервал равен нулю.
+    headings_with_space_before = {
+        ParagraphType.HEADING_1,
+        ParagraphType.HEADING_2,
+        ParagraphType.STRUCTURAL_HEADING,
+        ParagraphType.APPENDIX_HEADING,
+    }
 
     prev_block_end = None
     for start_idx, end_idx in figure_blocks:
@@ -1132,7 +1139,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
         else:
             insert_empty_before.add(start_idx)
 
-        # Проверяем, не следует ли сразу за рисунком заголовок
+        # Отбивку после рисунка может обеспечить верхний интервал заголовка.
         next_non_empty_pt = None
         probe_i = end_idx + 1
         while probe_i < n:
@@ -1142,16 +1149,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 break
             probe_i += 1
 
-        is_next_heading = next_non_empty_pt in (
-            ParagraphType.HEADING_1,
-            ParagraphType.HEADING_2,
-            ParagraphType.HEADING_3,
-            ParagraphType.HEADING_4,
-            ParagraphType.STRUCTURAL_HEADING,
-            ParagraphType.APPENDIX_HEADING
-        )
-
-        if not is_next_heading:
+        if next_non_empty_pt not in headings_with_space_before:
             if end_idx + 1 < n and classified_items[end_idx + 1][2] == ParagraphType.EMPTY:
                 preserved_empty_spacers.add(end_idx + 1)
             else:
@@ -1195,7 +1193,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                     insert_empty_before.add(cap_idx)
 
     # 2b. Изоляция таблиц снизу: ровно 1 пустой абзац (Enter) после таблицы перед следующим текстом (п. 7.6 СТО)
-    # Если за таблицей сразу следует заголовок, пустой Enter не вставляется (отделение дает space_before заголовка)
+    # Заголовок с верхним интервалом сам обеспечивает отбивку от таблицы.
     for table in doc.tables:
         tbl_elm = table._element
         if tbl_elm.getparent() is not body_elm:
@@ -1216,16 +1214,7 @@ def format_paragraphs(doc: Document, classified_items: list, work_type: str = No
                 break
             cand_elm = cand_elm.getnext()
 
-        is_next_heading = next_non_empty_pt in (
-            ParagraphType.HEADING_1,
-            ParagraphType.HEADING_2,
-            ParagraphType.HEADING_3,
-            ParagraphType.HEADING_4,
-            ParagraphType.STRUCTURAL_HEADING,
-            ParagraphType.APPENDIX_HEADING
-        )
-
-        if not is_next_heading:
+        if next_non_empty_pt not in headings_with_space_before:
             next_elm = tbl_elm.getnext()
             if next_elm is not None and next_elm in p_to_idx:
                 next_idx = p_to_idx[next_elm]

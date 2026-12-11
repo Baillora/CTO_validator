@@ -10,6 +10,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm
 
+from sto import config as cfg
 from sto.formatter import process_docx_document
 from sto.page_layout import paper_format, section_for_block
 from sto.page_numbers import has_page_number
@@ -31,6 +32,44 @@ class DocumentFormattingTests(unittest.TestCase):
         document.save(self.input)
         report = process_docx_document(str(self.input), str(output), update_word=False, **options)
         return Document(output), report
+
+    def test_spacing_after_figures_and_tables_before_headings(self):
+        for object_type in ('figure', 'table'):
+            for level, number in ((2, '1.2'), (3, '1.2.3'), (4, '1.2.3.1')):
+                with self.subTest(object_type=object_type, level=level):
+                    document = Document()
+                    document.add_paragraph('Далее приведены результаты.')
+                    if object_type == 'figure':
+                        document.add_picture(BytesIO(PIXEL), width=Mm(30))
+                        document.add_paragraph('Рисунок 1 – Схема')
+                    else:
+                        document.add_paragraph('Таблица 1 – Результаты')
+                        document.add_table(rows=1, cols=1).cell(0, 0).text = 'Значение'
+                        document.add_paragraph()
+                        document.add_paragraph()
+                    title = f'{number} Анализ результатов'
+                    document.add_paragraph(title)
+                    document.add_paragraph('Результаты подтверждены повторным измерением.')
+
+                    for _ in range(2):
+                        document, _report = self.format(document)
+                        heading = next(p for p in document.paragraphs if p.text == title)
+                        self.assertEqual(heading.style.name, f'Heading {level}')
+                        previous = heading._p.getprevious()
+                        if level == 2:
+                            self.assertEqual(heading.paragraph_format.space_before.pt, cfg.SPACING_HEADING_2_BEFORE)
+                        else:
+                            self.assertEqual(heading.paragraph_format.space_before.pt, 0)
+                            self.assertEqual(heading.paragraph_format.space_after.pt, 0)
+                            self.assertEqual(previous.tag, qn('w:p'))
+                            self.assertEqual(previous.text, '')
+                            self.assertEqual(previous.xpath('./w:pPr/w:rPr/w:sz/@w:val'), ['28'])
+                            previous = previous.getprevious()
+                        if object_type == 'figure':
+                            self.assertTrue(previous.text.startswith('Рисунок 1'))
+                            self.assertTrue(previous.getprevious().xpath('.//w:drawing'))
+                        else:
+                            self.assertIs(previous, document.tables[0]._tbl)
 
     def test_table_with_tracked_insertions_survives_repeated_formatting(self):
         document = Document()
