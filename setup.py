@@ -2,7 +2,7 @@ import os
 from setuptools import setup, find_packages
 
 version_file = os.path.join(os.path.dirname(__file__), ".version")
-version = open(version_file, "r", encoding="utf-8").read().strip() if os.path.exists(version_file) else "1.8.3"
+version = open(version_file, "r", encoding="utf-8").read().strip() if os.path.exists(version_file) else "1.8.3.1"
 
 setup(
     name="sto-validator",
